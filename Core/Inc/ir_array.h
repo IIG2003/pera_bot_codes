@@ -27,14 +27,22 @@
 #define IR_COUNT        8
 #define IR_PITCH_MM     9.525f /* sensor spacing: measure your bar and set this */
 #define IR_NORM_MAX     1000   /* normalised reflectance: 0 = black, 1000 = white */
-#define IR_BLACK_LEVEL  450    /* below this a sensor sees the line (sim LS_BLACK = 0.45) */
-#define IR_MIN_SPAN     300    /* white-black raw span (12-bit counts) needed to accept a calibration */
+#define IR_MIN_SPAN     400    /* white-black raw span (12-bit counts) needed to accept a calibration */
+
+/* Line detection works on darkness = IR_NORM_MAX - norm, after subtracting the
+ * frame's lightest sensor, so height/tilt changes that move all 8 sensors
+ * together do not look like a line. Hysteresis stops edge flicker. */
+#define IR_DARK_ON      600    /* a sensor turns black above this relative darkness */
+#define IR_DARK_OFF     400    /* ...and back to white below this */
+#define IR_MIN_CONTRAST 250    /* darkest - lightest below this: no line in view */
+#define IR_AIR_RAW      3950   /* every sensor above this raw value: bar lifted off the floor */
 
 typedef struct {
     uint16_t raw[IR_COUNT];    /* averaged ADC counts, 0..4095 */
     uint16_t norm[IR_COUNT];   /* 0 = black .. 1000 = white, after calibration */
     uint8_t  black_mask;       /* bit k set: sensor D(k+1) sees the black line */
     bool     line_found;       /* at least one sensor is on the line */
+    bool     lifted;           /* no floor under the bar: stop the motors */
     float    position_mm;      /* line offset from the bar centre, + = left, +-3.5 pitches */
 } IR_Data;
 
@@ -50,6 +58,15 @@ HAL_StatusTypeDef IR_Update(IR_Data *out);
  * keeps the old values when any sensor's white-black span is too small. */
 HAL_StatusTypeDef IR_CalibrateWhite(void);
 HAL_StatusTypeDef IR_CalibrateBlack(void);
+
+/* Sweep calibration: call IR_SweepBegin(), then IR_SweepStep() every loop
+ * while the bar is moved (or the robot spins) across the line so every sensor
+ * sees both white and the line, then IR_SweepEnd(). Frames with the bar
+ * lifted are ignored. IR_SweepEnd() returns HAL_ERROR and keeps the old
+ * calibration when any sensor's span is below IR_MIN_SPAN. */
+void IR_SweepBegin(void);
+HAL_StatusTypeDef IR_SweepStep(void);
+HAL_StatusTypeDef IR_SweepEnd(void);
 
 /* Read or restore calibration, e.g. to keep it in flash between runs. */
 void IR_GetCalibration(uint16_t white[IR_COUNT], uint16_t black[IR_COUNT]);

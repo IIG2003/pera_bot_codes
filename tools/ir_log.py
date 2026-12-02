@@ -120,7 +120,7 @@ def main():
 
     ir = symbol_addr('ir')
     errors = symbol_addr('ir_errors')
-    # IR_Data layout: raw[8] u16, norm[8] u16, black_mask u8, line_found u8, pad, position_mm f32
+    # IR_Data layout: raw[8] u16, norm[8] u16, black_mask u8, line_found u8, lifted u8, pad, position_mm f32
     off_mask = 4 * IR_COUNT
     off_pos = off_mask + 4
 
@@ -131,7 +131,7 @@ def main():
     ocd = OpenOCD()
     print('logging to %s  (Ctrl+C to stop)' % csv_path)
     head = ' '.join('  D%d ' % (k + 1) for k in range(IR_COUNT))
-    print('   time  | %s |  volts D1..D8                              | mask     | pos mm | err' % head)
+    print('   time  | %s |  volts D1..D8                              | mask     | pos mm | lift | err' % head)
     t0 = time.time()
     period = 1.0 / args.rate
     n = 0
@@ -139,7 +139,7 @@ def main():
         w = csv.writer(f)
         w.writerow(['t_s'] + ['raw_D%d' % (k + 1) for k in range(IR_COUNT)] +
                    ['norm_D%d' % (k + 1) for k in range(IR_COUNT)] +
-                   ['black_mask', 'line_found', 'position_mm', 'ir_errors'])
+                   ['black_mask', 'line_found', 'lifted', 'position_mm', 'ir_errors'])
         try:
             while True:
                 t = time.time() - t0
@@ -147,15 +147,16 @@ def main():
                     break
                 vals = ocd.read(ir, 16, 2 * IR_COUNT)
                 raw, norm = vals[:IR_COUNT], vals[IR_COUNT:]
-                mask, found = ocd.read(ir + off_mask, 8, 2)
+                mask, found, lifted = ocd.read(ir + off_mask, 8, 3)
                 pos = struct.unpack('<f', struct.pack('<I', ocd.read(ir + off_pos, 32, 1)[0]))[0]
                 err = ocd.read(errors, 32, 1)[0]
 
                 volts = ' '.join('%.2f' % (r * 3.3 / 4095) for r in raw)
-                print('%8.2f | %s | %s | %s | %6.1f | %d' % (
+                print('%8.2f | %s | %s | %s | %6.1f | %s | %d' % (
                     t, ' '.join('%5d' % r for r in raw), volts,
-                    format(mask, '08b')[::-1], (pos + 0.0) if found else float('nan'), err))
-                w.writerow(['%.3f' % t] + raw + norm + [mask, found, '%.2f' % pos, err])
+                    format(mask, '08b')[::-1], (pos + 0.0) if found else float('nan'),
+                    ' AIR' if lifted else '    ', err))
+                w.writerow(['%.3f' % t] + raw + norm + [mask, found, lifted, '%.2f' % pos, err])
                 n += 1
                 if n % 10 == 0:
                     f.flush()

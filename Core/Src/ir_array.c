@@ -29,12 +29,19 @@ static const uint32_t ir_channel[IR_COUNT] = {
 
 static ADC_HandleTypeDef *ir_adc;
 
-/* Defaults until the calibration runs: TCRT5000 modules read low on white
- * (phototransistor on) and high on black. Normalising works either way round. */
-static uint16_t ir_white[IR_COUNT] = { [0 ... IR_COUNT - 1] = 400 };
-static uint16_t ir_black[IR_COUNT] = { [0 ... IR_COUNT - 1] = 3600 };
+/* Defaults until the calibration runs, from logs/ir_20261202_153832.csv:
+ * the bar reads about 2500-3300 on white A4 and 3500-3900 on the dark blue
+ * line (higher = darker). Normalising works either way round. */
+static uint16_t ir_white[IR_COUNT] = { [0 ... IR_COUNT - 1] = 2900 };
+static uint16_t ir_black[IR_COUNT] = { [0 ... IR_COUNT - 1] = 3800 };
 static uint16_t ir_cal_white[IR_COUNT];
 static bool ir_have_white;
+
+/* sweep calibration: lowest / highest raw reading seen per sensor */
+static uint16_t ir_sweep_lo[IR_COUNT], ir_sweep_hi[IR_COUNT];
+
+/* hysteresis state, kept here so callers can pass a fresh IR_Data */
+static uint8_t ir_mask;
 
 static HAL_StatusTypeDef ir_read_channel(uint32_t channel, uint16_t *value)
 {
@@ -90,8 +97,10 @@ HAL_StatusTypeDef IR_Update(IR_Data *out)
     if (st != HAL_OK)
         return st;
 
-    float weight_sum = 0.0f, pos_sum = 0.0f;
-    out->black_mask = 0;
+    int32_t dark[IR_COUNT];
+    int32_t dmin = IR_NORM_MAX, dmax = 0;
+    int kmax = 0;
+    bool lifted = true;
 
     for (int k = 0; k < IR_COUNT; k++) {
         int32_t w = ir_white[k], b = ir_black[k], r = out->raw[k];
@@ -103,18 +112,60 @@ HAL_StatusTypeDef IR_Update(IR_Data *out)
             norm = IR_NORM_MAX;
         out->norm[k] = (uint16_t)norm;
 
-        if (norm < IR_BLACK_LEVEL)
-            out->black_mask |= (uint8_t)(1u << k);
-
-        /* darkness-weighted average gives a sub-sensor line position */
-        float dark = (float)(IR_NORM_MAX - norm);
-        weight_sum += dark;
-        pos_sum += dark * IR_Y_MM(k);
+        dark[k] = IR_NORM_MAX - norm;
+        if (dark[k] < dmin)
+            dmin = dark[k];
+        if (dark[k] > dmax) {
+            dmax = dark[k];
+            kmax = k;
+        }
+        if (r < IR_AIR_RAW)
+            lifted = false;
     }
 
-    out->line_found = out->black_mask != 0;
-    if (out->line_found && weight_sum > 0.0f)
-        out->position_mm = pos_sum / weight_sum;
+    out->lifted = lifted;
+    if (lifted) {
+        ir_mask = 0;
+        out->black_mask = 0;
+        out->line_found = false;
+        return HAL_OK;                                 /* keep the last position */
+    }
+
+    /* whole bar dark (junction or a wide patch): every sensor is black */
+    if (dmin > IR_DARK_ON) {
+        ir_mask = (uint8_t)((1u << IR_COUNT) - 1);
+        out->black_mask = ir_mask;
+        out->line_found = true;
+        out->position_mm = 0.0f;
+        return HAL_OK;
+    }
+
+    /* relative darkness: subtract the lightest sensor to cancel height/tilt */
+    for (int k = 0; k < IR_COUNT; k++) {
+        int32_t c = dark[k] - dmin;
+        bool was = (ir_mask >> k) & 1u;
+        if (c > IR_DARK_ON || (was && c > IR_DARK_OFF))
+            ir_mask |= (uint8_t)(1u << k);
+        else
+            ir_mask &= (uint8_t)~(1u << k);
+    }
+    out->black_mask = ir_mask;
+    out->line_found = (dmax - dmin) > IR_MIN_CONTRAST && ir_mask != 0;
+
+    /* sub-sensor position from the darkest sensor and its two neighbours only,
+     * so the white background does not pull it towards the centre */
+    if (out->line_found) {
+        float weight_sum = 0.0f, pos_sum = 0.0f;
+        for (int k = kmax - 1; k <= kmax + 1; k++) {
+            if (k < 0 || k >= IR_COUNT)
+                continue;
+            float wgt = (float)(dark[k] - dmin);
+            weight_sum += wgt;
+            pos_sum += wgt * IR_Y_MM(k);
+        }
+        if (weight_sum > 0.0f)
+            out->position_mm = pos_sum / weight_sum;
+    }
     /* line lost: keep the last position so the caller knows which side it left */
     return HAL_OK;
 }
@@ -145,6 +196,48 @@ HAL_StatusTypeDef IR_CalibrateBlack(void)
     }
     IR_SetCalibration(ir_cal_white, black);
     ir_have_white = false;
+    return HAL_OK;
+}
+
+void IR_SweepBegin(void)
+{
+    for (int k = 0; k < IR_COUNT; k++) {
+        ir_sweep_lo[k] = 4095;
+        ir_sweep_hi[k] = 0;
+    }
+}
+
+HAL_StatusTypeDef IR_SweepStep(void)
+{
+    uint16_t raw[IR_COUNT];
+    HAL_StatusTypeDef st = ir_read_all(raw, IR_OVERSAMPLE);
+    if (st != HAL_OK)
+        return st;
+
+    bool lifted = true;
+    for (int k = 0; k < IR_COUNT; k++)
+        if (raw[k] < IR_AIR_RAW)
+            lifted = false;
+    if (lifted)
+        return HAL_OK;                                 /* no floor: not a white or line reading */
+
+    for (int k = 0; k < IR_COUNT; k++) {
+        if (raw[k] < ir_sweep_lo[k])
+            ir_sweep_lo[k] = raw[k];
+        if (raw[k] > ir_sweep_hi[k])
+            ir_sweep_hi[k] = raw[k];
+    }
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef IR_SweepEnd(void)
+{
+    for (int k = 0; k < IR_COUNT; k++)
+        if (ir_sweep_hi[k] < ir_sweep_lo[k] || ir_sweep_hi[k] - ir_sweep_lo[k] < IR_MIN_SPAN)
+            return HAL_ERROR;   /* this sensor never crossed the line */
+
+    /* the bar reads higher on the dark line, so the low end is white */
+    IR_SetCalibration(ir_sweep_lo, ir_sweep_hi);
     return HAL_OK;
 }
 

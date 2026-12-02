@@ -4,6 +4,11 @@
  * Runs from the 64 MHz HSI (no PLL yet), reads the 8 line sensors D1..D8 and
  * lights the board LED PE3 when a centre sensor (D4 or D5) sees black. Watch the global
  * `ir` in a debugger (Live Expressions) to see raw / norm / position.
+ *
+ * Start-up calibration: for IR_SWEEP_MS after reset the LED blinks slowly.
+ * Slide the bar across the line a few times so every sensor sees white paper
+ * and the line. If a sensor never crossed the line the LED flickers fast for
+ * a second and the sweep starts again.
  */
 #include "stm32h7xx_hal.h"
 #include "ir_array.h"
@@ -11,6 +16,9 @@
 ADC_HandleTypeDef hadc1;
 volatile IR_Data ir;           /* volatile so the debugger always sees fresh values */
 volatile uint32_t ir_errors;
+volatile uint32_t ir_cal_tries; /* sweeps run until one was accepted */
+
+#define IR_SWEEP_MS  5000
 
 static void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
@@ -27,6 +35,25 @@ int main(void)
     if (IR_Init(&hadc1) != HAL_OK)
         Error_Handler();
 
+    for (;;) {
+        ir_cal_tries++;
+        IR_SweepBegin();
+        uint32_t t0 = HAL_GetTick();
+        while (HAL_GetTick() - t0 < IR_SWEEP_MS) {
+            if (IR_SweepStep() != HAL_OK)
+                ir_errors++;
+            HAL_GPIO_WritePin(GPIOE, GPIO_PIN_3,
+                              ((HAL_GetTick() - t0) / 250) & 1u ? GPIO_PIN_SET : GPIO_PIN_RESET);
+            HAL_Delay(2);
+        }
+        if (IR_SweepEnd() == HAL_OK)
+            break;
+        for (int i = 0; i < 20; i++) {
+            HAL_GPIO_TogglePin(GPIOE, GPIO_PIN_3);
+            HAL_Delay(50);
+        }
+    }
+
     while (1) {
         IR_Data d = ir;
         if (IR_Update(&d) == HAL_OK)
@@ -35,7 +62,8 @@ int main(void)
             ir_errors++;
 
         HAL_GPIO_WritePin(GPIOE, GPIO_PIN_3,
-                          (d.black_mask & ((1u << 3) | (1u << 4))) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+                          (!d.lifted && (d.black_mask & ((1u << 3) | (1u << 4))))
+                              ? GPIO_PIN_SET : GPIO_PIN_RESET);
         HAL_Delay(2);
     }
 }
