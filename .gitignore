@@ -1,0 +1,9 @@
+build/
+logs/openocd.log
+*.o
+*.d
+*.elf
+*.bin
+*.hex
+*.map
+__pycache__/

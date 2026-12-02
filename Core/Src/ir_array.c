@@ -1,0 +1,165 @@
+/*
+ * ir_array.c - 8-channel IR line sensor bar (GND, IR, D1-D8, VCC) on the STM32H7 (ADC1).
+ * See ir_array.h for wiring and CubeMX settings.
+ *
+ * The ADC is read in polling mode, one channel at a time. That avoids the
+ * H7 DMA pitfalls (DTCM not reachable by DMA1, D-cache coherency) and 8
+ * conversions only take a few microseconds each.
+ */
+#include "ir_array.h"
+
+#define IR_OVERSAMPLE   4      /* readings averaged per sensor in IR_Update() */
+#define IR_CAL_SAMPLES  32     /* readings averaged per sensor during calibration */
+#define IR_TIMEOUT_MS   2
+
+/* D1 (left) .. D8 (right) */
+static const uint32_t ir_channel[IR_COUNT] = {
+    ADC_CHANNEL_10,  /* D1  PC0 */
+    ADC_CHANNEL_12,  /* D2  PC2 (PC2_C) */
+    ADC_CHANNEL_16,  /* D3  PA0 */
+    ADC_CHANNEL_14,  /* D4  PA2 */
+    ADC_CHANNEL_18,  /* D5  PA4 */
+    ADC_CHANNEL_3,   /* D6  PA6 */
+    ADC_CHANNEL_4,   /* D7  PC4 */
+    ADC_CHANNEL_9,   /* D8  PB0 */
+};
+
+/* Sensor k sits (3.5 - k) pitches left of the bar centre */
+#define IR_Y_MM(k)  ((3.5f - (float)(k)) * IR_PITCH_MM)
+
+static ADC_HandleTypeDef *ir_adc;
+
+/* Defaults until the calibration runs: TCRT5000 modules read low on white
+ * (phototransistor on) and high on black. Normalising works either way round. */
+static uint16_t ir_white[IR_COUNT] = { [0 ... IR_COUNT - 1] = 400 };
+static uint16_t ir_black[IR_COUNT] = { [0 ... IR_COUNT - 1] = 3600 };
+static uint16_t ir_cal_white[IR_COUNT];
+static bool ir_have_white;
+
+static HAL_StatusTypeDef ir_read_channel(uint32_t channel, uint16_t *value)
+{
+    ADC_ChannelConfTypeDef cfg = {0};
+    cfg.Channel = channel;
+    cfg.Rank = ADC_REGULAR_RANK_1;
+    cfg.SamplingTime = ADC_SAMPLETIME_64CYCLES_5;  /* module output is high impedance */
+    cfg.SingleDiff = ADC_SINGLE_ENDED;
+    cfg.OffsetNumber = ADC_OFFSET_NONE;
+    cfg.Offset = 0;
+    cfg.OffsetSignedSaturation = DISABLE;
+
+    if (HAL_ADC_ConfigChannel(ir_adc, &cfg) != HAL_OK)
+        return HAL_ERROR;
+    if (HAL_ADC_Start(ir_adc) != HAL_OK)
+        return HAL_ERROR;
+    if (HAL_ADC_PollForConversion(ir_adc, IR_TIMEOUT_MS) != HAL_OK) {
+        HAL_ADC_Stop(ir_adc);
+        return HAL_TIMEOUT;
+    }
+    *value = (uint16_t)HAL_ADC_GetValue(ir_adc);
+    return HAL_ADC_Stop(ir_adc);
+}
+
+static HAL_StatusTypeDef ir_read_all(uint16_t raw[IR_COUNT], uint32_t samples)
+{
+    uint32_t sum[IR_COUNT] = {0};
+
+    for (uint32_t n = 0; n < samples; n++) {
+        for (int k = 0; k < IR_COUNT; k++) {
+            uint16_t v;
+            HAL_StatusTypeDef st = ir_read_channel(ir_channel[k], &v);
+            if (st != HAL_OK)
+                return st;
+            sum[k] += v;
+        }
+    }
+    for (int k = 0; k < IR_COUNT; k++)
+        raw[k] = (uint16_t)(sum[k] / samples);
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef IR_Init(ADC_HandleTypeDef *hadc)
+{
+    ir_adc = hadc;
+    ir_have_white = false;
+    return HAL_ADCEx_Calibration_Start(ir_adc, ADC_CALIB_OFFSET, ADC_SINGLE_ENDED);
+}
+
+HAL_StatusTypeDef IR_Update(IR_Data *out)
+{
+    HAL_StatusTypeDef st = ir_read_all(out->raw, IR_OVERSAMPLE);
+    if (st != HAL_OK)
+        return st;
+
+    float weight_sum = 0.0f, pos_sum = 0.0f;
+    out->black_mask = 0;
+
+    for (int k = 0; k < IR_COUNT; k++) {
+        int32_t w = ir_white[k], b = ir_black[k], r = out->raw[k];
+        int32_t span = w - b;                          /* negative when black reads higher */
+        int32_t norm = span != 0 ? (r - b) * IR_NORM_MAX / span : 0;
+        if (norm < 0)
+            norm = 0;
+        if (norm > IR_NORM_MAX)
+            norm = IR_NORM_MAX;
+        out->norm[k] = (uint16_t)norm;
+
+        if (norm < IR_BLACK_LEVEL)
+            out->black_mask |= (uint8_t)(1u << k);
+
+        /* darkness-weighted average gives a sub-sensor line position */
+        float dark = (float)(IR_NORM_MAX - norm);
+        weight_sum += dark;
+        pos_sum += dark * IR_Y_MM(k);
+    }
+
+    out->line_found = out->black_mask != 0;
+    if (out->line_found && weight_sum > 0.0f)
+        out->position_mm = pos_sum / weight_sum;
+    /* line lost: keep the last position so the caller knows which side it left */
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef IR_CalibrateWhite(void)
+{
+    HAL_StatusTypeDef st = ir_read_all(ir_cal_white, IR_CAL_SAMPLES);
+    ir_have_white = (st == HAL_OK);
+    return st;
+}
+
+HAL_StatusTypeDef IR_CalibrateBlack(void)
+{
+    uint16_t black[IR_COUNT];
+
+    if (!ir_have_white)
+        return HAL_ERROR;
+    HAL_StatusTypeDef st = ir_read_all(black, IR_CAL_SAMPLES);
+    if (st != HAL_OK)
+        return st;
+
+    for (int k = 0; k < IR_COUNT; k++) {
+        int32_t span = (int32_t)ir_cal_white[k] - (int32_t)black[k];
+        if (span < 0)
+            span = -span;
+        if (span < IR_MIN_SPAN)
+            return HAL_ERROR;   /* bar not over the line, or a dead sensor */
+    }
+    IR_SetCalibration(ir_cal_white, black);
+    ir_have_white = false;
+    return HAL_OK;
+}
+
+void IR_GetCalibration(uint16_t white[IR_COUNT], uint16_t black[IR_COUNT])
+{
+    for (int k = 0; k < IR_COUNT; k++) {
+        white[k] = ir_white[k];
+        black[k] = ir_black[k];
+    }
+}
+
+void IR_SetCalibration(const uint16_t white[IR_COUNT], const uint16_t black[IR_COUNT])
+{
+    for (int k = 0; k < IR_COUNT; k++) {
+        ir_white[k] = white[k];
+        ir_black[k] = black[k];
+    }
+}
