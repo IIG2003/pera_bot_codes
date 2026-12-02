@@ -1,0 +1,9 @@
+[submodule "Drivers/CMSIS_5"]
+	path = Drivers/CMSIS_5
+	url = https://github.com/ARM-software/CMSIS_5.git
+[submodule "Drivers/CMSIS_Device_H7"]
+	path = Drivers/CMSIS_Device_H7
+	url = https://github.com/STMicroelectronics/cmsis-device-h7.git
+[submodule "Drivers/STM32H7xx_HAL_Driver"]
+	path = Drivers/STM32H7xx_HAL_Driver
+	url = https://github.com/STMicroelectronics/stm32h7xx-hal-driver.git
