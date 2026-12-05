@@ -103,6 +103,10 @@ inline void init() {
     uart2_rx::enable(); // Interrupt-driven RX: no more overrun-lost bytes while the loop is busy
 }
 
+// Bytes dropped because the transmitter stayed busy past the guard (read via ST-Link:
+// symbol vision::g_tx_dropped). Previously these vanished without a trace.
+inline volatile uint32_t g_tx_dropped = 0U;
+
 // Send a single control byte to ESP32-CAM over USART2 (PD5 TX -> ESP32 GPIO 14 RX)
 // Bounded wait (~2 ms max) so a UART glitch can never lock up the robot control loop!
 inline void send_cmd(char c) {
@@ -112,6 +116,7 @@ inline void send_cmd(char c) {
             return;
         }
     }
+    g_tx_dropped = g_tx_dropped + 1U;
 }
 
 inline void send_str(const char *s) {

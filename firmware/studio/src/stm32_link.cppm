@@ -1,5 +1,6 @@
 module;
 
+#include <algorithm>
 #include <arpa/inet.h>
 #include <array>
 #include <atomic>
@@ -110,7 +111,14 @@ private:
         return true;
     }
 
+    // Interruptible sleep (app exit stays instant during long back-offs)
+    static void nap(std::stop_token &st, int ms) {
+        for (int t = 0; t < ms && !st.stop_requested(); t += 100)
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+
     void worker(std::stop_token st) {
+        int backoff_ms = 1000; // Grows to 30 s while no ST-Link answers (no tight OpenOCD respawn loop)
         while (!st.stop_requested()) {
             const std::string a_raw    = find_sym(elf_path_, "g_qtr_raw");
             const std::string a_norm   = find_sym(elf_path_, "g_qtr_norm");
@@ -230,13 +238,16 @@ private:
                 ::close(sock);
             }
 
+            bool had_session = false;
             {
                 std::scoped_lock lk(mtx_);
+                had_session = tel_.connected;
                 tel_.connected = false;
             }
             kill(pid, SIGTERM);
             waitpid(pid, nullptr, 0);
-            std::this_thread::sleep_for(std::chrono::milliseconds(800));
+            backoff_ms = had_session ? 1000 : std::min(30000, backoff_ms * 2);
+            nap(st, backoff_ms);
         }
     }
 

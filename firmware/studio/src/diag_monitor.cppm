@@ -82,7 +82,7 @@ public:
                        "cam_cvus,cam_jpgus,cam_jpgb,cam_sendus,cam_out,cam_hold,cam_paired,cam_rssi,cam_linkage,"
                        "cam_fok,cam_ffail,cam_retry,cam_tmo,cam_streak,cam_pairs,cam_bcn,cam_cmds,"
                        "dg_age_s,dg_up,dg_paired,dg_rxage,dg_rssi,dg_rx,dg_chunks,dg_fok,dg_finc,dg_fbusy,dg_foreign,"
-                       "dg_usbf,dg_usbb,dg_usbmax_us,dg_pairs,dg_bcn\n", csv_);
+                       "dg_usbf,dg_usbb,dg_usbmax_us,dg_pairs,dg_bcn,dg_cmdok,dg_cmdfail,dg_telem,cam_bo,cam_txp\n", csv_);
             std::fflush(csv_);
         }
     }
@@ -233,6 +233,8 @@ public:
             row(0, "CV / JPEG", num(cam_.cv_us / 1000) + " / " + num(cam_.jpg_us / 1000) + " ms");
             row(0, "JPEG size", num(cam_.jpg_bytes / 1024) + "." + num((cam_.jpg_bytes % 1024) / 103) + " KB");
             row(0, "send time", num(cam_.send_us / 1000) + " ms", cam_.send_us > 120000 ? kWarn : ui::kText);
+            row(0, "brownouts", num(cam_.brownouts) + "  TX " + num(cam_.tx_power_qdbm / 4) + " dBm",
+                cam_.brownouts ? kBad : ui::kText);
             row(0, "STM32 telem", (cam_.ir_age_ms < 1000 ? std::string("live") : std::string("none")),
                 cam_.ir_age_ms < 1000 ? kGood : ui::kMuted);
         }
@@ -269,6 +271,8 @@ public:
             row(2, "USB frames", num(dongle_.usb_frames));
             row(2, "USB write max", num(dongle_.usb_write_max_us / 1000) + " ms");
             row(2, "re-pairs/bcn", num(dongle_.pairs) + " / " + num(dongle_.beacons));
+            row(2, "cmds ok/LOST", num(dongle_.cmd_ok) + " / " + num(dongle_.cmd_fail), dongle_.cmd_fail ? kWarn : ui::kText);
+            row(2, "telemetry rx", num(dongle_.telem));
         }
 
         col(3, "Studio (Mac)");
@@ -379,7 +383,7 @@ private:
         std::fprintf(csv_,
             "%s,%.2f,%s,%d,%d,%llu,%llu,%llu,%llu,%llu,%.3f,%.3f,"
             "%u,%s,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%s,%d,%d,%d,%u,%u,%u,%u,%u,%u,%u,%u,%u,"
-            "%.2f,%u,%d,%u,%d,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+            "%.2f,%u,%d,%u,%d,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%d\n",
             diagdetail::clock_str().c_str(), static_cast<double>(link.fps()), link_name(),
             static_cast<int>(link.mode()), link.streaming() ? 1 : 0,
             static_cast<unsigned long long>(host_.frames), static_cast<unsigned long long>(host_.bytes_rx),
@@ -394,7 +398,8 @@ private:
             std::min(host_.dongle_diag_age_s, 9999.0), dongle_.up_s, dongle_.paired ? 1 : 0, dongle_.rx_age_ms,
             dongle_.rssi, dongle_.rx, dongle_.chunks, dongle_.frames_ok, dongle_.frames_incomplete,
             dongle_.frames_busy, dongle_.foreign, dongle_.usb_frames, dongle_.usb_bytes,
-            dongle_.usb_write_max_us, dongle_.pairs, dongle_.beacons);
+            dongle_.usb_write_max_us, dongle_.pairs, dongle_.beacons,
+            dongle_.cmd_ok, dongle_.cmd_fail, dongle_.telem, cam_.brownouts, cam_.tx_power_qdbm);
         std::fflush(csv_);
     }
 

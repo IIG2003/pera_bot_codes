@@ -7,7 +7,8 @@ namespace perabots::wireless {
 
 using StatusMsgFn = void (*)(const char *);
 
-void init(StatusMsgFn msg_cb);
+// tx_power_qdbm: Wi-Fi TX power in 0.25 dBm units (60 = 15 dBm)
+void init(StatusMsgFn msg_cb, int tx_power_qdbm = 60);
 bool is_paired();
 bool ota_active();
 
@@ -30,6 +31,9 @@ struct Stats {
     bool     paired         = false;
 };
 Stats stats();
+
+// Fire-and-forget telemetry JSON (<= 240 B) to the dongle (no-op if unpaired)
+void send_telem(const char *json, size_t len);
 
 bool send_frame(const uint8_t *magic, const uint8_t *hdr,
                 const uint8_t *meta, size_t meta_len,

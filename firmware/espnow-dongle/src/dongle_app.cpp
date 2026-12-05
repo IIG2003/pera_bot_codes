@@ -4,6 +4,7 @@
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
+#include <atomic>
 #include <cstring>
 
 namespace P = perabots::proto;
@@ -33,6 +34,19 @@ uint32_t          g_dg_usb_us_max   = 0; // Longest Serial.write of a frame in t
 uint32_t          g_dg_pairs        = 0;
 uint32_t          g_dg_beacons      = 0;
 uint32_t          g_dg_last_ms      = 0;
+uint32_t          g_dg_cmd_ok       = 0; // Commands MAC-ACKed by the cam
+uint32_t          g_dg_cmd_fail     = 0; // Commands lost after all retries
+volatile uint32_t g_dg_telem        = 0; // Telemetry packets received
+
+// Cam telemetry (kPktTelem) -> printed as "@T{...}\n" between frames
+char              g_telem_buf[P::kChunkPayload + 1] = {};
+volatile size_t   g_telem_len       = 0;
+volatile bool     g_telem_ready     = false;
+
+// Send-completion tracking (same scheme as the cam): every send goes through tx()
+std::atomic<uint32_t> g_tx_issued{0};
+std::atomic<uint32_t> g_tx_completed{0};
+volatile bool         g_tx_ok_ring[8] = {};
 
 uint8_t           g_ota_ack_buf[6]  = {};
 volatile bool     g_ota_ack_ready   = false;
@@ -51,6 +65,42 @@ volatile size_t   g_ready_len       = 0;
 portMUX_TYPE      g_mux             = portMUX_INITIALIZER_UNLOCKED;
 
 uint32_t          g_last_beacon_ms  = 0;
+bool              g_espnow_ok       = false;
+uint32_t          g_espnow_retry_ms = 0;
+
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
+void on_sent(const wifi_tx_info_t *, esp_now_send_status_t status) {
+#else
+void on_sent(const uint8_t *, esp_now_send_status_t status) {
+#endif
+    const uint32_t n = g_tx_completed.load(std::memory_order_relaxed) + 1U;
+    g_tx_ok_ring[n & 7U] = (status == ESP_NOW_SEND_SUCCESS);
+    g_tx_completed.store(n, std::memory_order_release);
+}
+
+uint32_t tx(const uint8_t *mac, const uint8_t *data, size_t len) {
+    if (esp_now_send(mac, data, len) != ESP_OK) return 0;
+    return g_tx_issued.fetch_add(1, std::memory_order_relaxed) + 1U;
+}
+
+// Unicast with confirmation: retries until the cam's radio MAC-ACKs it (3 tries, <= ~30 ms).
+// Commands used to be sent once with the result ignored, so at weak RSSI a Flash / Resolution /
+// WB click could vanish silently.
+bool tx_reliable(const uint8_t *mac, const uint8_t *data, size_t len) {
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        const uint32_t seq = tx(mac, data, len);
+        if (seq == 0) { delay(1); continue; }
+        const uint32_t t0 = micros();
+        bool done = false;
+        while (!(done = static_cast<int32_t>(g_tx_completed.load(std::memory_order_acquire) - seq) >= 0) &&
+               (micros() - t0) < 10000U) {
+            delayMicroseconds(50);
+        }
+        if (done && g_tx_ok_ring[seq & 7U]) { ++g_dg_cmd_ok; return true; }
+    }
+    ++g_dg_cmd_fail;
+    return false;
+}
 
 esp_err_t register_peer(const uint8_t *mac, bool encrypt) {
     if (esp_now_is_peer_exist(mac)) esp_now_del_peer(mac);
@@ -97,6 +147,21 @@ void on_espnow_recv(const uint8_t *src_mac, const uint8_t *data, int len) {
         memcpy(g_ota_ack_buf, data, 6);
         g_ota_ack_ready = true;
         portEXIT_CRITICAL_ISR(&g_mux);
+        return;
+    }
+
+    if (data[2] == P::kPktTelem && len >= 4) {
+        const size_t n = data[3];
+        if (n > 0 && n <= P::kChunkPayload && static_cast<int>(4 + n) <= len) {
+            portENTER_CRITICAL_ISR(&g_mux);
+            if (!g_telem_ready) {
+                memcpy(g_telem_buf, data + 4, n);
+                g_telem_len   = n;
+                g_telem_ready = true;
+            }
+            portEXIT_CRITICAL_ISR(&g_mux);
+            g_dg_telem = g_dg_telem + 1;
+        }
         return;
     }
 
@@ -149,6 +214,22 @@ void on_espnow_recv(const uint8_t *src_mac, const uint8_t *data, int len) {
 
 } // namespace
 
+// ESP-NOW bring-up; retried from loop() every 2 s if it fails (instead of a dongle that is
+// silently dead until someone power-cycles it)
+void start_espnow() {
+    if (esp_now_init() == ESP_OK) {
+        esp_now_set_pmk(P::kPmk);
+        esp_wifi_config_espnow_rate(WIFI_IF_STA, WIFI_PHY_RATE_6M); // Match cam: more RF margin
+        esp_now_register_recv_cb(on_espnow_recv);
+        esp_now_register_send_cb(on_sent);
+        g_espnow_ok = (register_peer(P::kBroadcastMac, false) == ESP_OK);
+    }
+    if (!g_espnow_ok) {
+        esp_now_deinit();
+        Serial.println("[DONGLE] ESP-NOW init failed - retrying in 2 s");
+    }
+}
+
 void setup() {
     Serial.setTxBufferSize(4096);
     Serial.begin(kUsbBaud);
@@ -163,15 +244,18 @@ void setup() {
     esp_wifi_set_promiscuous(false);
     WiFi.setTxPower(WIFI_POWER_17dBm);
 
-    if (esp_now_init() == ESP_OK) {
-        esp_now_set_pmk(P::kPmk);
-        esp_wifi_config_espnow_rate(WIFI_IF_STA, WIFI_PHY_RATE_6M); // Match cam: more RF margin
-        esp_now_register_recv_cb(on_espnow_recv);
-        register_peer(P::kBroadcastMac, false);
-    }
+    start_espnow();
 }
 
 void loop() {
+    if (!g_espnow_ok) {
+        if (millis() - g_espnow_retry_ms >= 2000U) {
+            g_espnow_retry_ms = millis();
+            start_espnow();
+        }
+        delay(10);
+        return;
+    }
     // Register encrypted peer in loop() — calling esp_now_add_peer inside RX ISR fails
     if (g_need_pair) {
         g_need_pair = false;
@@ -188,7 +272,7 @@ void loop() {
         g_last_beacon_ms = now;
         uint8_t beacon[11] = {P::kMagic0, P::kMagic1, P::kPktBeacon};
         memcpy(beacon + 3, P::kPairToken, 8);
-        const esp_err_t rc = esp_now_send(P::kBroadcastMac, beacon, sizeof(beacon));
+        const esp_err_t rc = (tx(P::kBroadcastMac, beacon, sizeof(beacon)) != 0) ? ESP_OK : ESP_FAIL;
         ++g_dg_beacons;
         if (!g_cam_paired) {
             Serial.printf("[DONGLE] beacon rc=%d paired=%d acks=%lu rx=%lu\n",
@@ -212,7 +296,7 @@ void loop() {
                 s_ota_state  = 1;
             } else if (g_cam_paired) {
                 const uint8_t pkt[4] = {P::kMagic0, P::kMagic1, P::kPktCmd, b};
-                esp_now_send(g_cam_mac, pkt, sizeof(pkt));
+                (void)tx_reliable(g_cam_mac, pkt, sizeof(pkt));
             }
         } else if (s_ota_state == 1) {
             if (b == P::kMagic1) {
@@ -221,9 +305,9 @@ void loop() {
             } else {
                 if (g_cam_paired) {
                     const uint8_t pkt1[4] = {P::kMagic0, P::kMagic1, P::kPktCmd, P::kMagic0};
-                    esp_now_send(g_cam_mac, pkt1, sizeof(pkt1));
+                    (void)tx_reliable(g_cam_mac, pkt1, sizeof(pkt1));
                     const uint8_t pkt2[4] = {P::kMagic0, P::kMagic1, P::kPktCmd, b};
-                    esp_now_send(g_cam_mac, pkt2, sizeof(pkt2));
+                    (void)tx_reliable(g_cam_mac, pkt2, sizeof(pkt2));
                 }
                 s_ota_state = 0;
             }
@@ -242,7 +326,7 @@ void loop() {
                 if (s_ota_need > 240U) {
                     s_ota_state = 0;
                 } else if (s_ota_need == 0U) {
-                    esp_now_send(g_cam_paired ? g_cam_mac : P::kBroadcastMac, s_ota_buf, 6);
+                    (void)tx(g_cam_paired ? g_cam_mac : P::kBroadcastMac, s_ota_buf, 6);
                     s_ota_state = 0;
                 } else {
                     s_ota_state = 4;
@@ -251,7 +335,7 @@ void loop() {
         } else if (s_ota_state == 4) {
             s_ota_buf[s_ota_pos++] = b;
             if (s_ota_pos >= static_cast<uint16_t>(6 + s_ota_need)) {
-                esp_now_send(g_cam_paired ? g_cam_mac : P::kBroadcastMac, s_ota_buf, s_ota_pos);
+                (void)tx(g_cam_paired ? g_cam_mac : P::kBroadcastMac, s_ota_buf, s_ota_pos);
                 s_ota_state = 0;
             }
         }
@@ -262,7 +346,8 @@ void loop() {
         g_dg_last_ms = now;
         Serial.printf("@D{\"up\":%lu,\"paired\":%d,\"rxage\":%lu,\"rssi\":%d,\"rx\":%lu,\"chunks\":%lu,"
                       "\"fok\":%lu,\"finc\":%lu,\"fbusy\":%lu,\"foreign\":%lu,\"usbf\":%lu,\"usbb\":%lu,"
-                      "\"usbmax\":%lu,\"pairs\":%lu,\"bcn\":%lu,\"packs\":%lu,\"heap\":%u}\n",
+                      "\"usbmax\":%lu,\"pairs\":%lu,\"bcn\":%lu,\"packs\":%lu,\"heap\":%u,"
+                      "\"cmdok\":%lu,\"cmdfail\":%lu,\"telem\":%lu}\n",
                       static_cast<unsigned long>(now / 1000U), g_cam_paired ? 1 : 0,
                       static_cast<unsigned long>(now - g_last_rx_ms), g_dg_rssi,
                       static_cast<unsigned long>(g_rx_total), static_cast<unsigned long>(g_dg_chunks),
@@ -271,8 +356,23 @@ void loop() {
                       static_cast<unsigned long>(g_dg_usb_frames), static_cast<unsigned long>(g_dg_usb_bytes),
                       static_cast<unsigned long>(g_dg_usb_us_max), static_cast<unsigned long>(g_dg_pairs),
                       static_cast<unsigned long>(g_dg_beacons), static_cast<unsigned long>(g_pair_acks),
-                      static_cast<unsigned>(ESP.getFreeHeap()));
+                      static_cast<unsigned>(ESP.getFreeHeap()),
+                      static_cast<unsigned long>(g_dg_cmd_ok), static_cast<unsigned long>(g_dg_cmd_fail),
+                      static_cast<unsigned long>(g_dg_telem));
         g_dg_usb_us_max = 0;
+    }
+
+    if (g_telem_ready) {
+        char t[P::kChunkPayload + 1];
+        size_t n = 0;
+        portENTER_CRITICAL(&g_mux);
+        n = g_telem_len;
+        memcpy(t, g_telem_buf, n);
+        g_telem_ready = false;
+        portEXIT_CRITICAL(&g_mux);
+        Serial.write(reinterpret_cast<const uint8_t *>("@T"), 2);
+        Serial.write(reinterpret_cast<const uint8_t *>(t), n);
+        Serial.write('\n');
     }
 
     if (g_ota_ack_ready) {

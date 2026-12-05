@@ -29,6 +29,8 @@ struct CamDiag {
     uint32_t frames_ok = 0, frames_fail = 0, chunk_retries = 0, chunk_timeouts = 0;
     uint32_t fail_streak = 0, pair_events = 0, beacons_rx = 0, cmds_rx = 0;
     uint32_t ir_age_ms = 0, tof_age_ms = 0;
+    uint32_t brownouts = 0;       // Consecutive brownout resets (cam lowers TX power on these)
+    int      tx_power_qdbm = 0;   // Wi-Fi TX power in 0.25 dBm units
 };
 
 // ESP32U dongle 1 Hz status line ("@D{...}")
@@ -41,6 +43,21 @@ struct DongleDiag {
     uint32_t rx = 0, chunks = 0, frames_ok = 0, frames_incomplete = 0, frames_busy = 0, foreign = 0;
     uint32_t usb_frames = 0, usb_bytes = 0, usb_write_max_us = 0;
     uint32_t pairs = 0, beacons = 0, pair_acks = 0, heap = 0;
+    uint32_t cmd_ok = 0, cmd_fail = 0, telem = 0;
+};
+
+// Camera telemetry line ("@T{...}", 5 Hz, independent of video frames)
+struct Telemetry {
+    bool     valid = false;
+    double   age_s = 1e9;         // Filled in by SerialLink::telemetry()
+    uint32_t up_s = 0;
+    bool     ir_live = false, ir_on = true;
+    int      ir_pos = 0;
+    std::array<int, 8> ir_vals{};
+    bool     tof_live = false;
+    uint8_t  tof_mask = 0;
+    std::array<int, 8> tof_mm{2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000};
+    int      flash_level = 0, res_mode = 0;
 };
 
 // Host-side (Studio) link statistics

@@ -64,6 +64,10 @@ int main(int argc, char **argv) {
     bool has_tex = false;
     uint64_t last_seq = 0;
 
+    // Command confirmation (Resolution / Flash dropdowns)
+    struct Pending { int want = -1; double t = 0.0; int tries = 0; char base = '1'; };
+    Pending pend_res{}, pend_flash{};
+
     // Dropdowns: link mode (top bar, opens down) + resolution / flash (bottom row, open up)
     perabots::ui::Dropdown dd_link{};
     perabots::ui::Dropdown dd_res{};
@@ -263,13 +267,40 @@ int main(int argc, char **argv) {
         const auto ltype    = link.link_type();
 
         // Keep STM32 (ST-Link) and ESP-NOW telemetry cleanly separated (no stale flags on unplug)
-        const bool cur_ir_live   = stm.connected ? true        : (cam_live && meta.ir_live);
-        const bool cur_ir_on     = stm.connected ? stm.ir_on   : meta.ir_on;
-        const int  cur_ir_pos    = stm.connected ? stm.ir_pos  : meta.ir_pos;
-        const auto &cur_ir_vals  = stm.connected ? stm.ir_norm : meta.ir_vals;
-        const bool cur_tof_live  = stm.connected ? true        : (cam_live && meta.tof_live);
-        const uint8_t cur_tof_mask = stm.connected ? stm.tof_mask : (cam_live ? meta.tof_mask : 0);
-        const auto   &cur_tof_mm   = stm.connected ? stm.tof_mm   : meta.tof_mm;
+        // Wireless STM32 telemetry comes from the camera's 5 Hz "@T" line, independent of video,
+        // so the sensor panel keeps updating (and shows WAIT when stale) even if video freezes.
+        const auto tel = link.telemetry();
+        const bool tel_fresh = tel.valid && tel.age_s < 1.0;
+        const bool cur_ir_live   = stm.connected ? true        : (tel_fresh ? tel.ir_live  : (cam_live && meta.ir_live));
+        const bool cur_ir_on     = stm.connected ? stm.ir_on   : (tel_fresh ? tel.ir_on    : meta.ir_on);
+        const int  cur_ir_pos    = stm.connected ? stm.ir_pos  : (tel_fresh ? tel.ir_pos   : meta.ir_pos);
+        const auto &cur_ir_vals  = stm.connected ? stm.ir_norm : (tel_fresh ? tel.ir_vals  : meta.ir_vals);
+        const bool cur_tof_live  = stm.connected ? true        : (tel_fresh ? tel.tof_live : (cam_live && meta.tof_live));
+        const uint8_t cur_tof_mask = stm.connected ? stm.tof_mask :
+                                     (tel_fresh ? (tel.tof_live ? tel.tof_mask : 0) : (cam_live ? meta.tof_mask : 0));
+        const auto   &cur_tof_mm   = stm.connected ? stm.tof_mm   : (tel_fresh ? tel.tof_mm : meta.tof_mm);
+
+        // Camera state as last reported (telemetry is fresher than video metadata)
+        const int cam_res   = std::clamp(tel_fresh ? tel.res_mode    : meta.res_mode, 0, 2);
+        const int cam_flash = std::clamp(tel_fresh ? tel.flash_level : meta.flash_level, 0, 2);
+
+        // Confirm Resolution / Flash changes: re-send until the camera reports the new value
+        // (up to 3 tries, 1.5 s apart), then warn instead of silently showing the old state.
+        auto confirm = [&](Pending &pd, int actual, const char *what) {
+            if (pd.want < 0) return;
+            if (actual == pd.want && (tel_fresh || cam_live)) { pd.want = -1; return; }
+            if (GetTime() - pd.t < 1.5) return;
+            if (pd.tries < 3) {
+                send_esp(static_cast<char>(pd.base + pd.want));
+                pd.t = GetTime();
+                ++pd.tries;
+            } else {
+                log_line(std::string("[WARN] Camera did not confirm ") + what + " change (weak link? press D)");
+                pd.want = -1;
+            }
+        };
+        confirm(pend_res, cam_res, "resolution");
+        confirm(pend_flash, cam_flash, "flash");
 
         BeginDrawing();
         ClearBackground(perabots::ui::kBg);
@@ -294,8 +325,8 @@ int main(int argc, char **argv) {
         };
 
         const int link_idx  = static_cast<int>(link.mode());
-        const int res_idx   = std::clamp(meta.res_mode, 0, 2);
-        const int flash_idx = std::clamp(meta.flash_level, 0, 2);
+        const int res_idx   = cam_res;
+        const int flash_idx = cam_flash;
 
         if (!show_diag) {
         // ===== Top-Left Card: Live ESP32-CAM Vision =====
@@ -614,10 +645,12 @@ int main(int argc, char **argv) {
         }
         if (const int pick = perabots::ui::dropdown_list(theme, dd_res, kResItems, 3, res_idx); pick >= 0) {
             send_esp(static_cast<char>('1' + pick));
+            pend_res = {pick, GetTime(), 1, '1'};
             log_line(std::string("[ESP32] Resolution -> ") + kResShort[pick]);
         }
         if (const int pick = perabots::ui::dropdown_list(theme, dd_flash, kFlashItems, 3, flash_idx); pick >= 0) {
             send_esp(static_cast<char>('4' + pick));
+            pend_flash = {pick, GetTime(), 1, '4'};
             log_line(std::string("[ESP32] ") + kFlashShort[pick]);
         }
         }

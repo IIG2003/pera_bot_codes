@@ -258,7 +258,7 @@ void process_ota_packet(const uint8_t *pkt, int len) {
 
 } // namespace
 
-void init(StatusMsgFn msg_cb) {
+void init(StatusMsgFn msg_cb, int tx_power_qdbm) {
     g_msg_cb = msg_cb;
     WiFi.mode(WIFI_STA);
     WiFi.setSleep(false);             // Stop modem-sleep clock jitter on UART0 & ESP-NOW
@@ -267,7 +267,9 @@ void init(StatusMsgFn msg_cb) {
     esp_wifi_set_promiscuous(true);
     esp_wifi_set_channel(P::kEspNowChannel, WIFI_SECOND_CHAN_NONE); // Lock fixed RF channel
     esp_wifi_set_promiscuous(false);
-    WiFi.setTxPower(WIFI_POWER_15dBm); // Avoid USB/jumper brownout spikes
+    // Default 15 dBm; camera_app lowers it after a brownout reset so a weak supply can't
+    // trap the camera in a brownout -> reboot -> brownout loop.
+    WiFi.setTxPower(static_cast<wifi_power_t>(tx_power_qdbm));
 
     if (esp_now_init() == ESP_OK) {
         esp_now_set_pmk(P::kPmk);     // Hardware AES-128-CCMP encryption key
@@ -279,12 +281,24 @@ void init(StatusMsgFn msg_cb) {
     }
 }
 
-// NOTE: deliberately NOT gated on g_frame_fail_streak. Falling back to USB after a few lost
-// frames made every short RF fade a multi-second freeze in ESP-NOW mode (nothing listens on
-// USB; the cam stopped transmitting until the next dongle beacon). Wired mode is selected
-// explicitly by Studio's 'U' hold instead. Keep sending: the first frame after a fade gets through.
+// Once paired, stay paired: no fail-streak gate and no "no contact for 5 s" expiry. Both
+// made the camera stop transmitting during an RF fade (video went to USB where nobody
+// listens) until it happened to hear a dongle beacon, turning short fades into long freezes.
+// Wired mode is selected explicitly by Studio's 'U' hold. A new dongle (other MAC) re-pairs
+// through its beacons.
 bool is_paired() {
-    return g_paired && (millis() - g_last_link_ms) < 5000U;
+    return g_paired;
+}
+
+void send_telem(const char *json, size_t len) {
+    if (!g_paired || !json || len == 0 || len > P::kChunkPayload) return;
+    uint8_t pkt[4 + P::kChunkPayload];
+    pkt[0] = P::kMagic0;
+    pkt[1] = P::kMagic1;
+    pkt[2] = P::kPktTelem;
+    pkt[3] = static_cast<uint8_t>(len);
+    memcpy(pkt + 4, json, len);
+    (void)tx(g_dongle_mac, pkt, 4 + len);
 }
 
 Stats stats() {

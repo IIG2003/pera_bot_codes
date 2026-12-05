@@ -7,6 +7,7 @@ module;
 #include <fcntl.h>
 #include <glob.h>
 #include <mutex>
+#include <cerrno>
 #include <optional>
 #include <queue>
 #include <string>
@@ -110,6 +111,13 @@ public:
     DongleDiag dongle_diag() const {
         std::scoped_lock lk(mtx_);
         return dongle_;
+    }
+
+    Telemetry telemetry() const {
+        std::scoped_lock lk(mtx_);
+        Telemetry t = telem_;
+        if (t.valid) t.age_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - telem_time_).count();
+        return t;
     }
 
     HostDiag host_diag() const {
@@ -221,13 +229,11 @@ private:
         }
 #endif
 
-        // Clean RTS reset pulse with DTR low so ESP32 boots into app (not bootloader)
-        int dtr = TIOCM_DTR;
-        int rts = TIOCM_RTS;
-        ioctl(fd, TIOCMBIC, &dtr);
-        ioctl(fd, TIOCMBIS, &rts);
-        usleep(80000);
-        ioctl(fd, TIOCMBIC, &rts);
+        // Release DTR and RTS together (one ioctl): the board keeps running. No reset pulse on
+        // open any more: every reconnect used to reboot the dongle (dropping the ESP-NOW pairing)
+        // or the camera, so a brief USB hiccup became a multi-second freeze.
+        int lines = TIOCM_DTR | TIOCM_RTS;
+        ioctl(fd, TIOCMBIC, &lines);
         return fd;
     }
 
@@ -325,6 +331,7 @@ private:
             d.fail_streak = u("d_streak"); d.pair_events = u("d_pairs");
             d.beacons_rx = u("d_bcn");    d.cmds_rx = u("d_cmds");
             d.ir_age_ms = u("d_irage");   d.tof_age_ms = u("d_tofage");
+            d.brownouts = u("d_bo");      d.tx_power_qdbm = static_cast<int>(detail::json_get_number(j, "d_txp"));
         }
         return m;
     }
@@ -332,6 +339,7 @@ private:
     static DongleDiag parse_dongle_json(const std::string &j) {
         auto u = [&](const char *k) { return static_cast<uint32_t>(detail::json_get_number(j, k)); };
         DongleDiag d;
+        d.cmd_ok = u("cmdok");        d.cmd_fail = u("cmdfail");    d.telem = u("telem");
         d.valid = true;
         d.up_s = u("up");             d.paired = u("paired") != 0;  d.rx_age_ms = u("rxage");
         d.rssi = static_cast<int>(detail::json_get_number(j, "rssi"));
@@ -343,21 +351,58 @@ private:
         return d;
     }
 
-    // Extracts complete "@D{...}\n" dongle status lines from non-frame bytes [b, e).
-    // Returns the offset of an incomplete trailing "@D{" (to keep for the next read) or npos.
+    static Telemetry parse_telem_json(const std::string &j) {
+        Telemetry t;
+        t.valid    = true;
+        t.up_s     = static_cast<uint32_t>(detail::json_get_number(j, "up"));
+        t.ir_on    = static_cast<int>(detail::json_get_number(j, "iron", 1.0)) != 0;
+        t.ir_live  = detail::json_get_bool(j, "irlive");
+        t.ir_pos   = static_cast<int>(detail::json_get_number(j, "irpos"));
+        t.tof_live = detail::json_get_bool(j, "toflive");
+        t.tof_mask = static_cast<uint8_t>(detail::json_get_number(j, "tofmask"));
+        t.flash_level = static_cast<int>(detail::json_get_number(j, "flash"));
+        t.res_mode    = static_cast<int>(detail::json_get_number(j, "rmode"));
+        auto csv8 = [&](const char *key, std::array<int, 8> &out) {
+            const std::string v = detail::json_get_string(j, key);
+            size_t p = 0;
+            for (int i = 0; i < 8 && p < v.size(); ++i) {
+                const size_t c = v.find(',', p);
+                try { out[i] = std::stoi(v.substr(p, c == std::string::npos ? c : c - p)); } catch (...) {}
+                if (c == std::string::npos) break;
+                p = c + 1;
+            }
+        };
+        csv8("ir", t.ir_vals);
+        csv8("tof", t.tof_mm);
+        return t;
+    }
+
+    // Extracts complete "@D{...}\n" (dongle status) and "@T{...}\n" (camera telemetry) lines
+    // from non-frame bytes [b, e). Returns the offset of an incomplete trailing line (to keep
+    // for the next read) or npos.
     size_t consume_text(const uint8_t *b, const uint8_t *e) {
-        static constexpr char kTag[] = "@D{";
         const uint8_t *p = b;
         while (true) {
-            const uint8_t *t = std::search(p, e, kTag, kTag + 3);
+            const uint8_t *t = p;
+            for (;; ++t) {
+                t = std::find(t, e, static_cast<uint8_t>('@'));
+                if (t == e || (e - t) < 3) break;
+                if ((t[1] == 'D' || t[1] == 'T') && t[2] == '{') break;
+            }
             if (t == e) return std::string::npos;
+            if ((e - t) < 3) return static_cast<size_t>(t - b);
             const uint8_t *nl = std::find(t, e, static_cast<uint8_t>('\n'));
             if (nl == e) return (e - t) < 1024 ? static_cast<size_t>(t - b) : std::string::npos;
             const std::string js(reinterpret_cast<const char *>(t + 2), static_cast<size_t>(nl - t - 2));
             {
                 std::scoped_lock lk(mtx_);
-                dongle_ = parse_dongle_json(js);
-                dongle_time_ = std::chrono::steady_clock::now();
+                if (t[1] == 'D') {
+                    dongle_ = parse_dongle_json(js);
+                    dongle_time_ = std::chrono::steady_clock::now();
+                } else {
+                    telem_ = parse_telem_json(js);
+                    telem_time_ = std::chrono::steady_clock::now();
+                }
             }
             parsed_text_bytes_ += static_cast<uint64_t>(nl - t + 1);
             p = nl + 1;
@@ -488,12 +533,16 @@ private:
                 FD_SET(fd, &rfds);
                 timeval tv{0, 40000};
                 int sel = select(fd + 1, &rfds, nullptr, nullptr, &tv);
-                if (sel < 0) break;
+                if (sel < 0) {
+                    if (errno == EINTR || errno == EAGAIN) continue; // Transient: keep the port open
+                    break;                                           // Real error: reconnect
+                }
 
                 if (sel > 0 && FD_ISSET(fd, &rfds)) {
                     uint8_t tmp[8192];
                     ssize_t n = ::read(fd, tmp, sizeof(tmp));
-                    if (n <= 0) break;
+                    if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+                    if (n <= 0) break; // EOF / ENXIO / EIO: device unplugged or reset -> reconnect
                     buf.insert(buf.end(), tmp, tmp + n);
                     std::scoped_lock lk(mtx_);
                     host_.bytes_rx += static_cast<uint64_t>(n);
@@ -577,6 +626,12 @@ private:
             connected_.store(false);
             streaming_.store(false);
             fps_.store(0.0f);
+            // Back off between reconnects (250 ms -> 2 s) so a flapping port can't become a
+            // tight open/close loop; reset once a session delivers frames.
+            if (!st.stop_requested() && !reconnect_req_.load(std::memory_order_relaxed)) {
+                reconnect_backoff_ms_ = got_any_frame ? 250 : std::min(2000, reconnect_backoff_ms_ * 2);
+                std::this_thread::sleep_for(std::chrono::milliseconds(reconnect_backoff_ms_));
+            }
         }
     }
 
@@ -591,12 +646,15 @@ private:
     // Diagnostics (guarded by mtx_, except parsed_text_bytes_ which only the worker touches)
     DongleDiag dongle_{};
     std::chrono::steady_clock::time_point dongle_time_{};
+    Telemetry telem_{};
+    std::chrono::steady_clock::time_point telem_time_{};
     HostDiag host_{};
     std::chrono::steady_clock::time_point host_last_frame_{};
     std::chrono::steady_clock::time_point host_gap_win_{};
     double host_gap_acc_ = 0.0;
     bool host_has_frame_ = false;
     uint64_t parsed_text_bytes_ = 0;
+    int reconnect_backoff_ms_ = 250;
 
     std::atomic<bool> connected_{false};
     std::atomic<bool> streaming_{false};

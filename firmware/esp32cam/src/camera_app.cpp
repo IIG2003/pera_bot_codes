@@ -89,6 +89,12 @@ uint32_t          g_dg_send_us    = 0; // Previous frame's send time (USB write 
 uint32_t          g_dg_jpg_fail   = 0;
 uint32_t          g_dg_frame_seq  = 0; // Frames handed to the output (gaps at Studio = lost)
 const char       *g_dg_rst        = "?";
+int               g_dg_txp_qdbm   = 60; // Wi-Fi TX power in use (0.25 dBm units)
+
+// Consecutive brownout resets (survives the reset in RTC no-init RAM; magic-checked)
+RTC_NOINIT_ATTR uint32_t g_bo_magic;
+RTC_NOINIT_ATTR uint32_t g_bo_count;
+static constexpr uint32_t kBoMagic = 0xB0B0CAFEUL;
 
 const char *reset_reason_str() {
     switch (esp_reset_reason()) {
@@ -108,6 +114,15 @@ const char *reset_reason_str() {
 
 bool usb_output_held() {
     return g_usb_hold && static_cast<int32_t>(g_usb_hold_until - millis()) > 0;
+}
+
+// Single decision point for where video AND telemetry go
+bool output_is_espnow() {
+#if ENABLE_ESPNOW
+    return !usb_output_held() && perabots::wireless::is_paired();
+#else
+    return false;
+#endif
 }
 
 void set_msg(const char *s) {
@@ -197,12 +212,10 @@ void send_studio_frame(const perabots::vision::Result &m,
     // Diagnostics block (appended to the JSON)
     char diag[640];
     {
-        const bool via_espnow =
+        const bool via_espnow = output_is_espnow();
 #if ENABLE_ESPNOW
-            !usb_output_held() && perabots::wireless::is_paired();
         const auto ws = perabots::wireless::stats();
 #else
-            false;
         const perabots::wireless::Stats ws{};
 #endif
         snprintf(diag, sizeof(diag),
@@ -211,7 +224,8 @@ void send_studio_frame(const perabots::vision::Result &m,
                  "\"d_cvus\":%lu,\"d_jpgus\":%lu,\"d_jpgb\":%u,\"d_sendus\":%lu,\"d_jpgfail\":%lu,"
                  "\"d_out\":\"%s\",\"d_hold\":%s,\"d_paired\":%s,\"d_rssi\":%d,\"d_linkage\":%lu,"
                  "\"d_fok\":%lu,\"d_ffail\":%lu,\"d_retry\":%lu,\"d_tmo\":%lu,\"d_streak\":%u,"
-                 "\"d_pairs\":%lu,\"d_bcn\":%lu,\"d_cmds\":%lu,\"d_irage\":%lu,\"d_tofage\":%lu",
+                 "\"d_pairs\":%lu,\"d_bcn\":%lu,\"d_cmds\":%lu,\"d_irage\":%lu,\"d_tofage\":%lu,"
+                 "\"d_bo\":%lu,\"d_txp\":%d",
                  static_cast<unsigned long>(millis() / 1000UL), g_dg_rst,
                  static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMinFreeHeap()),
                  static_cast<unsigned>(ESP.getFreePsram()),
@@ -227,7 +241,8 @@ void send_studio_frame(const perabots::vision::Result &m,
                  static_cast<unsigned>(ws.fail_streak), static_cast<unsigned long>(ws.pair_events),
                  static_cast<unsigned long>(ws.beacons_rx), static_cast<unsigned long>(ws.cmds_rx),
                  static_cast<unsigned long>(g_ir_live ? millis() - g_ir_ms : 999999UL),
-                 static_cast<unsigned long>(g_tof_live ? millis() - g_tof_ms : 999999UL));
+                 static_cast<unsigned long>(g_tof_live ? millis() - g_tof_ms : 999999UL),
+                 static_cast<unsigned long>(g_bo_count), g_dg_txp_qdbm);
     }
 
     char meta[1408];
@@ -273,7 +288,7 @@ void send_studio_frame(const perabots::vision::Result &m,
     };
 
 #if ENABLE_ESPNOW
-    if (!usb_output_held() && perabots::wireless::is_paired()) {
+    if (output_is_espnow()) {
         perabots::wireless::send_frame(magic, hdr,
                                        reinterpret_cast<const uint8_t *>(meta),
                                        static_cast<size_t>(meta_len), jpg, jpg_len);
@@ -287,8 +302,37 @@ void send_studio_frame(const perabots::vision::Result &m,
     if (jpg && jpg_len > 0) Serial.write(jpg, jpg_len);
 }
 
+// 5 Hz STM32 telemetry + camera state, sent on its own (not inside video frames), so the
+// sensor panel keeps updating while video is frozen and Studio can confirm commands.
+// ESP-NOW: kPktTelem packet (dongle prints it as "@T{...}"); USB: "@T{...}\n" text line.
+void send_telemetry() {
+    char js[232];
+    const uint32_t now = millis();
+    const bool ir_ok  = g_ir_live && (now - g_ir_ms) < kTelemStaleMs;
+    const bool tof_ok = g_tof_live && (now - g_tof_ms) < kTelemStaleMs;
+    const int n = snprintf(js, sizeof(js),
+        "{\"up\":%lu,\"iron\":%d,\"irlive\":%s,\"irpos\":%d,\"ir\":\"%d,%d,%d,%d,%d,%d,%d,%d\","
+        "\"toflive\":%s,\"tofmask\":%u,\"tof\":\"%d,%d,%d,%d,%d,%d,%d,%d\",\"flash\":%d,\"rmode\":%d}",
+        static_cast<unsigned long>(now / 1000UL), g_ir_on, ir_ok ? "true" : "false", g_ir_pos,
+        g_ir_vals[0], g_ir_vals[1], g_ir_vals[2], g_ir_vals[3], g_ir_vals[4], g_ir_vals[5], g_ir_vals[6], g_ir_vals[7],
+        tof_ok ? "true" : "false", static_cast<unsigned>(g_tof_mask),
+        g_tof_mm[0], g_tof_mm[1], g_tof_mm[2], g_tof_mm[3], g_tof_mm[4], g_tof_mm[5], g_tof_mm[6], g_tof_mm[7],
+        g_flash_lvl, g_res_mode);
+    if (n <= 0 || n >= static_cast<int>(sizeof(js))) return;
+#if ENABLE_ESPNOW
+    if (output_is_espnow()) {
+        perabots::wireless::send_telem(js, static_cast<size_t>(n));
+        return;
+    }
+#endif
+    Serial.write(reinterpret_cast<const uint8_t *>("@T"), 2);
+    Serial.write(reinterpret_cast<const uint8_t *>(js), static_cast<size_t>(n));
+    Serial.write('\n');
+}
+
 void vision_task_core0(void *) {
     int null_streak = 0;
+    int init_fails  = 0;
     for (;;) {
         const int req = g_req_res_mode;
         if (req >= 0) {
@@ -298,16 +342,21 @@ void vision_task_core0(void *) {
         }
 
         if (!g_cam_ok) {
-            vTaskDelay(pdMS_TO_TICKS(100));
-            init_camera_for_mode(g_res_mode);
+            // Back off 100 ms -> 3.2 s between failed inits: a dead/unplugged sensor must not
+            // turn into a tight init loop that starves everything else (no reboot, keep running).
+            const int shift = init_fails < 5 ? init_fails : 5;
+            vTaskDelay(pdMS_TO_TICKS(100U << shift));
+            if (init_camera_for_mode(g_res_mode)) init_fails = 0;
+            else if (init_fails < 100) ++init_fails;
             continue;
         }
 
         camera_fb_t *fb = esp_camera_fb_get();
         if (!fb) {
             g_dg_fb_null = g_dg_fb_null + 1;
-            // Flight-safe camera self-heal: recover automatically if OV3660 DMA stalls!
-            if (++null_streak >= 15) {
+            // Sensor self-heal after 3 empty grabs (each can wait the driver's multi-second
+            // timeout; 15 meant up to a minute of frozen video before re-init).
+            if (++null_streak >= 3) {
                 null_streak = 0;
                 init_camera_for_mode(g_res_mode);
             }
@@ -393,8 +442,15 @@ void setup() {
 
     Serial2.begin(kStm32Baud, SERIAL_8N1, kStm32RxPin, kStm32TxPin);
 
+    // Brownout guard: after a brownout reset, start with lower Wi-Fi TX power (current peaks
+    // are what drag a weak supply down), stepping further down on repeated brownouts.
+    const bool brownout = (esp_reset_reason() == ESP_RST_BROWNOUT);
+    if (g_bo_magic != kBoMagic) { g_bo_magic = kBoMagic; g_bo_count = 0; }
+    g_bo_count = brownout ? g_bo_count + 1 : 0;
+    g_dg_txp_qdbm = (g_bo_count == 0) ? 60 : (g_bo_count == 1 ? 52 : 44); // 15 / 13 / 11 dBm
+
 #if ENABLE_ESPNOW
-    perabots::wireless::init(set_msg);
+    perabots::wireless::init(set_msg, g_dg_txp_qdbm);
 #endif
 
     ledcAttach(kFlashPin, 5000, 8);
@@ -407,6 +463,8 @@ void setup() {
 
 void loop() {
     static uint32_t last_seq = 0;
+
+    static uint32_t last_telem_ms = 0;
 
     for (int n = 0; n < 32 && Serial.available(); ++n) {
         handle_cmd(static_cast<char>(Serial.read()), false);
@@ -459,6 +517,11 @@ void loop() {
         } else {
             g_s2_len = 0;
         }
+    }
+
+    if (millis() - last_telem_ms >= 200U) {
+        last_telem_ms = millis();
+        send_telemetry();
     }
 
     perabots::vision::Result res{};

@@ -20,6 +20,8 @@ inline constexpr uint8_t  kPktBeacon       = 0x04U;
 inline constexpr uint8_t  kPktOtaReq       = 0x05U;
 inline constexpr uint8_t  kPktOtaAck       = 0x06U;
 inline constexpr uint8_t  kPktPairAck      = 0x07U;
+inline constexpr uint8_t  kPktTelem        = 0x08U;  // Cam -> dongle: small JSON telemetry (5 Hz),
+                                                     // independent of video frames
 
 // OTA subcommands & status codes
 inline constexpr uint8_t  kOtaBegin        = 0x10U;

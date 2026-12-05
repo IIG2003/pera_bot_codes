@@ -25,6 +25,7 @@ inline constexpr uint8_t kBaseAddr7    = 0x30U; // Assigned 0x30..0x37
 
 struct State {
     uint8_t online_mask = 0U; // bit i = 1 if ToF (i+1) responded
+    std::array<uint8_t, 8> fails{}; // Consecutive I2C failures per sensor
     std::array<uint16_t, 8> mm{0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF};
 };
 
@@ -161,6 +162,7 @@ inline void init_all(State &st) {
 
     st.online_mask = 0U;
     st.mm.fill(0xFFFFU);
+    st.fails.fill(0U);
 
     // 1) Hold ALL 8 VL53L0X sensors in shutdown (XSHUT LOW)
     for (const auto &p : kXshutPins) detail::xshut_setup(p);
@@ -193,7 +195,16 @@ inline void poll_all(State &st) {
         if ((st.online_mask & (1U << i)) == 0U) continue;
         const uint8_t addr = static_cast<uint8_t>(kBaseAddr7 + i);
         uint8_t status = 0U;
-        if (!detail::read_reg(addr, 0x13U, status)) continue;
+        if (!detail::read_reg(addr, 0x13U, status)) {
+            // A dead/unplugged sensor costs a 10 ms I2C timeout every poll; after 5 in a row take
+            // it offline so it can't stall the control loop. 'tof scan' brings it back.
+            if (++st.fails[i] >= 5U) {
+                st.online_mask &= static_cast<uint8_t>(~(1U << i));
+                st.mm[i] = 0xFFFFU;
+            }
+            continue;
+        }
+        st.fails[i] = 0U;
         if ((status & 0x07U) == 0U) continue; // Measurement not ready yet
 
         uint16_t dist = 0xFFFFU;
