@@ -8,6 +8,7 @@ import vision_uart;
 import qtr8rc;
 import vl53l0x;
 import ota_flash;
+import uart2_rx;
 
 /* Exposed in RAM so PeraBots Studio / OpenOCD CLI can inspect all sensors live */
 extern "C" {
@@ -31,6 +32,10 @@ volatile uint8_t  g_esp_cmd         = 0U; // Studio -> STM32 -> PD5 TX -> ESP32 
 void SysTick_Handler(void) {
     HAL_IncTick();
 }
+
+void USART2_IRQHandler(void) {
+    uart2_rx::on_irq();
+}
 }
 
 static vision::Packet  g_pkt{};
@@ -39,6 +44,11 @@ static vl53l0x::State  g_tof{};
 static uint32_t g_last_blink_ms = 0U;
 static uint32_t g_last_cal_ms   = 0U;
 static uint32_t g_last_sens_ms  = 0U;
+// Remote calibration window: Studio 'cal' ($CAL) wipes QTR min/max, so it must also sweep-learn
+// for a while. Before, only a physically HELD K1 button learned, so a remote 'cal' left every
+// channel at norm=0 (line sensor dead) until someone pressed K1.
+static constexpr uint32_t kRemoteCalMs = 5000U;
+static uint32_t g_cal_until_ms  = 0U;
 
 static void init_cal_button() {
     RCC->AHB4ENR |= RCC_AHB4ENR_GPIOEEN;
@@ -67,6 +77,7 @@ static inline void feed_watchdog() {
 }
 
 extern "C" void app_init(void) {
+    led::init();
     init_cal_button();
     qtr8rc::init();         // D1..D8 = PC0,PC2,PA0,PA2,PA4,PA6,PC4,PB0 | IR = PE6
     vl53l0x::init_all(g_tof); // I2C1 (PB8/PB9) + XSHUT = PB2,PE8,PE10,PE12,PE14,PB10,PB12,PB14
@@ -92,6 +103,7 @@ extern "C" void app_loop(void) {
     if (cmds.tof_scan)  g_tof_rescan_cmd = 1U;
     if (cmds.cal) {
         qtr8rc::reset_calibration();
+        g_cal_until_ms = HAL_GetTick() + kRemoteCalMs; // Sweep the robot over line + floor now
         vision::send_cmd('\n');
         vision::send_cmd('W');
     }
@@ -118,7 +130,8 @@ extern "C" void app_loop(void) {
     const uint32_t now = HAL_GetTick();
 
     // 2) Physical Calibration Button (K1 / PE3)
-    const bool cal_held = cal_button_pressed();
+    const bool cal_held   = cal_button_pressed();
+    const bool remote_cal = static_cast<int32_t>(g_cal_until_ms - now) > 0;
     if (cal_held && (now - g_last_cal_ms) > 500U) {
         g_last_cal_ms = now;
         qtr8rc::reset_calibration();
@@ -130,7 +143,7 @@ extern "C" void app_loop(void) {
     if (!ota::active() && (now - g_last_sens_ms) >= 30U) {
         g_last_sens_ms = now;
 
-        qtr8rc::read(g_ir, cal_held);
+        qtr8rc::read(g_ir, cal_held || remote_cal);
         for (int i = 0; i < 8; ++i) {
             g_qtr_raw[i]  = g_ir.raw_us[i];
             g_qtr_norm[i] = g_ir.norm[i];

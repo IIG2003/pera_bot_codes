@@ -64,6 +64,9 @@ bool     g_ir_live    = false;
 uint8_t  g_tof_mask   = 0;
 int      g_tof_mm[8]  = {2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000};
 bool     g_tof_live   = false;
+uint32_t g_ir_ms      = 0;  // Last $IR / $TOF line from the STM32: telemetry goes stale (not
+uint32_t g_tof_ms     = 0;  // "live" forever) if the STM32 resets, hangs or is unplugged
+static constexpr uint32_t kTelemStaleMs = 1000;
 char     g_s2_line[128] = {};
 uint8_t  g_s2_len     = 0;
 
@@ -173,10 +176,10 @@ void send_studio_frame(const perabots::vision::Result &m,
         static_cast<int>(m.row_mid.x),  m.row_mid.found  ? "true" : "false",
         static_cast<int>(m.row_near.x), m.row_near.found ? "true" : "false",
         static_cast<int>(m.line_err), static_cast<int>(m.line_angle), m.path_state,
-        g_ir_on, g_ir_live ? "true" : "false", g_ir_pos,
+        g_ir_on, (g_ir_live && (millis() - g_ir_ms) < kTelemStaleMs) ? "true" : "false", g_ir_pos,
         g_ir_vals[0], g_ir_vals[1], g_ir_vals[2], g_ir_vals[3],
         g_ir_vals[4], g_ir_vals[5], g_ir_vals[6], g_ir_vals[7],
-        g_tof_live ? "true" : "false", static_cast<unsigned>(g_tof_mask),
+        (g_tof_live && (millis() - g_tof_ms) < kTelemStaleMs) ? "true" : "false", static_cast<unsigned>(g_tof_mask),
         g_tof_mm[0], g_tof_mm[1], g_tof_mm[2], g_tof_mm[3],
         g_tof_mm[4], g_tof_mm[5], g_tof_mm[6], g_tof_mm[7],
         m.stage, g_flash_lvl, msg);
@@ -355,6 +358,7 @@ void loop() {
                     for (int i = 0; i < 8; ++i) g_ir_vals[i] = d[i];
                     g_ir_pos = pos;
                     g_ir_live = true;
+                    g_ir_ms   = millis();
                 }
             } else if (strncmp(g_s2_line, "$TOF,", 5) == 0) {
                 unsigned mask = 0;
@@ -364,6 +368,7 @@ void loop() {
                     g_tof_mask = static_cast<uint8_t>(mask);
                     for (int i = 0; i < 8; ++i) g_tof_mm[i] = d[i];
                     g_tof_live = true;
+                    g_tof_ms   = millis();
                 }
             }
         } else if (g_s2_len < sizeof(g_s2_line) - 1U) {

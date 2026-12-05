@@ -7,6 +7,7 @@ module;
 export module vision_uart;
 
 import ota_flash;
+import uart2_rx;
 
 export namespace vision {
 
@@ -99,6 +100,7 @@ inline void init() {
     USART2->CR1 = 0U;
     USART2->BRR = 120000000U / 115200U; // 1041 (0.03% error @ 120 MHz D2PCLK1)
     USART2->CR1 = USART_CR1_RE | USART_CR1_TE | USART_CR1_UE;
+    uart2_rx::enable(); // Interrupt-driven RX: no more overrun-lost bytes while the loop is busy
 }
 
 // Send a single control byte to ESP32-CAM over USART2 (PD5 TX -> ESP32 GPIO 14 RX)
@@ -128,12 +130,8 @@ struct HostCmds {
 inline bool poll(Packet &out, HostCmds &cmds) {
     bool updated = false;
 
-    if (USART2->ISR & (USART_ISR_ORE | USART_ISR_FE | USART_ISR_NE)) {
-        USART2->ICR = USART_ICR_ORECF | USART_ICR_FECF | USART_ICR_NECF;
-    }
-
-    for (int rx_budget = 0; rx_budget < 128 && (USART2->ISR & USART_ISR_RXNE_RXFNE); ++rx_budget) {
-        const uint8_t raw = static_cast<uint8_t>(USART2->RDR & 0xFFU);
+    uint8_t raw = 0U;
+    for (int rx_budget = 0; rx_budget < 512 && uart2_rx::pop(raw); ++rx_budget) {
         if (detail::ota_magic_a5) {
             detail::ota_magic_a5 = false;
             if (raw == 0x5AU) {

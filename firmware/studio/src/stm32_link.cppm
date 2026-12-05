@@ -164,7 +164,9 @@ private:
 
             if (sock >= 0) {
                 while (!st.stop_requested()) {
-                    tcl_cmd(sock, "halt");
+                    // No halt/resume: Cortex-M memory reads/writes work while the core runs (the
+                    // telemetry lives in uncached DTCM). Halting 10x/s froze the control loop and
+                    // let USART2 overrun, dropping ESP32-CAM bytes on every poll.
 
                     const int req_ir = ir_cmd_req_.exchange(-1, std::memory_order_relaxed);
                     if (req_ir >= 0) {
@@ -208,8 +210,6 @@ private:
                         parse_hex_list(tcl_cmd(sock, "read_memory " + a_tmask + " 8 1"), &tmask, 1);
                         parse_hex_list(tcl_cmd(sock, "read_memory " + a_tmm + " 16 8"), tmm, 8);
                     }
-
-                    tcl_cmd(sock, "resume");
 
                     if (!ok) break;
 

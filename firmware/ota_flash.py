@@ -52,10 +52,18 @@ def find_dongle_port() -> str:
         "/dev/cu.wchusbserial*",
         "/dev/cu.usbmodem*",
     ]
-    for pat in patterns:
-        hits = sorted(glob.glob(pat))
-        if hits:
-            return hits[0]
+    # macOS: CH340 cam ports are cu.wchusbserial* or cu.usbserial-<location id> (1..9 first digit);
+    # the CP2102 dongle is cu.SLAB_USBtoUART* or cu.usbserial-<serial no.> ("0001"). Never pick the
+    # wired cam when the dongle is plugged in too (that used to happen: plain first-match glob).
+    def is_wired_cam(p: str) -> bool:
+        if "wchusbserial" in p:
+            return True
+        tail = p.rsplit("usbserial-", 1)[-1] if "usbserial-" in p else ""
+        return tail[:1] in "123456789" and tail[:1] != "" and tail.isdigit()
+    hits = [h for pat in patterns for h in sorted(glob.glob(pat))]
+    dongles = [h for h in hits if not is_wired_cam(h)]
+    if dongles:
+        return dongles[0]
     sys.exit("ERROR: No ESP32U dongle found on /dev/cu.* — plug in your ESP32U dongle first.")
 
 

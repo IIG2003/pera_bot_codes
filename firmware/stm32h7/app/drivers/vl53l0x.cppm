@@ -168,6 +168,9 @@ inline void init_all(State &st) {
 
     // 2) Wake one-by-one, reassign unique I2C address 0x30..0x37, start continuous ranging
     for (uint8_t i = 0U; i < 8U; ++i) {
+        // Runtime 'tof scan' runs with IWDG1 (2 s) armed; a flaky sensor costs up to ~1 s of
+        // I2C timeouts + ref-cal waits, so feed per sensor. (No effect before IWDG is started.)
+        IWDG1->KR = 0xAAAAU;
         detail::xshut_wake(kXshutPins[i]);
         HAL_Delay(10U); // VL53L0X boot time is ~1.5 ms; 10 ms is rock-solid
 

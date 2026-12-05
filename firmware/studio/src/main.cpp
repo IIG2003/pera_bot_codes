@@ -47,6 +47,7 @@ int main(int argc, char **argv) {
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_WINDOW_HIGHDPI);
     InitWindow(1180, 750, "PeraBots Studio — Vision + 8x ToF + QTR-8RC + Console");
     SetTargetFPS(60);
+    SetExitKey(KEY_NULL); // Esc leaves the console search bar; it must not quit Studio
 
     perabots::ui::Theme theme;
     theme.load();
@@ -98,12 +99,11 @@ int main(int argc, char **argv) {
             link.send_command('X');
             log_line("[STM32] PE6 IR emitters -> OFF");
         } else if (c == "ir toggle") {
-            link.send_command('I');
-            if (stm.connected) stm32.toggle_ir();
+            // One path only: with ST-Link AND the cam link up, toggling via both flipped it twice
+            if (stm.connected) stm32.toggle_ir(); else link.send_command('I');
             log_line("[STM32] Toggled PE6 IR emitters");
         } else if (c == "tof scan") {
-            if (stm.connected) stm32.rescan_tof();
-            link.send_command('T');
+            if (stm.connected) stm32.rescan_tof(); else link.send_command('T');
             log_line("[STM32] Triggered 8x VL53L0X XSHUT rescan (PB2..PB14)");
         } else if (c == "cal") {
             link.send_command('C');
@@ -201,7 +201,10 @@ int main(int argc, char **argv) {
             if (IsKeyPressed(KEY_V)) { link.send_command('V'); log_line("[CMD] Video"); }
             if (IsKeyPressed(KEY_F)) { send_esp('F'); log_line("[STM32->ESP32] Flash cycle"); }
             if (IsKeyPressed(KEY_W)) { send_esp('W'); log_line("[STM32->ESP32] WB Calibrate"); }
-            if (IsKeyPressed(KEY_I)) { link.send_command('I'); stm32.toggle_ir(); log_line("[STM32] IR Toggle"); }
+            if (IsKeyPressed(KEY_I)) {
+                if (stm.connected) stm32.toggle_ir(); else link.send_command('I');
+                log_line("[STM32] IR Toggle");
+            }
             if (IsKeyPressed(KEY_R)) { send_esp('R'); log_line("[STM32->ESP32] Resolution cycle"); }
             if (IsKeyPressed(KEY_ONE))   send_esp('1');
             if (IsKeyPressed(KEY_TWO))   send_esp('2');
@@ -447,8 +450,7 @@ int main(int argc, char **argv) {
         Rectangle scan_btn{1048, 71, 86, 22};
         const bool scan_hov = CheckCollisionPointRec(mpos, scan_btn);
         if (scan_hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-            if (stm.connected) stm32.rescan_tof();
-            link.send_command('T');
+            if (stm.connected) stm32.rescan_tof(); else link.send_command('T');
             log_line("[STM32] Rescanning 8x VL53L0X...");
         }
         DrawRectangleRounded(scan_btn, 0.45f, 6, scan_hov ? perabots::ui::kSlateH : perabots::ui::kCardHi);
@@ -500,7 +502,8 @@ int main(int argc, char **argv) {
         Rectangle ir_btn{1044, 283, 90, 22};
         const bool ir_hov = CheckCollisionPointRec(mpos, ir_btn);
         if (ir_hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-            link.send_command('I'); stm32.toggle_ir(); log_line("[CMD] IR Toggle");
+            if (stm.connected) stm32.toggle_ir(); else link.send_command('I');
+            log_line("[CMD] IR Toggle");
         }
         const Color ir_bg = cur_ir_on ? Color{22, 101, 52, 255} : perabots::ui::kSlate;
         DrawRectangleRounded(ir_btn, 0.45f, 6, ir_hov ? perabots::ui::kSlateH : ir_bg);
@@ -552,7 +555,11 @@ int main(int argc, char **argv) {
 
         // Searchable Command Input Bar
         Rectangle in_box{32, 606, 1116, 30};
-        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        Rectangle out_box{32, 642, 1116, 82};
+        // Clicks in the suggestion list keep focus; otherwise the list vanished on mouse-down
+        // and its rows could never be clicked.
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+            !(console_focused && !input_buf.empty() && CheckCollisionPointRec(mpos, out_box))) {
             console_focused = CheckCollisionPointRec(mpos, in_box);
         }
         DrawRectangleRounded(in_box, 0.2f, 6, perabots::ui::kWell);
@@ -566,7 +573,6 @@ int main(int argc, char **argv) {
                                 (input_buf.empty() && !console_focused) ? perabots::ui::kMuted : perabots::ui::kText);
 
         // Console Log Area (or Live Searchable Command Suggestions when typing!)
-        Rectangle out_box{32, 642, 1116, 82};
         DrawRectangleRounded(out_box, 0.08f, 6, perabots::ui::kWell);
         DrawRectangleRoundedLinesEx(out_box, 0.08f, 6, 1.0f, perabots::ui::kBorder);
 

@@ -6,6 +6,8 @@ module;
 
 export module ota_flash;
 
+import uart2_rx;
+
 export namespace ota {
 
 inline constexpr uint32_t kBank1Base  = 0x08000000U;
@@ -51,14 +53,34 @@ inline void send_ack(uint8_t status, uint16_t seq) {
 
 inline bool read_uart2_byte_timeout(uint8_t &out, uint32_t timeout_ms) {
     const uint32_t t0 = HAL_GetTick();
-    while ((USART2->ISR & USART_ISR_RXNE_RXFNE) == 0U) {
-        if (USART2->ISR & (USART_ISR_ORE | USART_ISR_FE | USART_ISR_NE)) {
-            USART2->ICR = USART_ICR_ORECF | USART_ICR_FECF | USART_ICR_NECF;
-        }
+    while (!uart2_rx::pop(out)) {
         if ((HAL_GetTick() - t0) >= timeout_ms) return false;
     }
-    out = static_cast<uint8_t>(USART2->RDR & 0xFFU);
     return true;
+}
+
+inline void feed_iwdg() { IWDG1->KR = 0xAAAAU; }
+
+// D-cache invalidate by address (CMSIS SCB_InvalidateDCache_by_Addr is TU-local static inline)
+void dcache_invalidate(uint32_t addr, uint32_t size) {
+    if ((SCB->CCR & SCB_CCR_DC_Msk) == 0U) return;
+    const uint32_t end = addr + size;
+    __DSB();
+    for (uint32_t a = addr & ~31U; a < end; a += 32U) SCB->DCIMVAC = a;
+    __DSB();
+    __ISB();
+}
+
+// Stretch IWDG1 to its maximum (~32 s) for the final Bank 1 erase/copy. A 128 KB sector erase
+// can take > 2 s (datasheet max), and a watchdog reset half-way through erasing Bank 1 leaves
+// no bootable firmware (recoverable only with an ST-Link). Runs from RAM, IRQs off.
+__attribute__((section(".data.ota_ram"), noinline))
+void iwdg_stretch_max() {
+    IWDG1->KR  = 0x5555U;
+    IWDG1->PR  = 6U;       // /256 -> 125 Hz
+    IWDG1->RLR = 0x0FFFU;  // 4095 / 125 Hz = ~32.7 s
+    for (uint32_t guard = 0U; guard < 2000000U && IWDG1->SR != 0U; ++guard) {}
+    IWDG1->KR  = 0xAAAAU;
 }
 
 // Executes 100% from DTCMRAM (0x20000000) with interrupts disabled -> ZERO Flash fetches!
@@ -68,6 +90,7 @@ void ram_copy_bank2_to_bank1_and_reset(uint32_t size_bytes) {
     __disable_irq();
     __DSB();
     __ISB();
+    iwdg_stretch_max();
 
     // Unlock Bank 1 Flash
     if (FLASH->CR1 & FLASH_CR_LOCK) {
@@ -125,6 +148,7 @@ struct Session {
     uint32_t expected_crc = 0U;
     uint32_t written      = 0U;
     uint16_t next_seq     = 0U;
+    uint32_t last_ms      = 0U; // Last OTA frame; session expires if the host goes away
     alignas(32) uint8_t word_buf[32]{};
     uint8_t  word_fill    = 0U;
 };
@@ -159,16 +183,24 @@ inline bool erase_bank2(uint32_t size_bytes) {
     HAL_FLASH_Unlock();
     __HAL_FLASH_CLEAR_FLAG_BANK2(FLASH_FLAG_ALL_ERRORS_BANK2);
 
-    FLASH_EraseInitTypeDef erase{};
-    erase.TypeErase    = FLASH_TYPEERASE_SECTORS;
-    erase.Banks        = FLASH_BANK_2;
-    erase.Sector       = FLASH_SECTOR_0;
-    erase.NbSectors    = (size_bytes + kSectorSize - 1U) / kSectorSize;
-    erase.VoltageRange = FLASH_VOLTAGE_RANGE_3;
-
-    uint32_t sector_err = 0U;
-    const HAL_StatusTypeDef st = HAL_FLASHEx_Erase(&erase, &sector_err);
-    return (st == HAL_OK);
+    // One sector at a time, feeding IWDG1 (2 s) in between: a single HAL call erasing up to
+    // 4 x 128 KB sectors takes several seconds and used to reset the MCU mid-OTA_BEGIN.
+    const uint32_t n = (size_bytes + kSectorSize - 1U) / kSectorSize;
+    for (uint32_t i = 0U; i < n; ++i) {
+        feed_iwdg();
+        FLASH_EraseInitTypeDef erase{};
+        erase.TypeErase    = FLASH_TYPEERASE_SECTORS;
+        erase.Banks        = FLASH_BANK_2;
+        erase.Sector       = FLASH_SECTOR_0 + i;
+        erase.NbSectors    = 1U;
+        erase.VoltageRange = FLASH_VOLTAGE_RANGE_3;
+        uint32_t sector_err = 0U;
+        if (HAL_FLASHEx_Erase(&erase, &sector_err) != HAL_OK) return false;
+    }
+    feed_iwdg();
+    // D-cache may still hold Bank 2 lines from an earlier (failed) session's CRC pass
+    dcache_invalidate(kBank2Base, n * kSectorSize);
+    return true;
 }
 
 } // namespace detail
@@ -198,6 +230,7 @@ inline void handle_uart2_frame() {
     }
 
     auto &s = detail::g_sess;
+    s.last_ms = HAL_GetTick();
 
     if (sub == kSubBegin && plen >= 9U) {
         uint32_t sz = 0U, crc = 0U;
@@ -214,6 +247,7 @@ inline void handle_uart2_frame() {
             return;
         }
         s.active       = true;
+        s.last_ms      = HAL_GetTick();
         s.total_size   = sz;
         s.expected_crc = crc;
         s.written      = 0U;
@@ -251,7 +285,9 @@ inline void handle_uart2_frame() {
         HAL_FLASH_Lock();
         s.active = false;
 
-        // Verify full CRC-32 directly over staged image in Bank 2 (0x08100000)
+        // Verify full CRC-32 directly over staged image in Bank 2 (0x08100000).
+        // Invalidate first so the CPU reads what was programmed, not stale cached lines.
+        detail::dcache_invalidate(kBank2Base, s.total_size);
         const uint8_t *b2 = reinterpret_cast<const uint8_t *>(kBank2Base);
         const uint32_t actual_crc = detail::crc32_update(0U, b2, s.total_size);
         if (actual_crc != s.expected_crc) {
@@ -268,6 +304,15 @@ inline void handle_uart2_frame() {
     }
 }
 
-inline bool active() { return detail::g_sess.active; }
+// Expires an abandoned session (host/ESP-NOW link died mid-OTA). Without this, active() stayed
+// true forever and the $IR/$TOF telemetry it pauses never came back until a reboot.
+inline bool active() {
+    auto &s = detail::g_sess;
+    if (s.active && (HAL_GetTick() - s.last_ms) > 10000U) {
+        HAL_FLASH_Lock();
+        s.active = false;
+    }
+    return s.active;
+}
 
 } // namespace ota
