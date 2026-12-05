@@ -16,7 +16,7 @@ import math
 import numpy as np
 
 from make_chassis import (M, OUT, box, cyl, cyl_axis, hull, union, stl, to_bed, frame,
-                          make_base, make_deck2, bought_parts, BOARDS, BOARD_X, board_holes,
+                          make_base, make_deck2, bought_parts,
                           WALL_TOP, TOP_T, TOF, TOF_Z, TOF_MOD_T, MAST_HOLES, M3)
 
 # ------------------------------------------------------------------ lift geometry
@@ -29,9 +29,9 @@ LINK_L = RAISE / (math.sin(math.radians(THETA_U)) - math.sin(math.radians(THETA_
 C_OFF = (PIV_X + LINK_L * math.cos(math.radians(THETA_D)) - BAR_LOW[0],
          PIV_Z + LINK_L * math.sin(math.radians(THETA_D)) - BAR_LOW[1])   # carriage pivot rel. bar
 
-MAST_Y = (35.0, 38.0)              # mast plate (inner, outer face)
-FRAME_Y = (42.0, 45.0)             # carriage side frames
-LINK_Y = (45.5, 48.5)              # links, outside the frames
+MAST_Y = (51.0, 54.0)              # mast plate (inner, outer face); 16 mm out from v1 so the camera fits between
+FRAME_Y = (58.0, 61.0)             # carriage side frames
+LINK_Y = (61.5, 64.5)              # links, outside the frames
 LINK_W = 7.0
 
 # servos (MG90S and SG90 share the body size)
@@ -129,8 +129,9 @@ def make_mast(side=1):
     z0 = WALL_TOP + TOP_T
     plate = hull([(x, y, z) for x, z in ((17, z0), (44, z0), (50.5, 75), (50.5, PIV_Z + LINK_H + 5),
                                         (17, PIV_Z + LINK_H + 5)) for y in MAST_Y])
-    flange = box(17, 44, 22, MAST_Y[1], z0, z0 + 3)
-    gussets = [hull([(x, y, z) for x in (gx, gx + 3) for y, z in ((MAST_Y[0], z0 + 3), (MAST_Y[0], z0 + 17), (22, z0 + 3))])
+    fy = MAST_Y[0] - 13                                      # flange inner edge
+    flange = box(17, 44, fy, MAST_Y[1], z0, z0 + 3)
+    gussets = [hull([(x, y, z) for x in (gx, gx + 3) for y, z in ((MAST_Y[0], z0 + 3), (MAST_Y[0], z0 + 17), (fy, z0 + 3))])
                for gx in (17, 30)]
     cuts = [cyl(x, abs(y), z0 - 1, z0 + 4, M3 / 2) for x, y in MAST_HOLES if y > 0]
     cuts.append(cyl_axis([PIV_X, MAST_Y[0] - 1, PIV_Z + LINK_H], [0, 1, 0], M3 / 2, 5, 24))
@@ -167,23 +168,17 @@ def finger_servos(r):
     return out
 
 
-def static_scene():
+def static_scene(layout='A'):
     """Everything that doesn't move with the lift, with names."""
-    bp = bought_parts()
-    names = (['wheel L', 'motor L', 'wheel R', 'motor R', '18650 holder', 'caster ball']
-             + [f'ToF {t[0]}' for t in TOF] + ['line board'])
-    scene = list(zip(names, bp[:len(names)]))
-    ztop = WALL_TOP + TOP_T
-    parts_h = {'power': 14.0, 'sensor': 20.0, 'main': 16.0}      # component height above each board
-    for name, (lx, ly, _, _, so) in BOARDS.items():
-        z = ztop + so
-        scene.append((f'{name} board + parts', box(BOARD_X - lx / 2, BOARD_X + lx / 2, -ly / 2, ly / 2, z, z + 1.6 + parts_h[name])))
-        for x, y in board_holes(name):
-            scene.append((f'{name} standoff', cyl(x, y, ztop, z, 3.2, 6)))
-    scene.append(('camera module', hull([[39 + dx * math.cos(0.6) + dz * math.sin(0.6), dy, 72 - dx * math.sin(0.6) + dz * math.cos(0.6)]
-                                         for dx in (-4, 6) for dy in (-6, 6) for dz in (-6, 6)])))
-    scene.append(('base', make_base()))
-    scene.append(('electronics deck', make_deck2()))
+    scene = list(bought_parts())
+    from layouts import layout_parts
+    scene += [(n, m) for n, m, _ in layout_parts(layout)]
+    from make_camera import make_tower, tilt_servo, camera_swept
+    scene.append(('camera tower', make_tower()))
+    scene.append(('camera tilt servo', tilt_servo()))
+    scene.append(('camera (any tilt)', camera_swept()))
+    scene.append(('base', make_base(layout)))
+    scene.append(('electronics deck', make_deck2(layout)))
     scene.append(('mast L', make_mast(1)))
     scene.append(('mast R', make_mast(-1)))
     scene.append(('lift servo', lift_servo()))
@@ -265,7 +260,7 @@ def render():
     from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
     light = np.array([0.3, -0.5, 0.8]); light /= np.linalg.norm(light)
-    printed = {'base', 'electronics deck', 'mast L', 'mast R'}
+    printed = {'base', 'electronics deck', 'mast L', 'mast R', 'camera tower'}
     stat = static_scene()
     fig = plt.figure(figsize=(15, 7.5))
     for i, (theta, phi, title) in enumerate(((THETA_D, FINGER_OPEN, 'lowered, fingers open'),
@@ -273,7 +268,9 @@ def render():
         ax = fig.add_subplot(1, 2, i + 1, projection='3d')
         polys, cols = [], []
         items = [(m, (0.25, 0.45, 0.80) if n in printed else (0.62, 0.62, 0.62)) for n, m in stat
-                 if not n.endswith('board + parts')]
+                 if not n.endswith('board + parts') and n != 'camera (any tilt)']
+        from make_camera import camera_at, TILT_LINE
+        items += [(m, (0.95, 0.55, 0.15) if n == 'cradle' else (0.62, 0.62, 0.62)) for n, m in camera_at(TILT_LINE)]
         items += [(m, (0.95, 0.55, 0.15) if 'servo' not in n else (0.62, 0.62, 0.62))
                   for n, m in moving_scene(theta, phi)]
         if theta == THETA_D:

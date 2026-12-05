@@ -4,16 +4,20 @@ Robot frame as in Webots (protos/FinalRobot.proto): x forward, y left, z up,
 millimetres, origin under the robot centre. Axle at x = 8 mm, 20 mm up
 (40 mm wheels).
 
+Version 2: wide and low. The body uses the room the rules and the arena allow
+(see README): a 112 mm base with the wheels outside it (125 mm track), the
+battery and power modules inside the base, and one flat 144 mm top deck for
+the controller boards. No board stack.
+
 Printed parts (each STL is laid flat, ready to slice):
-  base.stl            lower deck + sensor walls with the 8 VL53L0X mounts,
-                      line-sensor crossbar; the 2 x 18650 holder sits inside
-  electronics_deck.stl  top deck: M3 holes for the power, sensor and main
-                      boards (pcb_final), camera mount, claw-lift holes
-  motor_cradle.stl    x2, clamps an N20 motor under the base deck
-  caster.stl          rear ball caster for a 1/2" (12.7 mm) ball
-Also:
-  chassis_assembly.stl  every printed part in its place (to look at, not print)
-  chassis_preview.png   render with the bought parts shown in grey
+  base_<L>.stl          floor plate, walls with the 8 VL53L0X mounts, line-bar
+                        crossbar; inside: battery and power modules (layout L)
+  electronics_deck_<L>.stl  top deck: holes for the chosen electronics layout,
+                        camera tower, claw masts
+  motor_cradle.stl      x2, clamps an N20 motor under the floor plate
+  caster.stl            rear ball caster for a 1/2" (12.7 mm) ball
+<L> is the electronics layout (layouts.py): A = low centre of gravity,
+B = everything on the deck.
 
 Run:  python make_chassis.py   (needs numpy, matplotlib, manifold3d)
 """
@@ -32,44 +36,50 @@ WHEEL_R, WHEEL_W = 20.0, 10.0
 AXLE_X, AXLE_Z = 8.0, 20.0
 MOTOR_W, MOTOR_H = 12.0, 10.0      # N20 cross-section (flats top and bottom)
 MOTOR_LEN = 31.0                   # gearbox face to back of the encoder: measure yours
-GAP_CENTRE = 1.0                   # between the two encoders
-WHEEL_GAP = 1.5                    # gearbox face to wheel
-GEARBOX_Y = GAP_CENTRE / 2 + MOTOR_LEN
-WHEEL_Y = GEARBOX_Y + WHEEL_GAP + WHEEL_W / 2   # wheel centre, = track / 2
 
-DECK_Z0, DECK_T = 25.0, 3.0        # base deck underside sits on the motors
+DECK_Z0, DECK_T = 25.0, 3.0        # floor plate: underside sits on the motors
 DECK_Z1 = DECK_Z0 + DECK_T
 WALL_T = 2.0
-BX, BY = 42.0, 24.0                # base outer half-length / half-width
-CHAMFER = 62.5                     # front corners cut at x + |y| = CHAMFER (the 45 deg sensors sit there)
+BX_F, BX_R, BY = 42.0, -60.0, 56.0  # base front x, rear x, half width
+CHAMFER = 80.0                     # front corners cut at x + |y| = CHAMFER (the 45 / 70 deg sensors sit there)
 WALL_TOP = 58.0
 TOP_T = 3.0                        # electronics deck thickness
 TOF_Z = 45.0                       # VL53L0X sensor centre height
-M3, M3_TAP, M2 = 3.4, 2.8, 2.3     # clearance / self-tap / M2 clearance
+M3, M3_TAP, M2, M2_TAP = 3.4, 2.8, 2.3, 1.8   # clearance / self-tap
 
-BATT = (77.0, 41.0, 20.0)          # 2 x 18650 holder (x, y, z)
+WHEEL_GAP = 1.5                    # gearbox face to wheel
+GEARBOX_Y = BY                     # motors under the floor plate, gearbox at its edge
+WHEEL_Y = GEARBOX_Y + WHEEL_GAP + WHEEL_W / 2   # wheel centre, = track / 2
 
-# Board stack on the electronics deck, all centred at x = BOARD_X.
-# KiCad x of each board runs along robot y. Hole patterns from pcb_final.
-BOARD_X = -21.0                    # 6 mm back so the claw lift clears the main board
-BOARDS = {   # name: (size along robot x, along y, hole half-spacing x, y, standoff length)
-    'power':  (50.0, 76.0, 20.8, 33.8, 10.0),
-    'sensor': (72.0, 78.0, 31.8, 34.8, 30.0),
-    'main':   (90.0, 96.0, 40.8, 43.8, 55.0),
-}
+# Top deck: straight front at x = 44 (claw masts), rounded rear corners so
+# every point stays inside a 95 mm circle round the axle (turns in a maze cell).
+DECK2_X = (-66.0, 44.0)
+DECK2_Y = 72.0
+DECK2_REAR_R = 24.0
 
-# VL53L0X positions on the real chassis (x, y, yaw deg). The sim/config
-# values are in config.DISTANCE_SENSORS. Here front and rear move out 3 mm
-# (the base is 84 mm long to fit the 18650 holder) and the angled modules sit
-# far enough out that their boards clear the walls.
-TOF = [('ds_f', 44.0, 0.0, 0), ('ds_fl45', 43.5, 22.0, 45), ('ds_fr45', 43.5, -22.0, -45),
-       ('ds_fl70', 30.0, 27.9, 70), ('ds_fr70', 30.0, -27.9, -70),
-       ('ds_l', 0.0, 26.0, 90), ('ds_r', 0.0, -26.0, -90), ('ds_b', -44.0, 0.0, 180)]
+# VL53L0X positions on the real chassis (x, y, yaw deg): module front face.
+# The angled ones sit on the chamfers, the side ones behind the wheels.
+TOF = [('ds_f', 44.1, 0.0, 0), ('ds_fl45', 39.0, 44.0, 45), ('ds_fr45', 39.0, -44.0, -45),
+       ('ds_fl70', 29.7, 53.0, 70), ('ds_fr70', 29.7, -53.0, -70),
+       ('ds_l', -30.0, 58.1, 90), ('ds_r', -30.0, -58.1, -90), ('ds_b', -62.1, 0.0, 180)]
 TOF_PAD = (14.0, 24.0, 3.0)        # pad width, height, thickness
 TOF_MOD_T = 2.0                    # module board + chip in front of the pad
 TOF_HOLES = 20.0                   # M2 hole spacing (vertical) - GY-530 style module
 
-CASTER_X, BALL_D = -30.0, 12.7
+CASTER_X, BALL_D = -48.0, 12.7
+
+# Tilting camera (make_camera.py): the whole ESP32-CAM turns about a y axis
+# on an SG90 held by a tower at the front right of the deck.
+CAM_AXIS_X, CAM_AXIS_Z = 34.0, 79.0
+CAM_Y = 6.0                        # ESP32-CAM centre, lying sideways; the lens ends up at y = -3.75
+CAM_TOWER_HOLES = [(24.0, -26.0), (35.0, -26.0)]
+
+LUG_X = (-48.0, 14.0)
+LUG_Y = BY + 3.0
+CRADLE_Y = (GEARBOX_Y - 22.0, GEARBOX_Y - 4.0)
+CRADLE_HOLES = [(AXLE_X + sx, s * sum(CRADLE_Y) / 2) for sx in (-10, 10) for s in (1, -1)]
+CASTER_HOLES = [(CASTER_X, s * 11.0) for s in (1, -1)]
+MAST_HOLES = [(x, s * 42.0) for x in (24.0, 40.0) for s in (1, -1)]
 
 
 # ------------------------------------------------------------------ helpers
@@ -128,6 +138,16 @@ def frame(yaw):
 
 
 # ------------------------------------------------------------------ base
+def outline(inset=0.0):
+    """Base footprint: rectangle with the two front corners chamfered."""
+    bx, rx, by, k = BX_F - inset, BX_R + inset, BY - inset, CHAMFER - inset * math.sqrt(2)
+    return [(rx, -by), (rx, by), (k - by, by), (bx, k - bx), (bx, bx - k), (k - by, -by)]
+
+
+def prism(pts, z0, z1):
+    return hull([(x, y, z) for x, y in pts for z in (z0, z1)])
+
+
 def tof_pad(sx, sy, yaw):
     d, t = frame(yaw)
     w, h, th = TOF_PAD
@@ -140,16 +160,17 @@ def tof_pad(sx, sy, yaw):
     brace = []
     for p in pts:
         q = p.copy()
-        dx, dy = BX - abs(p[0]), BY - abs(p[1])
+        xw = BX_F if p[0] > 0 else -BX_R
+        dx, dy = xw - abs(p[0]), BY - abs(p[1])
         if dx < dy:
-            q[0] = math.copysign(BX - WALL_T, p[0]); off = abs(p[0]) - (BX - WALL_T)
+            q[0] = math.copysign(xw - WALL_T, p[0]); off = abs(p[0]) - (xw - WALL_T)
         else:
             q[1] = math.copysign(BY - WALL_T, p[1]); off = abs(p[1]) - (BY - WALL_T)
         if off > 0:
             q[2] = max(DECK_Z1, p[2] - off)
         brace.append(q)
     pad = hull(pts + brace)
-    # trim: nothing in front of the module face, nothing inside the battery bay
+    # trim: nothing in front of the module face, nothing inside the base
     front = hull([c + d * a + t * u + np.array([0, 0, v]) for a in (0, 60) for u in (-60, 60) for v in (-60, 60)])
     bay = prism(outline(WALL_T), DECK_Z0, WALL_TOP + 1)
     pad = pad - front - bay
@@ -161,21 +182,11 @@ def tof_pad(sx, sy, yaw):
     return pad, union([win] + holes)
 
 
-def outline(inset=0.0):
-    """Base footprint: rectangle with the two front corners chamfered."""
-    bx, by, k = BX - inset, BY - inset, CHAMFER - inset * math.sqrt(2)
-    return [(-bx, -by), (-bx, by), (k - by, by), (bx, k - bx), (bx, bx - k), (k - by, -by)]
-
-
-def prism(pts, z0, z1):
-    return hull([(x, y, z) for x, y in pts for z in (z0, z1)])
-
-
-def make_base():
+def make_base(layout='A'):
+    from layouts import base_cuts
     solid = [
         prism(outline(), DECK_Z0, DECK_Z1),
-        # line sensor crossbar, in front of the wheels
-        rplate(30, 44, -40, 40, DECK_Z0, DECK_Z1, 3),
+        rplate(30, 44, -40, 40, DECK_Z0, DECK_Z1, 3),        # line sensor crossbar
     ]
     walls = prism(outline(), DECK_Z1 - 0.01, WALL_TOP) - prism(outline(WALL_T), DECK_Z0, WALL_TOP + 1)
     solid.append(walls)
@@ -184,6 +195,10 @@ def make_base():
         pad, cut = tof_pad(sx, sy, yaw)
         solid.append(pad)
         cuts.append(cut)
+    for _, sx, sy, yaw in TOF:                       # keep every module and its beam clear of the other pads
+        d, t = frame(yaw)
+        c = np.array([sx, sy, TOF_Z]) - d * TOF_MOD_T
+        cuts.append(hull([c + d * a + t * u + np.array([0, 0, v]) for a in (0, 40) for u in (-5.6, 5.6) for v in (-12.8, 12.8)]))
     # lugs for the electronics deck: outside the side walls, 45 deg underside
     for lx in LUG_X:
         for s in (1, -1):
@@ -195,39 +210,31 @@ def make_base():
     # motor cradles and caster: countersunk from inside, nuts underneath
     for x, y in CRADLE_HOLES + CASTER_HOLES:
         cuts.append(csk(x, y, DECK_Z1))
-    # line sensor board: M3 slots in the crossbar outside the walls
+    # line sensor board: M3 slots in the crossbar
     for s in (1, -1):
         cuts.append(slot(37, s * 26.5, 37, s * 36, DECK_Z0 - 1, DECK_Z1 + 1, M3 / 2))
-    # zip-tie slots for the battery holder
-    for x in (-20, 20):
-        for s in (1, -1):
-            cuts.append(box(x - 1.5, x + 1.5, s * 17 - 2, s * 17 + 2, DECK_Z0 - 1, DECK_Z1 + 1))
-    # motor cable holes, beside the battery holder
+    # motor cables, beside the battery
     for s in (1, -1):
-        y0, y1 = sorted((s * (BY - 8), s * (BY - WALL_T - 1)))
-        cuts.append(box(-6, 4, y0, y1, DECK_Z0 - 1, DECK_Z1 + 1))
+        y0, y1 = sorted((s * 22, s * 30))
+        cuts.append(box(-8, 0, y0, y1, DECK_Z0 - 1, DECK_Z1 + 1))
     # rear wall: power switch (6.5 mm toggle) and DC charge jack (8 mm)
-    cuts.append(cyl_axis([-BX - 1, -14, 52], [1, 0, 0], 3.25, 4))
-    cuts.append(cyl_axis([-BX - 1, 14, 52], [1, 0, 0], 4.0, 4))
+    cuts.append(cyl_axis([BX_R - 1, -14, 52], [1, 0, 0], 3.25, 4))
+    cuts.append(cyl_axis([BX_R - 1, 14, 52], [1, 0, 0], 4.0, 4))
+    cuts += base_cuts(layout)
     return union(solid) - union(cuts)
-
-
-LUG_X = (-22.0, 14.0)
-LUG_Y = BY + 3.0
-CRADLE_HOLES = [(AXLE_X + sx, s * 13.0) for sx in (-10, 10) for s in (1, -1)]
-CASTER_HOLES = [(CASTER_X, s * 11.0) for s in (1, -1)]
 
 
 # ------------------------------------------------------------------ motor cradle
 def make_cradle():
     """In robot coordinates for the left motor (y > 0)."""
-    y0, y1 = 4.0, 22.0
+    y0, y1 = CRADLE_Y
+    yh = (y0 + y1) / 2
     zb = AXLE_Z - MOTOR_H / 2 - 2.8
     body = box(AXLE_X - 14, AXLE_X + 14, y0, y1, zb, DECK_Z0)
-    nuts = [nut_trap(AXLE_X + sx, 13.0, zb - 0.01, 2.6) for sx in (-10, 10)]
+    nuts = [nut_trap(AXLE_X + sx, yh, zb - 0.01, 2.6) for sx in (-10, 10)]
     channel = box(AXLE_X - MOTOR_W / 2 - 0.15, AXLE_X + MOTOR_W / 2 + 0.15, y0 - 1, y1 + 1,
                   AXLE_Z - MOTOR_H / 2 - 0.1, DECK_Z0 + 1)
-    holes = [cyl(AXLE_X + sx, 13.0, zb - 1, DECK_Z0 + 1, M3 / 2) for sx in (-10, 10)]
+    holes = [cyl(AXLE_X + sx, yh, zb - 1, DECK_Z0 + 1, M3 / 2) for sx in (-10, 10)]
     return body - union([channel] + holes + nuts)
 
 
@@ -252,79 +259,46 @@ def make_caster():
 
 
 # ------------------------------------------------------------------ electronics deck
-DECK2_X = (-66.0, 44.0)
-DECK2_Y = 48.0
-MAST_HOLES = [(x, s * 26.0) for x in (24.0, 40.0) for s in (1, -1)]
+def deck_outline(z0, z1):
+    r = DECK2_REAR_R
+    return M.batch_hull([cyl(DECK2_X[0] + r, s * (DECK2_Y - r), z0, z1, r, 64) for s in (1, -1)]
+                        + [cyl(DECK2_X[1] - 6, s * (DECK2_Y - 6), z0, z1, 6) for s in (1, -1)])
 
 
-def board_holes(name):
-    _, _, hx, hy, _ = BOARDS[name]
-    return [(BOARD_X + sx * hx, sy * hy) for sx in (1, -1) for sy in (1, -1)]
-
-
-def make_deck2():
+def make_deck2(layout='A'):
+    from layouts import deck_cuts
     z0, z1 = WALL_TOP, WALL_TOP + TOP_T
-    plate = rplate(DECK2_X[0], DECK2_X[1], -DECK2_Y, DECK2_Y, z0, z1, 5)
-    # camera mount: plate tilted back 34 deg (camera looks 0.6 rad down)
-    tilt = 0.6
-    n = np.array([math.cos(tilt), 0, -math.sin(tilt)])    # camera axis
-    up = np.array([math.sin(tilt), 0, math.cos(tilt)])
-    cc = np.array([39.0, 0, z1 + 11])
-    cam_pts = []
-    for u in (-11, 11):
-        for v in (-11, 11):
-            for th in (0, -2.5):
-                cam_pts.append(cc + np.array([0, u, 0]) + up * v + n * th)
-    cam_plate = hull(cam_pts)
-    cam_foot = hull([p for p in cam_pts] + [[p[0] - 4, p[1], z1 - 0.5] for p in cam_pts if p[2] < cc[2]])
-    cam_win = hull([cc + np.array([0, u, 0]) + up * v + n * th
-                    for u in (-4.4, 4.4) for v in (-4.4, 4.4) for th in (2, -6)])
-    fpc = hull([cc + np.array([0, u, 0]) + up * v + n * th
-                for u in (-5, 5) for v in (-11.5, -4.4) for th in (1, -1.2)])   # ribbon notch
-    solid = union([plate, cam_plate, cam_foot])
-
-    cuts = [cam_win, fpc]
+    solid = deck_outline(z0, z1)
+    cuts = [cyl(x, y, z0 - 1, z1 + 1, M3 / 2) for x, y in CAM_TOWER_HOLES + MAST_HOLES]
     for lx in LUG_X:
         for s in (1, -1):
             cuts.append(cyl(lx, s * LUG_Y, z0 - 1, z1 + 1, M3 / 2))
-    for name in BOARDS:
-        for x, y in board_holes(name):
-            cuts.append(cyl(x, y, z0 - 1, z1 + 1, M3 / 2))
-    # claw-lift mast feet (make_claw.py)
-    for x, y in MAST_HOLES:
-        cuts.append(cyl(x, y, z0 - 1, z1 + 1, M3 / 2))
-    # wire openings: centre (from the base bay), sides (motors, ToF), rear
-    cuts.append(slot(-30, 0, -4, 0, z0 - 1, z1 + 1, 9))
+    # wire openings: centre (base -> deck), sides (ToF, motors), camera cable
+    cuts.append(slot(-18, 0, 0, 0, z0 - 1, z1 + 1, 7))
     for s in (1, -1):
-        cuts.append(slot(-16, s * 31, -8, s * 31, z0 - 1, z1 + 1, 3))
-        cuts.append(slot(-36, s * 31, -30, s * 31, z0 - 1, z1 + 1, 3))
-        cuts.append(slot(-60, s * 26, -48, s * 26, z0 - 1, z1 + 1, 3))
+        cuts.append(slot(-40, s * 48, -26, s * 48, z0 - 1, z1 + 1, 3))
+        cuts.append(slot(0, s * 48, 8, s * 48, z0 - 1, z1 + 1, 3))
+    cuts += deck_cuts(layout)
     return solid - union(cuts)
 
 
-# ------------------------------------------------------------------ bought parts (preview only)
+# ------------------------------------------------------------------ bought parts (preview / fit checks)
 def bought_parts():
+    """[(name, solid)] of the drive, battery-free chassis parts."""
     parts = []
-    for s in (1, -1):
+    for s, side in ((1, 'L'), (-1, 'R')):
         wy = s * WHEEL_Y
-        parts.append(cyl_axis([AXLE_X, wy - WHEEL_W / 2, AXLE_Z], [0, 1, 0], WHEEL_R, WHEEL_W))
-        parts.append(box(AXLE_X - MOTOR_W / 2, AXLE_X + MOTOR_W / 2, min(s * GAP_CENTRE / 2, s * GEARBOX_Y),
-                         max(s * GAP_CENTRE / 2, s * GEARBOX_Y), AXLE_Z - MOTOR_H / 2, AXLE_Z + MOTOR_H / 2))
-    bx, by, bz = BATT
-    parts.append(box(-bx / 2, bx / 2, -by / 2, by / 2, DECK_Z1, DECK_Z1 + bz))
-    parts.append(M.sphere(BALL_D / 2, 32).translate([CASTER_X, 0, BALL_D / 2]))
-    for _, sx, sy, yaw in TOF:                      # module boards, 10.7 x 25 mm, standing up
+        parts.append((f'wheel {side}', cyl_axis([AXLE_X, wy - WHEEL_W / 2, AXLE_Z], [0, 1, 0], WHEEL_R, WHEEL_W)))
+        y0, y1 = sorted((s * (GEARBOX_Y - MOTOR_LEN), s * GEARBOX_Y))
+        parts.append((f'motor {side}', box(AXLE_X - MOTOR_W / 2, AXLE_X + MOTOR_W / 2, y0, y1,
+                                            AXLE_Z - MOTOR_H / 2, AXLE_Z + MOTOR_H / 2)))
+    parts.append(('caster ball', M.sphere(BALL_D / 2, 32).translate([CASTER_X, 0, BALL_D / 2])))
+    for name, sx, sy, yaw in TOF:                   # module boards, 10.7 x 25 mm, standing up
         d, t = frame(yaw)
         c = np.array([sx, sy, TOF_Z]) - d * TOF_MOD_T
-        parts.append(hull([c + t * u + np.array([0, 0, v]) + d * th
-                           for u in (-5.35, 5.35) for v in (-12.5, 12.5) for th in (0, 1.6)]))
-    parts.append(box(30, 44, -34, 34, 9, 10.6))     # line sensor board
-    ztop = WALL_TOP + TOP_T
-    for name, (lx, ly, _, _, so) in BOARDS.items():
-        z = ztop + so
-        parts.append(box(BOARD_X - lx / 2, BOARD_X + lx / 2, -ly / 2, ly / 2, z, z + 1.6))
-        for x, y in board_holes(name):
-            parts.append(cyl(x, y, ztop, z, 2.75, 6))
+        parts.append((f'ToF {name}', hull([c + t * u + np.array([0, 0, v]) + d * th
+                                           for u in (-5.35, 5.35) for v in (-12.5, 12.5) for th in (0, 1.6)])))
+    parts.append(('line sensor board', box(30, 44, -37.5, 37.5, 9, 10.6)))
     return parts
 
 
@@ -351,46 +325,62 @@ def to_bed(man, flip=False):
     return man.translate(list(-lo))
 
 
+def printed_parts(layout='A'):
+    cradle = make_cradle()
+    return {'base': make_base(layout), 'electronics deck': make_deck2(layout), 'motor cradle L': cradle,
+            'motor cradle R': cradle.mirror([0, 1, 0]), 'caster': make_caster()}
+
+
 def main():
-    base, deck2, cradle, caster = make_base(), make_deck2(), make_cradle(), make_caster()
-    cradle_r = cradle.mirror([0, 1, 0])
-    printed = {'base': base, 'electronics_deck': deck2, 'cradle_L': cradle, 'cradle_R': cradle_r, 'caster': caster}
-    for k, m in printed.items():
-        assert m.status().name == 'NoError' and not m.is_empty(), k
-
-    # fit checks against the bought parts
-    bp = bought_parts()
-    names = ['wheel L', 'motor L', 'wheel R', 'motor R', '18650 holder', 'caster ball'] + \
-            [f'ToF {t[0]}' for t in TOF] + ['line board'] + [f'{n} board' for n in BOARDS for _ in range(5)]
-    problems = []
-    for pn, pm in printed.items():
-        for bn, bm in zip(names, bp):
-            if bn == 'caster ball' and pn == 'caster':
-                continue
-            if bn.startswith('motor') and pn.startswith('cradle'):
-                continue
-            v = (pm ^ bm).volume()
-            if v > 0.5:
-                problems.append(f'{pn} overlaps {bn}: {v:.1f} mm3')
-    print('fit check:', 'OK' if not problems else '\n  ' + '\n  '.join(problems))
-
-    stl(to_bed(base), OUT / 'base.stl')
-    stl(to_bed(deck2), OUT / 'electronics_deck.stl')
-    stl(to_bed(cradle), OUT / 'motor_cradle.stl')                 # channel up, nuts on the bed side
-    stl(to_bed(caster, flip=True), OUT / 'caster.stl')            # flange down
+    from layouts import LAYOUTS, layout_parts
+    for L in LAYOUTS:
+        printed = printed_parts(L)
+        for k, m in printed.items():
+            assert m.status().name == 'NoError' and not m.is_empty(), k
+        problems = []
+        others = bought_parts() + [(n, m) for n, m, _ in layout_parts(L)]
+        for pn, pm in printed.items():
+            for bn, bm in others:
+                if (bn == 'caster ball' and pn == 'caster') or (bn.startswith('motor') and pn.startswith('motor cradle')):
+                    continue
+                v = (pm ^ bm).volume()
+                if v > 0.5:
+                    problems.append(f'{pn} overlaps {bn}: {v:.1f} mm3')
+        # electronics against each other
+        lp = layout_parts(L)
+        for i, (an, am, _) in enumerate(lp):
+            for bn, bm, _ in lp[i + 1:]:
+                if an.split(' (')[0] == bn.split(' (')[0]:
+                    continue
+                v = (am ^ bm).volume()
+                if v > 0.5:
+                    problems.append(f'{an} overlaps {bn}: {v:.1f} mm3')
+        print(f'layout {L} fit check:', 'OK' if not problems else '\n  ' + '\n  '.join(problems))
+        stl(to_bed(printed['base']), OUT / f'base_{L}.stl')
+        stl(to_bed(printed['electronics deck']), OUT / f'electronics_deck_{L}.stl')
+    printed = printed_parts('A')
+    stl(to_bed(printed['motor cradle L']), OUT / 'motor_cradle.stl')     # channel up, nuts on the bed side
+    stl(to_bed(printed['caster'], flip=True), OUT / 'caster.stl')         # flange down
     stl(union(list(printed.values())), OUT / 'chassis_assembly.stl')
 
+    bp = [m for _, m in bought_parts()]
     allp = union(list(printed.values()) + bp)
     lo, hi = np.array(allp.bounding_box()[:3]), np.array(allp.bounding_box()[3:])
     print(f'track {2 * WHEEL_Y:.1f} mm (AXLE_TRACK = {2 * WHEEL_Y / 1000:.4f})')
-    print('overall size (no claw) x/y/z mm:', np.round(hi - lo, 1), 'x from', lo[0], 'to', hi[0])
+    print('overall size (no claw) x/y/z mm:', np.round(hi - lo, 1), 'x from', round(lo[0], 1), 'to', round(hi[0], 1))
     for k, m in printed.items():
         b = np.array(m.bounding_box())
         print(f'  {k:18s} {np.round(b[3:] - b[:3], 1)} mm  {m.volume() / 1000 * 1.24:.0f} g PLA (solid)')
-
     render(printed, bp)
-    render_parts({'base': to_bed(base), 'electronics deck': to_bed(deck2),
-                  'motor cradle (x2)': to_bed(cradle), 'caster': to_bed(caster, flip=True)})
+
+
+def shade(m, col, light):
+    mesh = m.to_mesh()
+    v = np.asarray(mesh.vert_properties)[:, :3]
+    tri = v[np.asarray(mesh.tri_verts)]
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
+    return tri, np.outer(0.35 + 0.65 * np.clip(n @ light, 0, 1), col)
 
 
 def render(printed, bp):
@@ -404,55 +394,13 @@ def render(printed, bp):
     fig = plt.figure(figsize=(14, 7))
     for i, (elev, azim, title) in enumerate(((22, -55, 'front left'), (28, 140, 'rear right'))):
         ax = fig.add_subplot(1, 2, i + 1, projection='3d')
-        polys, cols = [], []
-        for m, col in groups:
-            mesh = m.to_mesh()
-            v = np.asarray(mesh.vert_properties)[:, :3]
-            f = np.asarray(mesh.tri_verts)
-            tri = v[f]
-            n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
-            n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
-            s = 0.35 + 0.65 * np.clip(n @ light, 0, 1)
-            polys.append(tri); cols.append(np.outer(s, col))
-        ax.add_collection3d(Poly3DCollection(np.concatenate(polys), facecolors=np.concatenate(cols),
-                                             edgecolor='none'))
-        ax.set_xlim(-70, 70); ax.set_ylim(-70, 70); ax.set_zlim(0, 140)
+        polys, cols = zip(*[shade(m, col, light) for m, col in groups])
+        ax.add_collection3d(Poly3DCollection(np.concatenate(polys), facecolors=np.concatenate(cols), edgecolor='none'))
+        ax.set_xlim(-80, 80); ax.set_ylim(-80, 80); ax.set_zlim(0, 160)
         ax.set_box_aspect((1, 1, 1)); ax.view_init(elev, azim); ax.set_axis_off()
         ax.set_title(title)
     fig.subplots_adjust(0, 0, 1, 0.95, 0, 0)
     plt.savefig(OUT / 'chassis_preview.png', dpi=100)
-
-
-def shade(m, col, light):
-    mesh = m.to_mesh()
-    v = np.asarray(mesh.vert_properties)[:, :3]
-    tri = v[np.asarray(mesh.tri_verts)]
-    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
-    n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
-    return tri, np.outer(0.35 + 0.65 * np.clip(n @ light, 0, 1), col)
-
-
-def render_parts(parts):
-    """Each printed part as it sits on the print bed."""
-    import matplotlib
-    matplotlib.use('Agg')
-    import matplotlib.pyplot as plt
-    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
-
-    light = np.array([0.3, -0.5, 0.8]); light /= np.linalg.norm(light)
-    fig = plt.figure(figsize=(14, 10))
-    for i, (name, m) in enumerate(parts.items()):
-        ax = fig.add_subplot(2, 2, i + 1, projection='3d')
-        tri, cols = shade(m, (0.25, 0.45, 0.80), light)
-        ax.add_collection3d(Poly3DCollection(tri, facecolors=cols, edgecolor='none'))
-        hi = np.array(m.bounding_box()[3:]); r = hi.max() / 2
-        c = hi / 2
-        ax.set_xlim(c[0] - r, c[0] + r); ax.set_ylim(c[1] - r, c[1] + r); ax.set_zlim(c[2] - r, c[2] + r)
-        ax.set_box_aspect((1, 1, 1)); ax.view_init(35, -60); ax.set_axis_off()
-        b = np.round(hi, 1)
-        ax.set_title(f'{name}  {b[0]:g} x {b[1]:g} x {b[2]:g} mm')
-    fig.subplots_adjust(0, 0, 1, 0.96, 0, 0.05)
-    plt.savefig(OUT / 'parts_preview.png', dpi=90)
 
 
 if __name__ == '__main__':
