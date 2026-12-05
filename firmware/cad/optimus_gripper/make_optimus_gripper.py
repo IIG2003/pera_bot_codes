@@ -204,51 +204,54 @@ def make_idler_link() -> m3d.Manifold:
 
 
 def make_jaw(side: int = 1) -> m3d.Manifold:
-    """Contoured Optimus parallel jaw (origin at OUTER drive-arm pivot, z = Z_JAW_BOT..Z_IDL_Z0).
-    Inner gripping face is parallel to the x-axis with serrations + shallow V-notch for cylinders.
+    """C-shaped wrap-around Optimus parallel jaw (origin at OUTER drive-arm pivot).
+    Spans x_jaw = -16..+26 mm (42 mm full side cradle across the 50 mm cube/cylinder!) with
+    inward front & rear return lips so the piece CANNOT rotate, pitch, or slip fore/aft!
     """
-    ix, iy = DX_PI, DY_PI                    # (+14.0, -7.0) for side=+1
-    pad_y = -JAW_PAD_INSET                   # -4.5 mm rel. outer pivot
+    ix, iy = DX_PI, DY_PI                    # (+16.5, -5.5) for side=+1
+    pad_y = -JAW_PAD_INSET                   # -3.7 mm rel. outer pivot -> 50.0 mm gap at alpha=46 deg
 
-    # Clean CCW polygon for the compact jaw blade (fits inside 200 mm limit box!)
-    blade_pts = [
-        (ix - 2.0, iy - 3.2),                # inner pivot rear-bottom
-        (16.0, pad_y),                       # start of gripping pad
-        (21.5, pad_y),
-        (25.0, pad_y + 1.5),                 # shallow V-notch cradles Ø50 mm cylinder
-        (28.5, pad_y),
-        (33.5, pad_y),                       # pad tip bottom
-        (34.8, pad_y + 2.8),                 # rounded nose
-        (33.0, pad_y + 6.8),                 # pad tip top
-        (16.0, pad_y + 7.0),                 # jaw shoulder top
-        (ix + 1.0, iy + 4.2),                # inner pivot top
-        (-3.5, 3.8),                         # outer pivot top
-        (-3.5, -3.8),                        # outer pivot bottom
+    # Upper linkage bridge connecting outer pivot (0,0) -> inner pivot (ix, iy) -> C-cradle top
+    bridge_pts = [
+        (-15.0, pad_y + 0.5),
+        (25.5, pad_y + 0.5),
+        (26.5, pad_y + 6.5),
+        (ix + 3.5, iy + 4.5),
+        (-3.8, 4.0),
+        (-15.5, pad_y + 6.5),
     ]
-    top_bridge = extrude_poly(blade_pts, Z_GEAR_Z0 - 5.5, Z_GEAR_Z0 - 0.5)
+    top_bridge = extrude_poly(bridge_pts, Z_GEAR_Z0 - 5.5, Z_GEAR_Z0 - 0.5)
+
+    # Full-length C-shaped vertical gripping cradle (z = -12..Z_GEAR_Z0-0.5 -> 9..50 mm above floor!)
+    # Front lip at x=+22..+26.5 and rear lip at x=-16..-12 wrap around the 50 mm cube & Ø50 mm cylinder!
     pad_pts = [
-        (15.5, pad_y),
-        (21.5, pad_y),
-        (25.0, pad_y + 1.5),
-        (28.5, pad_y),
-        (33.5, pad_y),
-        (34.8, pad_y + 2.8),
-        (33.0, pad_y + 6.8),
-        (15.5, pad_y + 7.0),
+        (-16.0, pad_y - 3.5),                # rear inward C-hook tip
+        (-12.5, pad_y - 3.5),                # rear hook inner face
+        (-11.0, pad_y),                      # start of main flat gripping pad
+        (2.0, pad_y),
+        (5.5, pad_y + 1.4),                  # shallow V-notch cradles Ø50 mm cylinder
+        (9.0, pad_y),
+        (21.5, pad_y),                       # end of main flat gripping pad
+        (23.0, pad_y - 3.5),                 # front inward C-hook inner face
+        (26.5, pad_y - 3.5),                 # front C-hook tip
+        (27.0, pad_y + 2.5),                 # rounded front nose
+        (25.0, pad_y + 6.8),                 # outer back spine front
+        (-15.5, pad_y + 6.8),                # outer back spine rear
+        (-16.8, pad_y + 2.5),                # rounded rear corner
     ]
     pad_drop = extrude_poly(pad_pts, Z_JAW_BOT, Z_GEAR_Z0 - 0.5)
 
-    # Fine grip serrations along flat pad zones (CCW triangles)
+    # Fine vertical grip serrations along the flat side pads (x = -10..+1 and +10..+20)
     teeth = []
-    for x0, x1 in ((16.5, 20.5), (29.0, 32.5)):
+    for x0, x1 in ((-10.0, 0.5), (10.0, 20.0)):
         x = x0
         while x <= x1:
             t_pts = [(x, pad_y + 0.1), (x + 0.7, pad_y - 0.65), (x + 1.4, pad_y + 0.1)]
             teeth.append(extrude_poly(t_pts, Z_JAW_BOT + 1.0, Z_GEAR_Z0 - 2.0))
-            x += 1.8
+            x += 2.0
 
     # Idler boss rising up cleanly to meet the idler link at Z_IDL_Z0
-    idl_boss = cyl(ix, iy, Z_GEAR_Z0 - 5.5, Z_IDL_Z0 - 0.3, 4.2, 24)
+    idl_boss = cyl(ix, iy, Z_GEAR_Z0 - 5.5, Z_IDL_Z0 - 0.3, 4.0, 24)
     # M3 free-spinning pivot holes
     cuts = [
         cyl(0, 0, Z_JAW_BOT - 1.0, Z_IDL_Z0 + 2.0, R_M3_PIVOT, 24),
@@ -464,7 +467,7 @@ def export_all():
     for label, deg in (('CLOSED', ALPHA_CLOSED), ('GRIP 50mm', ALPHA_GRIP), ('OPEN/STOW', ALPHA_OPEN)):
         a = math.radians(deg)
         gap = 2.0 * (Y_MAS + L_ARM * math.sin(a) - JAW_PAD_INSET)
-        tip_world_x = claw.BAR_LOW[0] + X_MAS + L_ARM * math.cos(a) + 34.8
+        tip_world_x = claw.BAR_LOW[0] + X_MAS + L_ARM * math.cos(a) + 27.0
         tot_len = tip_world_x - (-66.0)
         ok = 'PASS <= 200mm' if tot_len <= 200.0 else f'OVER by +{tot_len-200.0:.1f}mm'
         print(f'  [{label:9s}] alpha={deg:4.1f} deg -> gap={gap:5.1f} mm, total length={tot_len:5.1f} mm ({ok})')

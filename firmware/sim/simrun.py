@@ -940,7 +940,8 @@ def stm32_checks(mon, events, resets, host, run_dir, check, args):
         pass
     # SD-card busy (flash GC) inside FatFs's multi-operation writes is a known card property:
     # allowed when rare (<= 1/min) and <= 260 ms. Anything else in a slow pass is a firmware issue.
-    sd_stalls = [x for x in slow if x[2] >= 0.8 * x[1] and not in_fault(x[0] + 1.0)]
+    # SD-explained: without the card's busy wait the pass would have been within the 60 ms budget
+    sd_stalls = [x for x in slow if x[2] > 0 and (x[1] - x[2]) <= 60.0 and not in_fault(x[0] + 1.0)]
     other_slow = [x for x in slow if x not in sd_stalls and not in_fault(x[0] + 1.0)]
     worst_other = max((x[1] for x in other_slow), default=0)
     def in_ota(t):
