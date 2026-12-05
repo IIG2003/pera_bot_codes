@@ -1,6 +1,6 @@
 set_project("perabots_esp32cam")
 
-local fqbn    = "esp32:esp32:esp32cam"
+local fqbn    = "esp32:esp32:esp32cam:PartitionScheme=min_spiffs"
 local inc_dir = path.absolute("../common")
 local cflags  = "compiler.cpp.extra_flags=-I" .. inc_dir
 

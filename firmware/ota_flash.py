@@ -165,7 +165,7 @@ def main() -> None:
             subprocess.run(
                 [
                     "arduino-cli", "compile",
-                    "--fqbn", "esp32:esp32:esp32cam",
+                    "--fqbn", "esp32:esp32:esp32cam:PartitionScheme=min_spiffs",
                     "--build-property", f"compiler.cpp.extra_flags=-I{ROOT}/common",
                     "--output-dir", ESP32_BUILD_DIR,
                     f"{ROOT}/esp32cam",

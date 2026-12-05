@@ -14,7 +14,7 @@ target("stm32h7")
 target("esp32cam")
     set_kind("phony")
     on_build(function ()
-        os.execv("arduino-cli", {"compile", "--fqbn", "esp32:esp32:esp32cam", "--build-property", esp_cflags, "esp32cam"})
+        os.execv("arduino-cli", {"compile", "--fqbn", "esp32:esp32:esp32cam:PartitionScheme=min_spiffs", "--build-property", esp_cflags, "esp32cam"})
     end)
 
 target("espnow_dongle")
@@ -35,7 +35,7 @@ task("flash")
                                  "-c", "program stm32h7/build/perabots_stm32h7.elf verify reset exit"})
         elseif which == "esp32cam" or which == "esp" then
             os.execv("arduino-cli", {"compile", "--upload", "-p", port or "/dev/cu.usbserial-110",
-                                     "--fqbn", "esp32:esp32:esp32cam", "--build-property", esp_cflags, "esp32cam"})
+                                     "--fqbn", "esp32:esp32:esp32cam:PartitionScheme=min_spiffs", "--build-property", esp_cflags, "esp32cam"})
         elseif which == "espnow_dongle" or which == "dongle" then
             os.execv("arduino-cli", {"compile", "--upload", "-p", port or "/dev/cu.usbserial-0001",
                                      "--fqbn", "esp32:esp32:esp32", "--build-property", esp_cflags, "espnow-dongle"})
