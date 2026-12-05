@@ -7,3 +7,4 @@ logs/openocd.log
 *.hex
 *.map
 __pycache__/
+.cache/
