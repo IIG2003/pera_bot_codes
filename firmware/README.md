@@ -157,7 +157,7 @@ cd ~/projects/perabots; and xmake studio
 ### Shortcuts & Console Commands
 Press `/` to focus the searchable command bar (`Tab` to autocomplete, `Enter` to run, `Esc` to exit):
 - **Dropdowns:** Link mode (`Auto` / `ESP-NOW` / `CAM USB`, top bar), Resolution and Flash level (bottom row).
-- **Single-key shortcuts:** `F` Flash cycle · `W` WB Cal · `I` IR toggle · `R` / `1` / `2` / `3` Resolution (`160×120`, `240×240`, `320×240`)
+- **Single-key shortcuts:** `F` Flash OFF/LOW toggle (FULL only via the Flash dropdown / `flash high`) · `W` WB Cal · `I` IR toggle · `R` / `1` / `2` / `3` Resolution (`160×120`, `240×240`, `320×240`)
 - **Console commands:** `help`, `tof`, `tof scan`, `qtr`, `ir on`, `ir off`, `ir toggle`, `wb`, `cal`, `flash`, `flash off`, `flash low`, `flash high`, `res 160`, `res 240`, `res 320`, `mode auto`, `mode espnow`, `mode usb`, `clear`
 
 ---

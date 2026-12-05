@@ -28,10 +28,10 @@ static constexpr CmdEntry kCommands[] = {
     {"ir toggle",  "Toggle STM32 QTR-8RC IR emitters (PE6)"},
     {"wb",         "Calibrate ESP32-CAM White Balance (aim at white paper)"},
     {"cal",        "Full arena calibration (QTR-8RC reset + ESP32 WB cal)"},
-    {"flash",      "Cycle ESP32-CAM Flash LED (LOW / HIGH / OFF)"},
+    {"flash",      "Toggle ESP32-CAM Flash LED OFF / LOW (dim signal)"},
     {"flash off",  "ESP32-CAM Flash LED OFF"},
-    {"flash low",  "ESP32-CAM Flash LED LOW (fill light)"},
-    {"flash high", "ESP32-CAM Flash LED HIGH"},
+    {"flash low",  "ESP32-CAM Flash LED LOW (dim PWM signal, battery-safe)"},
+    {"flash high", "ESP32-CAM Flash LED FULL (competition lighting, drains battery)"},
     {"res 160",    "Switch ESP32-CAM to 160x120 (Fast)"},
     {"res 240",    "Switch ESP32-CAM to 240x240 (Balanced)"},
     {"res 320",    "Switch ESP32-CAM to 320x240 (Sharp)"},
@@ -74,8 +74,8 @@ int main(int argc, char **argv) {
     static constexpr const char *kLinkShort[]  = {"Auto", "ESP-NOW", "CAM USB"};
     static constexpr const char *kResItems[]   = {"160x120  Fast", "240x240  Balanced", "320x240  Sharp"};
     static constexpr const char *kResShort[]   = {"160x120", "240x240", "320x240"};
-    static constexpr const char *kFlashItems[] = {"Flash OFF", "Flash LOW (fill)", "Flash HIGH"};
-    static constexpr const char *kFlashShort[] = {"Flash OFF", "Flash LOW", "Flash HIGH"};
+    static constexpr const char *kFlashItems[] = {"Flash OFF", "Flash LOW (dim signal)", "Flash FULL (competition)"};
+    static constexpr const char *kFlashShort[] = {"Flash OFF", "Flash LOW", "Flash FULL"};
     perabots::MaturityMeta meta{};
 
     // Interactive searchable console state
@@ -170,13 +170,13 @@ int main(int argc, char **argv) {
                 log_line(buf);
             }
         } else if (c == "wb")      { send_esp('W'); log_line("[STM32->ESP32] White Balance Calibrate sent"); }
-        else if (c == "flash")     { send_esp('F'); log_line("[STM32->ESP32] Flash LED cycled"); }
+        else if (c == "flash")     { send_esp('F'); log_line("[ESP32] Flash toggled OFF/LOW"); }
         else if (c == "res 160")   { send_esp('1'); log_line("[STM32->ESP32] Resolution -> 160x120"); }
         else if (c == "res 240")   { send_esp('2'); log_line("[STM32->ESP32] Resolution -> 240x240"); }
         else if (c == "res 320")   { send_esp('3'); log_line("[STM32->ESP32] Resolution -> 320x240"); }
         else if (c == "flash off")  { send_esp('4'); log_line("[ESP32] Flash -> OFF"); }
         else if (c == "flash low")  { send_esp('5'); log_line("[ESP32] Flash -> LOW"); }
-        else if (c == "flash high") { send_esp('6'); log_line("[ESP32] Flash -> HIGH"); }
+        else if (c == "flash high") { send_esp('6'); log_line("[ESP32] Flash -> FULL"); }
         else if (c == "mode auto")   { link.set_mode(perabots::LinkMode::Auto);     log_line("[LINK] Mode -> AUTO (ESP-NOW / CAM USB)"); }
         else if (c == "mode espnow") { link.set_mode(perabots::LinkMode::EspNow);   log_line("[LINK] Mode -> ESP-NOW DONGLE (921600)"); }
         else if (c == "mode usb")    { link.set_mode(perabots::LinkMode::WiredCam); log_line("[LINK] Mode -> CAM USB (115200)"); }
@@ -222,7 +222,7 @@ int main(int argc, char **argv) {
         } else {
             if (IsKeyPressed(KEY_SLASH)) { console_focused = true; input_buf.clear(); }
             if (IsKeyPressed(KEY_D)) show_diag = !show_diag;
-            if (IsKeyPressed(KEY_F)) { send_esp('F'); log_line("[STM32->ESP32] Flash cycle"); }
+            if (IsKeyPressed(KEY_F)) { send_esp('F'); log_line("[ESP32] Flash toggled OFF/LOW"); }
             if (IsKeyPressed(KEY_W)) { send_esp('W'); log_line("[STM32->ESP32] WB Calibrate"); }
             if (IsKeyPressed(KEY_I)) {
                 if (stm.connected) stm32.toggle_ir(); else link.send_command('I');

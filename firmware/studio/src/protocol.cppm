@@ -85,7 +85,7 @@ struct MaturityMeta {
     uint8_t tof_mask = 0;
     std::array<int, 8> tof_mm{2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000};
     bool sd_ok = false;
-    int flash_level = 1; // 0=OFF, 1=LOW (fill), 2=HIGH
+    int flash_level = 0; // 0=OFF (boot default), 1=LOW (dim signal), 2=FULL
     int res_mode = 0;    // 0=160x120, 1=240x240, 2=320x240
     std::string stage = "WAITING";
     std::string sd_dir;

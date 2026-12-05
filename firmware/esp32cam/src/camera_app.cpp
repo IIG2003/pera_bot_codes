@@ -118,12 +118,21 @@ void set_msg(const char *s) {
     }
 }
 
+// Flash LED (GPIO 4) — battery policy:
+//   0 OFF  : default at every boot.
+//   1 LOW  : dim 5 kHz PWM (~4 % duty) for status signalling; a few mA instead of ~hundreds.
+//   2 FULL : 100 %. Only set by an explicit '6' (Studio's Flash dropdown / 'flash high'),
+//            never by the 'F' cycle — full power drains the battery and its current peaks on
+//            top of Wi-Fi TX bursts are a brownout risk.
+static constexpr uint8_t kFlashDutyLow  = 10;  // of 255
+static constexpr uint8_t kFlashDutyFull = 255;
+
 void apply_flash_level(int lvl) {
-    g_flash_lvl = lvl % 3;
-    const uint8_t duty = (g_flash_lvl == 0) ? 0 : (g_flash_lvl == 1 ? 45 : 255);
+    g_flash_lvl = (lvl < 0 || lvl > 2) ? 0 : lvl;
+    const uint8_t duty = (g_flash_lvl == 0) ? 0 : (g_flash_lvl == 1 ? kFlashDutyLow : kFlashDutyFull);
     ledcWrite(kFlashPin, duty);
     set_msg((g_flash_lvl == 0) ? "Flash OFF" :
-            (g_flash_lvl == 1) ? "Flash LOW (Fill)" : "Flash HIGH");
+            (g_flash_lvl == 1) ? "Flash LOW (signal)" : "Flash FULL");
 }
 
 bool init_camera_for_mode(int mode) {
@@ -340,7 +349,7 @@ void vision_task_core0(void *) {
 }
 
 void handle_cmd(char c, bool from_stm32) {
-    if (c == 'F' || c == 'f')      apply_flash_level(g_flash_lvl + 1);
+    if (c == 'F' || c == 'f')      apply_flash_level(g_flash_lvl == 0 ? 1 : 0); // OFF <-> LOW only
     else if (c == 'W' || c == 'w') { g_req_wb_cal = true; if (from_stm32) Serial2.println("$ACK,WB"); }
     else if (c == 'I' || c == 'i') { if (!from_stm32) Serial2.println("$IRTOG"); }
     else if (c == 'O' || c == 'o') { if (!from_stm32) Serial2.println("$IRON"); }
@@ -351,7 +360,7 @@ void handle_cmd(char c, bool from_stm32) {
     else if (c == '1')             g_req_res_mode = 0;
     else if (c == '2')             g_req_res_mode = 1;
     else if (c == '3')             g_req_res_mode = 2;
-    else if (c >= '4' && c <= '6') apply_flash_level(c - '4'); // Direct set: 4=OFF 5=LOW 6=HIGH
+    else if (c >= '4' && c <= '6') apply_flash_level(c - '4'); // Direct set: 4=OFF 5=LOW 6=FULL
     else if (c == '?' && from_stm32) Serial2.println("$ACK,OK");
     else if (c == 'U' && !from_stm32) { g_usb_hold_until = millis() + kUsbHoldMs; g_usb_hold = true; }
     else if (c == 'N' && !from_stm32) g_usb_hold = false;
