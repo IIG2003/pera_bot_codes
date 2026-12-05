@@ -1,0 +1,383 @@
+#include <Arduino.h>
+#include "esp_camera.h"
+#include "img_converters.h"
+
+#include "vision_cv.hpp"
+#include "espnow_ota.hpp"
+
+// Set to 0 on PeraBots 2026 competition day to keep Wi-Fi / ESP-NOW 100% OFF!
+#ifndef ENABLE_ESPNOW
+#define ENABLE_ESPNOW 1
+#endif
+
+// AI-Thinker ESP32-CAM pinout
+static constexpr int kPwdnPin    = 32;
+static constexpr int kResetPin   = -1;
+static constexpr int kXclkPin    = 0;
+static constexpr int kSiodPin    = 26;
+static constexpr int kSiocPin    = 27;
+static constexpr int kY9Pin      = 35;
+static constexpr int kY8Pin      = 34;
+static constexpr int kY7Pin      = 39;
+static constexpr int kY6Pin      = 36;
+static constexpr int kY5Pin      = 21;
+static constexpr int kY4Pin      = 19;
+static constexpr int kY3Pin      = 18;
+static constexpr int kY2Pin      = 5;
+static constexpr int kVsyncPin   = 25;
+static constexpr int kHrefPin    = 23;
+static constexpr int kPclkPin    = 22;
+
+static constexpr int kFlashPin   = 4;
+static constexpr int kStatusPin  = 33;
+static constexpr int kStm32TxPin = 13;
+static constexpr int kStm32RxPin = 14; // Non-strap pin -> clean boot with STM32 PD5 connected!
+
+static constexpr uint32_t kStm32Baud     = 115200;
+static constexpr uint32_t kUsbBaud       = 115200;
+static constexpr size_t   kMaxFrameBytes = 320 * 240 * 2;
+
+namespace {
+
+bool         g_cam_ok       = false;
+int          g_flash_lvl    = 0; // Default OFF at boot (brownout-safe)
+int          g_res_mode     = 0; // 0=160x120, 1=240x240, 2=320x240
+volatile int g_req_res_mode = -1;
+
+perabots::vision::WbGains g_wb{};
+volatile bool             g_req_wb_cal = false;
+
+SemaphoreHandle_t        g_mb_mtx     = nullptr;
+uint8_t                 *g_mb_rgb565  = nullptr;
+uint8_t                 *g_c1_rgb565  = nullptr;
+size_t                   g_mb_len     = 0;
+perabots::vision::Result g_mb_res{};
+uint32_t                 g_mb_seq     = 0;
+char                     g_last_msg[64] = "Classical CV Ready";
+
+// Live STM32H743 telemetry forwarded over Serial2
+int      g_ir_on      = 1;
+int      g_ir_vals[8] = {};
+int      g_ir_pos     = 0;
+bool     g_ir_live    = false;
+uint8_t  g_tof_mask   = 0;
+int      g_tof_mm[8]  = {2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000};
+bool     g_tof_live   = false;
+char     g_s2_line[128] = {};
+uint8_t  g_s2_len     = 0;
+
+void set_msg(const char *s) {
+    if (g_mb_mtx && xSemaphoreTake(g_mb_mtx, pdMS_TO_TICKS(5)) == pdTRUE) {
+        strncpy(g_last_msg, s, sizeof(g_last_msg) - 1);
+        g_last_msg[sizeof(g_last_msg) - 1] = '\0';
+        xSemaphoreGive(g_mb_mtx);
+    }
+}
+
+void apply_flash_level(int lvl) {
+    g_flash_lvl = lvl % 3;
+    const uint8_t duty = (g_flash_lvl == 0) ? 0 : (g_flash_lvl == 1 ? 45 : 255);
+    ledcWrite(kFlashPin, duty);
+    set_msg((g_flash_lvl == 0) ? "Flash OFF" :
+            (g_flash_lvl == 1) ? "Flash LOW (Fill)" : "Flash HIGH");
+}
+
+bool init_camera_for_mode(int mode) {
+    if (g_cam_ok) {
+        esp_camera_deinit();
+        g_cam_ok = false;
+        vTaskDelay(pdMS_TO_TICKS(40));
+    }
+
+    g_res_mode = mode % 3;
+    camera_config_t config = {};
+    config.ledc_channel = LEDC_CHANNEL_0;
+    config.ledc_timer   = LEDC_TIMER_0;
+    config.pin_d0       = kY2Pin;
+    config.pin_d1       = kY3Pin;
+    config.pin_d2       = kY4Pin;
+    config.pin_d3       = kY5Pin;
+    config.pin_d4       = kY6Pin;
+    config.pin_d5       = kY7Pin;
+    config.pin_d6       = kY8Pin;
+    config.pin_d7       = kY9Pin;
+    config.pin_xclk     = kXclkPin;
+    config.pin_pclk     = kPclkPin;
+    config.pin_vsync    = kVsyncPin;
+    config.pin_href     = kHrefPin;
+    config.pin_sccb_sda = kSiodPin;
+    config.pin_sccb_scl = kSiocPin;
+    config.pin_pwdn     = kPwdnPin;
+    config.pin_reset    = kResetPin;
+    config.xclk_freq_hz = 20000000;
+    config.pixel_format = PIXFORMAT_RGB565;
+    config.frame_size   = (g_res_mode == 0) ? FRAMESIZE_QQVGA :
+                          (g_res_mode == 1) ? FRAMESIZE_240X240 : FRAMESIZE_QVGA;
+    config.fb_count     = (g_res_mode == 0) ? 2 : 1;
+    config.fb_location  = psramFound() ? CAMERA_FB_IN_PSRAM : CAMERA_FB_IN_DRAM;
+    config.grab_mode    = (config.fb_count > 1) ? CAMERA_GRAB_LATEST : CAMERA_GRAB_WHEN_EMPTY;
+
+    if (esp_camera_init(&config) != ESP_OK) {
+        set_msg("Camera init FAILED!");
+        return false;
+    }
+
+    if (sensor_t *s = esp_camera_sensor_get()) {
+        s->set_whitebal(s, 1);
+        s->set_awb_gain(s, 1);
+        s->set_wb_mode(s, 0);
+        if (s->id.PID == OV3660_PID) {
+            s->set_vflip(s, 1);
+            s->set_saturation(s, 1);
+        }
+    }
+    g_cam_ok = true;
+    set_msg((g_res_mode == 0) ? "160x120 (Fast)" :
+            (g_res_mode == 1) ? "240x240 (Balanced)" : "320x240 (Sharp)");
+    return true;
+}
+
+void send_studio_frame(const perabots::vision::Result &m,
+                       const uint8_t *jpg, size_t jpg_len, const char *msg) {
+    char meta[768];
+    int meta_len = snprintf(
+        meta, sizeof(meta),
+        "{\"ms\":%lu,\"w\":%d,\"h\":%d,\"rmode\":%d,\"r\":%u,\"g\":%u,\"b\":%u,"
+        "\"hue\":%.1f,\"sat\":%.1f,\"val\":%.1f,"
+        "\"pg\":%.1f,\"py\":%.1f,\"pr\":%.1f,\"pd\":%.1f,"
+        "\"of\":%s,\"bx\":%d,\"by\":%d,\"bw\":%d,\"bh\":%d,\"odx\":%d,\"dist\":%d,"
+        "\"fx\":%d,\"ff\":%s,\"mx\":%d,\"mf\":%s,\"nx\":%d,\"nf\":%s,"
+        "\"lerr\":%d,\"lang\":%d,\"pstate\":\"%s\","
+        "\"iron\":%d,\"irlive\":%s,\"irpos\":%d,\"ir\":\"%d,%d,%d,%d,%d,%d,%d,%d\","
+        "\"toflive\":%s,\"tofmask\":%u,\"tof\":\"%d,%d,%d,%d,%d,%d,%d,%d\","
+        "\"stage\":\"%s\",\"sd\":false,\"flash\":%d,\"dir\":\"\",\"msg\":\"%s\"}",
+        static_cast<unsigned long>(m.ms), static_cast<int>(m.width), static_cast<int>(m.height),
+        g_res_mode, m.avg_r, m.avg_g, m.avg_b, m.avg_h, m.avg_s, m.avg_v,
+        m.pct_green, m.pct_yellow, m.pct_red, m.pct_blue,
+        m.obj_found ? "true" : "false", static_cast<int>(m.bx), static_cast<int>(m.by),
+        static_cast<int>(m.bw), static_cast<int>(m.bh),
+        static_cast<int>(m.obj_dx), static_cast<int>(m.obj_dist_cm),
+        static_cast<int>(m.row_far.x),  m.row_far.found  ? "true" : "false",
+        static_cast<int>(m.row_mid.x),  m.row_mid.found  ? "true" : "false",
+        static_cast<int>(m.row_near.x), m.row_near.found ? "true" : "false",
+        static_cast<int>(m.line_err), static_cast<int>(m.line_angle), m.path_state,
+        g_ir_on, g_ir_live ? "true" : "false", g_ir_pos,
+        g_ir_vals[0], g_ir_vals[1], g_ir_vals[2], g_ir_vals[3],
+        g_ir_vals[4], g_ir_vals[5], g_ir_vals[6], g_ir_vals[7],
+        g_tof_live ? "true" : "false", static_cast<unsigned>(g_tof_mask),
+        g_tof_mm[0], g_tof_mm[1], g_tof_mm[2], g_tof_mm[3],
+        g_tof_mm[4], g_tof_mm[5], g_tof_mm[6], g_tof_mm[7],
+        m.stage, g_flash_lvl, msg);
+    if (meta_len < 0) meta_len = 0;
+
+    const uint8_t magic[4] = {0xAA, 0x55, 0xFE, 0xED};
+    uint8_t hdr[6] = {
+        static_cast<uint8_t>(meta_len & 0xFF),
+        static_cast<uint8_t>((meta_len >> 8) & 0xFF),
+        static_cast<uint8_t>(jpg_len & 0xFF),
+        static_cast<uint8_t>((jpg_len >> 8) & 0xFF),
+        static_cast<uint8_t>((jpg_len >> 16) & 0xFF),
+        static_cast<uint8_t>((jpg_len >> 24) & 0xFF),
+    };
+
+#if ENABLE_ESPNOW
+    if (perabots::wireless::is_paired()) {
+        perabots::wireless::send_frame(magic, hdr,
+                                       reinterpret_cast<const uint8_t *>(meta),
+                                       static_cast<size_t>(meta_len), jpg, jpg_len);
+        return;
+    }
+#endif
+
+    Serial.write(magic, 4);
+    Serial.write(hdr, 6);
+    Serial.write(reinterpret_cast<const uint8_t *>(meta), static_cast<size_t>(meta_len));
+    if (jpg && jpg_len > 0) Serial.write(jpg, jpg_len);
+}
+
+void vision_task_core0(void *) {
+    int null_streak = 0;
+    for (;;) {
+        const int req = g_req_res_mode;
+        if (req >= 0) {
+            g_req_res_mode = -1;
+            init_camera_for_mode(req);
+            null_streak = 0;
+        }
+
+        if (!g_cam_ok) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            init_camera_for_mode(g_res_mode);
+            continue;
+        }
+
+        camera_fb_t *fb = esp_camera_fb_get();
+        if (!fb) {
+            // Flight-safe camera self-heal: recover automatically if OV3660 DMA stalls!
+            if (++null_streak >= 15) {
+                null_streak = 0;
+                init_camera_for_mode(g_res_mode);
+            }
+            vTaskDelay(pdMS_TO_TICKS(5));
+            continue;
+        }
+        null_streak = 0;
+
+        bool did_wb = false;
+        const auto r = perabots::vision::run_classical_cv(
+            fb->buf, fb->width, fb->height, millis(), g_wb, g_req_wb_cal, did_wb);
+        if (did_wb) set_msg("WB Calibrated!");
+
+        // Real-time vision packet to STM32H743 over Serial2 (paused during OTA!)
+#if ENABLE_ESPNOW
+        if (!perabots::wireless::ota_active())
+#endif
+        {
+            Serial2.printf("$PB,%s,%d,%d,%s,%d,%d\n",
+                           r.stage, static_cast<int>(r.obj_dx), static_cast<int>(r.obj_dist_cm),
+                           r.path_state, static_cast<int>(r.line_err), static_cast<int>(r.line_angle));
+        }
+
+        if (g_mb_rgb565 && fb->len <= kMaxFrameBytes &&
+            xSemaphoreTake(g_mb_mtx, pdMS_TO_TICKS(5)) == pdTRUE) {
+            memcpy(g_mb_rgb565, fb->buf, fb->len);
+            g_mb_len = fb->len;
+            g_mb_res = r;
+            g_mb_seq++;
+            xSemaphoreGive(g_mb_mtx);
+        }
+
+        esp_camera_fb_return(fb);
+        vTaskDelay(1);
+    }
+}
+
+void handle_cmd(char c, bool from_stm32) {
+    if (c == 'F' || c == 'f')      apply_flash_level(g_flash_lvl + 1);
+    else if (c == 'W' || c == 'w') { g_req_wb_cal = true; if (from_stm32) Serial2.println("$ACK,WB"); }
+    else if (c == 'I' || c == 'i') { if (!from_stm32) Serial2.println("$IRTOG"); }
+    else if (c == 'O' || c == 'o') { if (!from_stm32) Serial2.println("$IRON"); }
+    else if (c == 'X' || c == 'x') { if (!from_stm32) Serial2.println("$IROFF"); }
+    else if (c == 'T' || c == 't') { if (!from_stm32) Serial2.println("$TOFSCAN"); }
+    else if (c == 'C' || c == 'c') { if (!from_stm32) Serial2.println("$CAL"); }
+    else if (c == 'R' || c == 'r') g_req_res_mode = (g_res_mode + 1) % 3;
+    else if (c == '1')             g_req_res_mode = 0;
+    else if (c == '2')             g_req_res_mode = 1;
+    else if (c == '3')             g_req_res_mode = 2;
+    else if (c == '?' && from_stm32) Serial2.println("$ACK,OK");
+}
+
+} // namespace
+
+void setup() {
+    Serial.setTxBufferSize(4096);
+    Serial.begin(kUsbBaud);
+    delay(150);
+
+    pinMode(kStatusPin, OUTPUT);
+    digitalWrite(kStatusPin, HIGH);
+
+    g_mb_rgb565 = static_cast<uint8_t *>(ps_malloc(kMaxFrameBytes));
+    g_c1_rgb565 = static_cast<uint8_t *>(ps_malloc(kMaxFrameBytes));
+    if (!g_mb_rgb565) g_mb_rgb565 = static_cast<uint8_t *>(malloc(160 * 120 * 2));
+    if (!g_c1_rgb565) g_c1_rgb565 = static_cast<uint8_t *>(malloc(160 * 120 * 2));
+
+    g_mb_mtx = xSemaphoreCreateMutex();
+    init_camera_for_mode(0);
+
+    Serial2.begin(kStm32Baud, SERIAL_8N1, kStm32RxPin, kStm32TxPin);
+
+#if ENABLE_ESPNOW
+    perabots::wireless::init(set_msg);
+#endif
+
+    ledcAttach(kFlashPin, 5000, 8);
+    apply_flash_level(0);
+    set_msg("Classical CV | C++ Ready");
+
+    xTaskCreatePinnedToCore(vision_task_core0, "vision_c0", 8192, nullptr, 2, nullptr, 0);
+}
+
+void loop() {
+    static uint32_t last_seq = 0;
+
+    for (int n = 0; n < 32 && Serial.available(); ++n) {
+        handle_cmd(static_cast<char>(Serial.read()), false);
+    }
+
+#if ENABLE_ESPNOW
+    if (const char wcmd = perabots::wireless::poll(); wcmd != 0) {
+        handle_cmd(wcmd, false);
+    }
+    if (perabots::wireless::ota_active()) {
+        delay(1);
+        return;
+    }
+#endif
+
+    // Bounded Serial2 RX drain (max 256 bytes/loop so Core 1 never starves)
+    for (int n = 0; n < 256 && Serial2.available(); ++n) {
+        const char c = static_cast<char>(Serial2.read());
+        if (g_s2_len == 0 && (c == 'W' || c == 'F' || c == 'R' || c == '1' || c == '2' || c == '3' || c == '?')) {
+            handle_cmd(c, true);
+            continue;
+        }
+        if (c == '\r') continue;
+        if (c == '\n') {
+            g_s2_line[g_s2_len] = '\0';
+            g_s2_len = 0;
+            if (strncmp(g_s2_line, "$IR,", 4) == 0) {
+                int on = 1, d[8] = {}, pos = 0;
+                if (sscanf(g_s2_line + 4, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
+                           &on, &d[0], &d[1], &d[2], &d[3], &d[4], &d[5], &d[6], &d[7], &pos) == 10) {
+                    g_ir_on = on;
+                    for (int i = 0; i < 8; ++i) g_ir_vals[i] = d[i];
+                    g_ir_pos = pos;
+                    g_ir_live = true;
+                }
+            } else if (strncmp(g_s2_line, "$TOF,", 5) == 0) {
+                unsigned mask = 0;
+                int d[8] = {};
+                if (sscanf(g_s2_line + 5, "%u,%d,%d,%d,%d,%d,%d,%d,%d",
+                           &mask, &d[0], &d[1], &d[2], &d[3], &d[4], &d[5], &d[6], &d[7]) == 9) {
+                    g_tof_mask = static_cast<uint8_t>(mask);
+                    for (int i = 0; i < 8; ++i) g_tof_mm[i] = d[i];
+                    g_tof_live = true;
+                }
+            }
+        } else if (g_s2_len < sizeof(g_s2_line) - 1U) {
+            g_s2_line[g_s2_len++] = c;
+        } else {
+            g_s2_len = 0;
+        }
+    }
+
+    perabots::vision::Result res{};
+    size_t len = 0;
+    char msg_copy[64] = {};
+    bool got_frame = false;
+
+    if (g_c1_rgb565 && xSemaphoreTake(g_mb_mtx, pdMS_TO_TICKS(10)) == pdTRUE) {
+        if (g_mb_seq != last_seq && g_mb_len > 0) {
+            memcpy(g_c1_rgb565, g_mb_rgb565, g_mb_len);
+            len = g_mb_len;
+            res = g_mb_res;
+            last_seq = g_mb_seq;
+            strncpy(msg_copy, g_last_msg, sizeof(msg_copy) - 1);
+            got_frame = true;
+        }
+        xSemaphoreGive(g_mb_mtx);
+    }
+
+    if (!got_frame) { delay(2); return; }
+
+    uint8_t *jpg_buf = nullptr;
+    size_t   jpg_len = 0;
+    const int quality = (res.width >= 320) ? 40 : 48;
+    if (!fmt2jpg(g_c1_rgb565, len, res.width, res.height, PIXFORMAT_RGB565, quality, &jpg_buf, &jpg_len)) {
+        return;
+    }
+
+    send_studio_frame(res, jpg_buf, jpg_len, msg_copy);
+    free(jpg_buf);
+}
