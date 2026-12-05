@@ -29,7 +29,8 @@ struct PbReg {
 
 struct USART_TypeDef { PbReg CR1, CR2, CR3, BRR, GTPR, RTOR, RQR, ISR, ICR, RDR, TDR, PRESC; };
 struct GPIO_TypeDef  { PbReg MODER, OTYPER, OSPEEDR, PUPDR, IDR, ODR, BSRR, LCKR; PbReg AFR[2]; };
-struct RCC_TypeDef   { PbReg RSR, AHB4ENR, APB1LENR, APB2ENR; };
+struct RCC_TypeDef   { PbReg RSR, AHB4ENR, APB1LENR, APB2ENR, APB4ENR; };
+struct I2C_TypeDef   { uint32_t id; };
 struct TIM_TypeDef   { PbReg CR1, CR2, SMCR, DIER, SR, EGR, CCMR1, CCMR2, CCER, CNT, PSC, ARR, RCR, CCR1, CCR2, CCR3, CCR4, BDTR; };
 struct IWDG_TypeDef  { PbReg KR, PR, RLR, SR, WINR; };
 struct FLASH_TypeDef { PbReg KEYR1, CR1, SR1, CCR1; };
@@ -53,6 +54,9 @@ extern TIM_TypeDef    pbsim_TIM1, pbsim_TIM4, pbsim_TIM6, pbsim_TIM8;
 #define TIM4      (&pbsim_TIM4)
 #define TIM6      (&pbsim_TIM6)
 #define TIM8      (&pbsim_TIM8)
+extern I2C_TypeDef    pbsim_I2C1, pbsim_I2C4;
+#define I2C1      (&pbsim_I2C1)
+#define I2C4      (&pbsim_I2C4)
 
 #define USART2    (&pbsim_USART2)
 #define GPIOA     (&pbsim_GPIOA)
@@ -82,6 +86,7 @@ typedef enum { USART2_IRQn = 38, TIM6_DAC_IRQn = 54 } IRQn_Type;
 #define RCC_APB1LENR_TIM6EN  (1U << 4)
 #define RCC_APB2ENR_TIM1EN   (1U << 0)
 #define RCC_APB2ENR_TIM8EN   (1U << 1)
+#define RCC_APB4ENR_I2C4EN   (1U << 7)
 #define TIM_CR1_CEN          (1U << 0)
 #define TIM_CR1_ARPE         (1U << 7)
 #define TIM_DIER_UIE         (1U << 0)

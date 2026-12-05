@@ -309,7 +309,13 @@ int main(int argc, char **argv) {
         for (const auto &ms : link.take_motor_samples()) motor.add_sample(ms);   // Wireless $ENC (20 Hz)
         if (stm.connected && stm.mot_valid && stm.mot_seq != last_mot_seq) {    // ST-Link (~10 Hz)
             last_mot_seq = stm.mot_seq;
-            motor.add_sample({stm.mot_t_ms, stm.enc_left, stm.enc_right, stm.pwm_left, stm.pwm_right, stm.mot_base});
+            perabots::MotorSample ms{stm.mot_t_ms, stm.enc_left, stm.enc_right, stm.pwm_left, stm.pwm_right, stm.mot_base};
+            if (stm.pose_valid) {
+                ms.has_pose = true;
+                ms.x_mm = stm.pose_x_mm; ms.y_mm = stm.pose_y_mm; ms.heading_cdeg = stm.heading_cdeg;
+                ms.heading_enc_cdeg = stm.heading_enc_cdeg; ms.gyro_cdps = stm.gyro_cdps; ms.gyro_ok = stm.gyro_ok;
+            }
+            motor.add_sample(ms);
         }
 
         const bool cam_live = link.streaming();

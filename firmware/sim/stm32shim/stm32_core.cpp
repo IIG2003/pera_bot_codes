@@ -56,6 +56,9 @@ extern "C" void USART2_IRQHandler(void);
 extern "C" void TIM6_DAC_IRQHandler(void);
 extern "C" volatile int32_t g_enc_left, g_enc_right;
 extern "C" volatile int16_t g_pwm_left, g_pwm_right;
+extern "C" volatile int32_t g_pose_x_mm, g_pose_y_mm, g_heading_cdeg, g_heading_enc_cdeg;
+extern "C" volatile uint8_t g_gyro_ok;
+extern "C" volatile uint32_t g_loop_hz;
 extern "C" volatile uint32_t g_vision_rx_count;
 extern "C" volatile uint8_t  g_tof_mask;
 extern "C" volatile uint16_t g_tof_mm[8];
@@ -110,7 +113,8 @@ void log(const char *fmt, ...) {
 
 uint8_t *g_flash = nullptr; // 2 MB @ 0x08000000
 // Per-loop time attribution (diagnose slow loop passes)
-uint64_t acc_sd_wait = 0, acc_sd_io = 0, acc_i2c = 0, acc_delay = 0;
+uint64_t acc_dummy = 0;
+uint64_t acc_sd_wait = 0, acc_sd_io = 0, acc_i2c = 0, acc_i2c4 = 0, acc_delay = 0;
 struct AccTimer { uint64_t &acc; uint64_t t0; explicit AccTimer(uint64_t &a); ~AccTimer(); };
 constexpr uint32_t kFlashBase = 0x08000000U, kFlashSize = 2U * 1024U * 1024U;
 
@@ -151,6 +155,7 @@ struct Faults {
     int  sd_fail_writes = 0;
     int  sd_slow_ms = 0;
     bool button = false;
+    bool k2 = false;
 } F;
 
 // ============================================================================================ IWDG
@@ -218,6 +223,14 @@ void uart_poll() {
     if (k && uart_fd >= 0) { ::sendto(uart_fd, out, k, 0, reinterpret_cast<sockaddr *>(&uart_peer), sizeof(uart_peer)); us2.tx_count += k; }
     // RX: one byte at a time into the 1-byte RDR; RXNE interrupt runs per byte
     if (in_irq) return;
+    // The USART IRQ is LEVEL-triggered: a byte (or ORE) already pending when the interrupt gets
+    // enabled must fire it right away (a byte that arrived between RE and RXNEIE used to wedge RX)
+    if ((us2.rxne || us2.ore) && rx_irq_enabled()) {
+        in_irq = true;
+        ++us2.irq_count;
+        USART2_IRQHandler();
+        in_irq = false;
+    }
     for (;;) {
         uint8_t b;
         {
@@ -276,6 +289,7 @@ uint32_t gpio_idr(int p) {
             if (kQtrPort[i] == p && kQtrPin[i] == pin)
                 level = (now_us() - qtr_discharge_start[i]) < qtr_decay_us(i);
         if (p == 4 && pin == 3) level = !F.button; // K1: pull-up, pressed = low
+        if (p == 2 && pin == 5) level = !F.k2;     // K2 (PC5): pull-up, pressed = low
         v = level ? (v | (1U << pin)) : (v & ~(1U << pin));
     }
     return v;
@@ -394,6 +408,12 @@ void busy_wait_us(uint64_t us);
 // N20s never match (makes odometry curve like the real robot).
 constexpr double kMaxTicksPerS = 2840.0;  // ~28 cm/s no-load on a 44 mm wheel (motor_ui.py figure)
 double wheel_tps[2] = {0, 0}, wheel_ticks[2] = {0, 0};
+// Ground truth: the REAL robot differs from what the firmware assumes (44 mm wheel) - the real wheel
+// is 44.8 mm, and turns scrub 3 % (tyres slip sideways), so encoder-only heading over-reads turns.
+constexpr double kTrueWheelMm = 44.8, kTrueBaseMm = 120.0, kTicksPerRev = 1400.0, kTurnScrub = 0.97;
+constexpr double kPiD = 3.14159265358979;
+double gt_x = 0, gt_y = 0, gt_hd = 90.0;   // mm, mm, deg (starts facing +Y like the firmware)
+double gt_yaw_dps = 0;
 uint64_t phys_last_us = 0;
 uint32_t tim4_ccr3 = 0, tim4_ccr4 = 0, tim4_arr = 11999;
 bool tim6_on = false, tim6_uie = false, tim6_uif = false;
@@ -418,6 +438,97 @@ void drive_physics() {
         wheel_tps[w] += (target - wheel_tps[w]) * std::min(1.0, dt / tau);
         wheel_ticks[w] += wheel_tps[w] * dt;
     }
+    const double mm_per_tick = kPiD * kTrueWheelMm / kTicksPerRev;
+    const double vl = wheel_tps[0] * mm_per_tick, vr = wheel_tps[1] * mm_per_tick;
+    gt_yaw_dps = (vr - vl) / kTrueBaseMm * kTurnScrub * 180.0 / kPiD;
+    const double v = 0.5 * (vl + vr), mid = (gt_hd + 0.5 * gt_yaw_dps * dt) * kPiD / 180.0;
+    gt_x += v * dt * std::cos(mid);
+    gt_y += v * dt * std::sin(mid);
+    gt_hd += gt_yaw_dps * dt;
+}
+
+// ---- MPU-6050 on I2C4: gyro Z into a 1 KB FIFO at 200 Hz (bias ~0.53 deg/s + noise), like the chip
+struct Mpu {
+    uint8_t reg[128] = {};
+    std::deque<uint8_t> fifo;
+    bool fifo_en = false, zg_en = false, dead = false;
+    uint64_t next_sample_us = 0;
+    double bias_lsb = 35.0;
+} mpu;
+void mpu_tick() {
+    drive_physics();
+    const uint64_t n = now_us();
+    if (mpu.next_sample_us == 0) mpu.next_sample_us = n;
+    std::normal_distribution<double> noise(0.0, 3.0);
+    while (mpu.next_sample_us <= n) {
+        mpu.next_sample_us += 5000;
+        if (!(mpu.fifo_en && mpu.zg_en)) continue;
+        mpu.bias_lsb += 0.0005;  // Slow thermal drift
+        const double lsb = gt_yaw_dps * 65.5 + mpu.bias_lsb + noise(rng);
+        const int16_t raw = static_cast<int16_t>(std::clamp(std::lround(lsb), -32768L, 32767L));
+        if (mpu.fifo.size() >= 1024) { mpu.reg[0x3A] |= 0x10; continue; }   // FIFO overflow
+        mpu.fifo.push_back(static_cast<uint8_t>(static_cast<uint16_t>(raw) >> 8));
+        mpu.fifo.push_back(static_cast<uint8_t>(raw & 0xFF));
+    }
+}
+uint8_t mpu_read(uint8_t r) {
+    mpu_tick();
+    if (r == 0x75) return 0x68;
+    if (r == 0x72) return static_cast<uint8_t>(mpu.fifo.size() >> 8);
+    if (r == 0x73) return static_cast<uint8_t>(mpu.fifo.size() & 0xFF);
+    if (r == 0x74) { if (mpu.fifo.empty()) return 0; const uint8_t b = mpu.fifo.front(); mpu.fifo.pop_front(); return b; }
+    return mpu.reg[r & 0x7F];
+}
+void mpu_write(uint8_t r, uint8_t v) {
+    mpu_tick();
+    mpu.reg[r & 0x7F] = v;
+    if (r == 0x6A) { if (v & 0x04) mpu.fifo.clear(); mpu.fifo_en = v & 0x40; }
+    if (r == 0x23) mpu.zg_en = v & 0x10;
+    if (r == 0x6B && (v & 0x80)) { mpu.fifo.clear(); mpu.fifo_en = mpu.zg_en = false; }
+}
+
+// ---- SSD1306 128x64 OLED on I2C4 (0x3C): command parser + 1 KB GDDRAM, page addressing ------
+struct Oled {
+    uint8_t ram[8][128] = {};
+    int page = 0, col = 0, args_left = 0;
+    bool on = false, pump = false, dead = false, dirty = false;
+    uint64_t writes = 0, cmds = 0;
+} oled;
+void oled_cmd(uint8_t c) {
+    ++oled.cmds;
+    if (oled.args_left > 0) { --oled.args_left; return; }
+    if (c >= 0xB0 && c <= 0xB7) oled.page = c & 7;
+    else if (c <= 0x0F) oled.col = (oled.col & 0xF0) | c;
+    else if (c >= 0x10 && c <= 0x1F) oled.col = (oled.col & 0x0F) | ((c & 0x0F) << 4);
+    else if (c == 0xAF) { oled.on = true; oled.dirty = true; }
+    else if (c == 0xAE) { oled.on = false; oled.dirty = true; }
+    else if (c == 0x8D) { oled.args_left = 1; oled.pump = true; }
+    else if (c == 0x21 || c == 0x22) oled.args_left = 2;
+    else if (c == 0xD5 || c == 0xA8 || c == 0xD3 || c == 0x20 || c == 0xDA || c == 0x81 || c == 0xD9 || c == 0xDB) oled.args_left = 1;
+}
+void oled_data(uint8_t d) {
+    oled.ram[oled.page][oled.col & 127] = d;
+    oled.col = (oled.col + 1) & 127;          // Page addressing: wraps within the page
+    ++oled.writes;
+    oled.dirty = true;
+}
+// SIM_OLED_FILE: ASCII picture of the panel (what the robot's screen shows), rewritten when changed
+void oled_dump() {
+    static const std::string f = env("SIM_OLED_FILE");
+    if (f.empty() || !oled.dirty) return;
+    oled.dirty = false;
+    std::string out;
+    out.reserve(140 * 66);
+    out += oled.on ? "+--------------------------------------------------------------------------------------------------------------------------------+\n"
+                   : "+------------------------------------------------------- DISPLAY OFF ------------------------------------------------------------+\n";
+    for (int y = 0; y < 64; ++y) {
+        out += '|';
+        for (int x = 0; x < 128; ++x) out += (oled.on && (oled.ram[y >> 3][x] >> (y & 7) & 1)) ? (y < 16 ? '%' : '#') : ' ';
+        out += "|\n";
+    }
+    out += "+--------------------------------------------------------------------------------------------------------------------------------+\n";
+    const std::string tmp = f + ".tmp";
+    if (FILE *fp = std::fopen(tmp.c_str(), "w")) { std::fwrite(out.data(), 1, out.size(), fp); std::fclose(fp); std::rename(tmp.c_str(), f.c_str()); }
 }
 
 // ============================================================================================ register file
@@ -451,7 +562,8 @@ NVIC_Type      pbsim_NVIC{};
                          PbReg{b + 0x30}, PbReg{b + 0x34}, PbReg{b + 0x38}, PbReg{b + 0x3C}, PbReg{b + 0x40}, PbReg{b + 0x44}}
 TIM_TypeDef pbsim_TIM1 = T(0x40010000U), pbsim_TIM4 = T(0x40000800U), pbsim_TIM6 = T(0x40001000U), pbsim_TIM8 = T(0x40010400U);
 #undef T
-I2C_HandleTypeDef hi2c1{};
+I2C_TypeDef pbsim_I2C1{1}, pbsim_I2C4{4};
+I2C_HandleTypeDef hi2c1{I2C1, {}, 0};
 
 extern "C" uint32_t pbsim_reg_read(uint32_t a) {
     cpu_enter();
@@ -610,9 +722,29 @@ extern "C" void HAL_GPIO_TogglePin(GPIO_TypeDef *port, uint16_t pin) { port->ODR
 
 namespace {
 // I2C1 @ 100 kHz: ~90 us per byte incl. ACK; address + register byte + data
-HAL_StatusTypeDef i2c_xfer(uint16_t dev8, uint8_t reg, uint8_t *data, uint16_t n, bool rd, uint32_t timeout) {
+HAL_StatusTypeDef i2c_xfer(I2C_HandleTypeDef *h, uint16_t dev8, uint8_t reg, uint8_t *data, uint16_t n, bool rd, uint32_t timeout) {
     cpu_enter();
     AccTimer at(acc_i2c);
+    AccTimer at4(h && h->Instance == I2C4 ? acc_i2c4 : acc_dummy);
+    if (h && h->Instance == I2C4) {                 // Aux bus @ 400 kHz (~25 us/byte): MPU-6050 0x68 + SSD1306 0x3C
+        const uint8_t a7 = static_cast<uint8_t>(dev8 >> 1);
+        bool mdead, odead;
+        { std::lock_guard<std::mutex> lk(fault_m); mdead = mpu.dead; odead = oled.dead; }
+        if (a7 == 0x3C && !odead && !rd) {
+            busy_wait_us(25ULL * (3U + n));
+            for (uint16_t k = 0; k < n; ++k) { if (reg == 0x40) oled_data(data[k]); else oled_cmd(data[k]); }
+            cpu_leave();
+            return HAL_OK;
+        }
+        if (mdead || a7 != 0x68) { busy_wait_us(25); cpu_leave(); return HAL_ERROR; }
+        busy_wait_us(25ULL * (3U + n));
+        for (uint16_t k = 0; k < n; ++k) {
+            const uint8_t r = (reg == 0x74) ? 0x74 : static_cast<uint8_t>(reg + k); // FIFO_R_W doesn't increment
+            if (rd) data[k] = mpu_read(r); else mpu_write(r, data[k]);
+        }
+        cpu_leave();
+        return HAL_OK;
+    }
     bool stuck;
     { std::lock_guard<std::mutex> lk(fault_m); stuck = F.i2c_stuck; }
     if (stuck) {                                   // SDA held low: BUSY flag never clears
@@ -638,8 +770,9 @@ HAL_StatusTypeDef i2c_xfer(uint16_t dev8, uint8_t reg, uint8_t *data, uint16_t n
     return HAL_OK;
 }
 }
-extern "C" HAL_StatusTypeDef HAL_I2C_Mem_Write(I2C_HandleTypeDef *, uint16_t dev, uint16_t reg, uint16_t, uint8_t *d, uint16_t n, uint32_t to) { return i2c_xfer(dev, static_cast<uint8_t>(reg), d, n, false, to); }
-extern "C" HAL_StatusTypeDef HAL_I2C_Mem_Read(I2C_HandleTypeDef *, uint16_t dev, uint16_t reg, uint16_t, uint8_t *d, uint16_t n, uint32_t to) { return i2c_xfer(dev, static_cast<uint8_t>(reg), d, n, true, to); }
+extern "C" HAL_StatusTypeDef HAL_I2C_Mem_Write(I2C_HandleTypeDef *h, uint16_t dev, uint16_t reg, uint16_t, uint8_t *d, uint16_t n, uint32_t to) { return i2c_xfer(h, dev, static_cast<uint8_t>(reg), d, n, false, to); }
+extern "C" HAL_StatusTypeDef HAL_I2C_Mem_Read(I2C_HandleTypeDef *h, uint16_t dev, uint16_t reg, uint16_t, uint8_t *d, uint16_t n, uint32_t to) { return i2c_xfer(h, dev, static_cast<uint8_t>(reg), d, n, true, to); }
+extern "C" HAL_StatusTypeDef HAL_I2C_Init(I2C_HandleTypeDef *) { return HAL_OK; }
 extern "C" HAL_StatusTypeDef HAL_I2C_DeInit(I2C_HandleTypeDef *) { scl_edges = 0; return HAL_OK; }
 extern "C" void MX_I2C1_Init(void) {
     // Bus recovery done? 9 SCL clocks + STOP release a slave holding SDA
@@ -770,11 +903,17 @@ void handle_ctrl(const std::string &c) {
     else if (std::sscanf(c.c_str(), "sd_fail %d", &v) == 1) F.sd_fail_writes = v;
     else if (std::sscanf(c.c_str(), "sd_slow %d", &v) == 1) F.sd_slow_ms = v;
     else if (std::sscanf(c.c_str(), "button %d", &v) == 1) F.button = v;
+    else if (std::sscanf(c.c_str(), "gyro_dead %d", &v) == 1) mpu.dead = v;
+    else if (std::sscanf(c.c_str(), "k2 %d", &v) == 1) F.k2 = v;
+    else if (std::sscanf(c.c_str(), "oled_dead %d", &v) == 1) {        // Unplug: panel loses power + config
+        oled.dead = v;
+        if (v) { oled.on = false; oled.pump = false; oled.dirty = true; std::memset(oled.ram, 0, sizeof(oled.ram)); }
+    }
 }
 
 void send_status() {
     if (!ctrl_have_peer) return;
-    char b[700];
+    char b[1000];
     double margin;
     { std::lock_guard<std::mutex> lk(wd_m); margin = wd.min_margin_ms; wd.min_margin_ms = 1e9; }
     const int n = std::snprintf(b, sizeof(b),
@@ -782,7 +921,9 @@ void send_status() {
         "\"ore\":%llu,\"uart_rx\":%llu,\"uart_tx\":%llu,\"irq\":%llu,\"pb_rx\":%u,\"tof_mask\":%u,"
         "\"tof\":[%u,%u,%u,%u,%u,%u,%u,%u],\"sd_state\":%u,\"sd_file\":%u,\"sd_bytes\":%u,\"sd_err\":%u,"
         "\"sd_drop\":%u,\"sd_max_us\":%u,\"led\":%llu,\"reset\":%u,\"i2c_stuck\":%d,\"host_lag_ms\":%llu,"
-        "\"enc_l\":%d,\"enc_r\":%d,\"pwm_l\":%d,\"pwm_r\":%d,\"tim6_irqs\":%llu}",
+        "\"enc_l\":%d,\"enc_r\":%d,\"pwm_l\":%d,\"pwm_r\":%d,\"tim6_irqs\":%llu,"
+        "\"x_mm\":%d,\"y_mm\":%d,\"hd_cdeg\":%d,\"hde_cdeg\":%d,\"gyro\":%u,"
+        "\"gt_x\":%.0f,\"gt_y\":%.0f,\"gt_hd\":%.0f,\"oled_on\":%d,\"oled_bytes\":%llu,\"loop_hz\":%u}",
         static_cast<unsigned long long>(now_us() / 1000), static_cast<unsigned long long>(loops),
         static_cast<unsigned long long>(loops_window ? loop_us_sum / loops_window : 0),
         static_cast<unsigned long long>(loop_us_max), margin > 1e8 ? -1.0 : margin,
@@ -793,7 +934,11 @@ void send_status() {
         g_sd_max_write_us, static_cast<unsigned long long>(led_toggles), g_reset_cause, F.i2c_stuck ? 1 : 0,
         static_cast<unsigned long long>(g_lag_total / 1000),
         static_cast<int>(g_enc_left), static_cast<int>(g_enc_right), static_cast<int>(g_pwm_left),
-        static_cast<int>(g_pwm_right), static_cast<unsigned long long>(tim6_irqs));
+        static_cast<int>(g_pwm_right), static_cast<unsigned long long>(tim6_irqs),
+        static_cast<int>(g_pose_x_mm), static_cast<int>(g_pose_y_mm), static_cast<int>(g_heading_cdeg),
+        static_cast<int>(g_heading_enc_cdeg), static_cast<unsigned>(g_gyro_ok), gt_x, gt_y, gt_hd * 100.0,
+        oled.on ? 1 : 0, static_cast<unsigned long long>(oled.writes), static_cast<unsigned>(g_loop_hz));
+    oled_dump();
     ::sendto(ctrl_fd, b, static_cast<size_t>(n), 0, reinterpret_cast<sockaddr *>(&ctrl_peer), sizeof(ctrl_peer));
     loop_us_sum = loop_us_max = loops_window = 0;
 }
@@ -876,14 +1021,15 @@ int main() {
     app_init();
     for (;;) {
         const uint64_t t0 = now_us();
-        acc_sd_wait = acc_sd_io = acc_i2c = acc_delay = 0;
+        acc_sd_wait = acc_sd_io = acc_i2c = acc_i2c4 = acc_delay = 0;
         g_lag_in_loop = 0;
         app_loop();
         const uint64_t dt = now_us() - t0 - std::min(g_lag_in_loop, now_us() - t0); // Host lag excluded
-        if (dt > 60000) {
+        static const uint64_t slow_us = static_cast<uint64_t>(env_d("SIM_SLOW_LOOP_MS", 60) * 1000);
+        if (dt > slow_us) {
             const uint64_t known = acc_sd_wait + acc_sd_io + acc_i2c + acc_delay;
-            log("SLOW LOOP %.1f ms: sd_wait %.1f, sd_io %.1f, i2c %.1f, delay %.1f, other %.1f (fw cpu / register polling)",
-                dt / 1000.0, acc_sd_wait / 1000.0, acc_sd_io / 1000.0, acc_i2c / 1000.0, acc_delay / 1000.0,
+            log("SLOW LOOP %.1f ms: sd_wait %.1f, sd_io %.1f, i2c %.1f (aux i2c4 %.1f), delay %.1f, other %.1f (fw cpu / register polling)",
+                dt / 1000.0, acc_sd_wait / 1000.0, acc_sd_io / 1000.0, acc_i2c / 1000.0, acc_i2c4 / 1000.0, acc_delay / 1000.0,
                 (dt > known ? dt - known : 0) / 1000.0);
         }
         ++loops; ++loops_window;

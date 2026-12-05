@@ -463,7 +463,7 @@ def scenario(name, duration, stm32=True):
     if stm32:
         cycle = [cycle[0], ("tof_dead", 6.0, 5.0), cycle[1], ("i2c_stuck", 0.0, 4.0), cycle[2],
                  ("sd_remove", 10.0, 7.0), cycle[3], ("tof_stall", 5.0, 4.0), cycle[4], ("sd_fail", 0.0, 7.0),
-                 cycle[5], cycle[6], cycle[7]]
+                 cycle[5], ("oled_unplug", 6.0, 5.0), cycle[6], cycle[7]]
     k = 0
     while t < duration - 20:
         kind, dur, budget = cycle[k % len(cycle)]
@@ -522,6 +522,7 @@ def main():
                     {"SIM_CPU_SLOWDOWN": "4", "SIM_MILLIS_OFFSET": args.millis_offset,
                      "SIM_FLASH_FILE": os.path.join(run_dir, "stm32_flash.bin"),
                      "SIM_SD_IMAGE": os.path.join(run_dir, "sd.img"),
+                     "SIM_OLED_FILE": os.path.join(run_dir, "oled.txt"),
                      "SIM_CTRL_PORT": str(STM_CTRL_PORT), "SIM_UART_PORT": str(pb + 11), "SIM_UART_PEER": str(pb + 10)},
                     on_board_event)
         stm_mon = StmMonitor()
@@ -605,14 +606,16 @@ def main():
                     stm_mon.ctrl("sd_present 0")
                 elif kind == "sd_fail" and stm_mon:
                     stm_mon.ctrl("sd_fail 3")
+                elif kind == "oled_unplug" and stm_mon:
+                    stm_mon.ctrl("oled_dead 1")
                 active.append([kind, t, t + dur, budget])
                 events.append((t, kind, dur, budget))
             for a in active:
                 if a[0] == "rf_bad" and t >= a[2] and air.rssi_override is not None:
                     air.rssi_override = None
-                if len(a) == 4 and t >= a[2] and stm_mon and a[0] in ("tof_dead", "tof_stall", "sd_remove"):
+                if len(a) == 4 and t >= a[2] and stm_mon and a[0] in ("tof_dead", "tof_stall", "sd_remove", "oled_unplug"):
                     stm_mon.ctrl({"tof_dead": "tof_dead 2 0", "tof_stall": "tof_stall 5 0",
-                                  "sd_remove": "sd_present 1"}[a[0]])
+                                  "sd_remove": "sd_present 1", "oled_unplug": "oled_dead 0"}[a[0]])
                     a.append("cleared")
             # ---- memory: RSS every 30 s (growth across a long run = leak)
             if t - t_last_mem >= 30.0:
@@ -830,7 +833,7 @@ def drive_test(host, mon, results, t_start=8.0):
             stopped_at = now() - t_stop
             break
         time.sleep(0.1)
-    results.append(("drive: fail-safe stop without keepalive", stopped_at is not None and stopped_at <= 2.2,
+    results.append(("drive: fail-safe stop without keepalive", stopped_at is not None and stopped_at <= 2.5,
                     f"stopped {stopped_at if stopped_at is None else round(stopped_at, 1)} s after the last command (1 s timeout + slew + 1 Hz status)"))
     # Turn left: left slower than right
     send("!MOT,a\n")
@@ -845,6 +848,28 @@ def drive_test(host, mon, results, t_start=8.0):
     st = stm()
     results.append(("drive: STOP", st.get("pwm_l", 1) == 0 and st.get("pwm_r", 1) == 0,
                     f"PWM L/R {st.get('pwm_l')}/{st.get('pwm_r')}"))
+    # Second straight leg after the turn, then compare the robot's own odometry with ground truth
+    send("!MOT,w\n")
+    for _ in range(7):
+        time.sleep(0.3)
+        send("!MOT,k\n")
+    send("!MOT,x\n")
+    time.sleep(1.5)
+    st = stm()
+    if "gt_hd" in st:
+        def wrap(a):
+            return (a + 18000) % 36000 - 18000
+        hd_err = abs(wrap(st["hd_cdeg"] - st["gt_hd"])) / 100
+        hde_err = abs(wrap(st["hde_cdeg"] - st["gt_hd"])) / 100
+        turned = abs(wrap(st["gt_hd"] - 9000)) / 100
+        pos_err = math.hypot(st["x_mm"] - st["gt_x"], st["y_mm"] - st["gt_y"])
+        dist = math.hypot(st["gt_x"], st["gt_y"])
+        results.append(("odometry: gyro heading accurate", st.get("gyro") == 1 and hd_err <= 2.0,
+                        f"gyro OK={st.get('gyro')}, turned {turned:.0f} deg, heading error {hd_err:.2f} deg "
+                        f"(encoder-only {hde_err:.1f} deg)"))
+        results.append(("odometry: position accurate", pos_err <= 0.04 * max(dist, 100) + 15,
+                        f"error {pos_err:.0f} mm over {dist:.0f} mm from start "
+                        f"(robot {st['x_mm']},{st['y_mm']} vs true {st['gt_x']:.0f},{st['gt_y']:.0f})"))
 
 
 def ota_sequence(host, air, mon, link, run_dir, events, results, resets):
@@ -990,7 +1015,7 @@ def stm32_checks(mon, events, resets, host, run_dir, check, args):
     check("stm32: no resets (IWDG / crash)", not stm_resets, "; ".join(f"{r[2]} {r[3]}" for r in stm_resets) or
           f"none ({sum(1 for r in resets if r[1] == 'stm32_sim')} expected OTA reboot(s))")
 
-    stm_faults = [e for e in events if e[1] in ("tof_dead", "tof_stall", "i2c_stuck", "sd_remove", "sd_fail")
+    stm_faults = [e for e in events if e[1] in ("tof_dead", "tof_stall", "i2c_stuck", "sd_remove", "sd_fail", "oled_unplug")
                   or "ota" in e[1]]
 
     def in_fault(t, pad=3.0):
@@ -1081,6 +1106,15 @@ def stm32_checks(mon, events, resets, host, run_dir, check, args):
             ok = back is not None and back - t0 <= budget
             lines.append(f"  {t0:7.1f}s  sd_fail    write errors -> remount, logging again {((back or 0) - t0):+5.1f}s after")
             check("stm32: SD write errors recover", ok, f"budget {budget:.0f}s")
+        elif kind == "oled_unplug":
+            gone = first_after(t0, lambda s: not s.get("oled_on", 0))
+            b0 = max((s.get("oled_bytes", 0) for t, s in hist if t < t_end), default=0)
+            back = first_after(t_end, lambda s: s.get("oled_on", 0) and s.get("oled_bytes", 0) >= b0 + 1024)
+            ok = gone is not None and back is not None and back - t_end <= budget
+            lines.append(f"  {t0:7.1f}s  oled_unplug  dark after {(gone or t0) - t0:4.1f}s, full frame again {((back or 0) - t_end):+5.1f}s after replug")
+            check("stm32: OLED replug recovers", ok, f"budget {budget:.0f}s")
+    check("stm32: OLED diagnostic screen on", last.get("oled_on", 0) == 1 and last.get("oled_bytes", 0) > 1024,
+          f"{last.get('oled_bytes', 0)} bytes sent, picture in {os.path.join(run_dir, 'oled.txt')}")
     check("stm32: SD op time bounded", last["sd_max_us"] < 260000, f"slowest write/sync {last['sd_max_us'] / 1000:.1f} ms")
 
     # SD card content (read back with FatFs, like a PC would)

@@ -109,7 +109,19 @@ public:
     std::function<void(char)> send_cmd;
     std::function<void(int)>  send_speed;
 
-    void add_sample(const MotorSample &s) { odo_.update(s); last_sample_time_ = GetTime(); }
+    void add_sample(const MotorSample &s) {
+        odo_.update(s);
+        last_sample_time_ = GetTime();
+        if (s.has_pose) {
+            robot_ = s;
+            have_robot_ = true;
+            const Vector2 p{s.x_mm / 10.0f, s.y_mm / 10.0f};
+            if (robot_path_.empty() || std::hypot(p.x - robot_path_.back().x, p.y - robot_path_.back().y) > 0.2f) {
+                robot_path_.push_back(p);
+                if (robot_path_.size() > 6000) robot_path_.erase(robot_path_.begin(), robot_path_.begin() + 1000);
+            }
+        }
+    }
     double sample_age() const { return last_sample_time_ < 0 ? 1e9 : GetTime() - last_sample_time_; }
 
     // Keyboard + keepalive; call every frame while the panel is open
@@ -160,6 +172,9 @@ public:
 
 private:
     Odometry odo_{};
+    MotorSample robot_{};          // Latest on-robot pose (STM32: encoders + gyro)
+    bool have_robot_ = false;
+    std::vector<Vector2> robot_path_{{0, 0}};
     char mode_ = 'x';
     int speed_ = 160, pending_speed_ = -1;
     bool hold_ = false;
@@ -287,8 +302,8 @@ private:
         check(th, g.x + 12, y, "Invert Left Enc", odo_.p.invert_left);
         check(th, g.x + 170, y, "Invert Right Enc", odo_.p.invert_right); y += 22;
         check(th, g.x + 12, y, "Estimate from PWM (no encoders)", odo_.p.estimate_from_pwm); y += 24;
-        if (button(th, {g.x + 12, y, 150, 22}, "Reset Odometry", false)) odo_.reset();
-        if (button(th, {g.x + 172, y, 146, 22}, "Zero Encoders", false)) { send('r'); odo_.reset(); }
+        if (button(th, {g.x + 12, y, 150, 22}, "Reset Odometry", false)) { odo_.reset(); robot_path_.assign(1, {0, 0}); }
+        if (button(th, {g.x + 172, y, 146, 22}, "Zero Encoders", false)) { send('r'); odo_.reset(); robot_path_.assign(1, {0, 0}); }
     }
 
     // ---- 2D path map
@@ -359,6 +374,15 @@ private:
             DrawLineEx(l, tip, 1.6f, {130, 80, 223, 200}); DrawLineEx(rr, tip, 1.6f, {130, 80, 223, 200});
         }
         DrawCircleV(P(0, 0), 5, kG);
+        // The robot's OWN odometry (STM32 encoders + MPU-6050 heading): green trail + outline
+        if (have_robot_) {
+            for (size_t i = 1; i < robot_path_.size(); ++i)
+                DrawLineEx(P(robot_path_[i - 1].x, robot_path_[i - 1].y), P(robot_path_[i].x, robot_path_[i].y), 2.0f, {26, 160, 70, 220});
+            const Vector2 q = P(robot_.x_mm / 10.0f, robot_.y_mm / 10.0f);
+            const float a = robot_.heading_cdeg / 100.0f * static_cast<float>(M_PI) / 180.0f;
+            DrawLineEx(q, {q.x + 26 * std::cos(a), q.y - 26 * std::sin(a)}, 2.5f, {26, 160, 70, 255});
+            DrawCircleLinesV(q, 9, {26, 160, 70, 255});
+        }
         // Robot: triangle pointing along heading + heading line
         const Vector2 rp = P(static_cast<float>(odo_.x), static_cast<float>(odo_.y));
         const float t = static_cast<float>(odo_.th), s = 14;
@@ -372,6 +396,17 @@ private:
         char b[64];
         std::snprintf(b, sizeof(b), "grid %.0f cm  |  scroll = zoom, drag = pan", static_cast<double>(step));
         ui::draw_text(th.mono, b, pl.x + 6, pl.y + pl.height - 16, 11, {90, 96, 105, 255});
+        // Legend + robot pose readout
+        ui::draw_text(th.mono, "purple: Studio (encoders only)", pl.x + 6, pl.y + 4, 11, {130, 80, 223, 255});
+        char rb[160];
+        if (have_robot_) {
+            std::snprintf(rb, sizeof(rb), "green: robot %s  x %+.1f  y %+.1f cm  hdg %.1f deg  (enc-only %.1f)  gyro %+.1f deg/s",
+                          robot_.gyro_ok ? "[gyro OK]" : "[gyro OFF -> enc heading]", robot_.x_mm / 10.0, robot_.y_mm / 10.0,
+                          robot_.heading_cdeg / 100.0, robot_.heading_enc_cdeg / 100.0, robot_.gyro_cdps / 100.0);
+        } else {
+            std::snprintf(rb, sizeof(rb), "green: robot's own pose - needs the new STM32 firmware (MPU-6050)");
+        }
+        ui::draw_text(th.mono, rb, pl.x + 6, pl.y + 18, 11, robot_.gyro_ok ? Color{26, 127, 55, 255} : Color{160, 90, 20, 255});
     }
 
     // ---- time-series plot (left / right [+ linear])

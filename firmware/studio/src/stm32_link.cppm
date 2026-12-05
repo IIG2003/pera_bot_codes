@@ -40,6 +40,9 @@ struct Stm32Telemetry {
     int32_t  enc_left = 0, enc_right = 0;
     int      pwm_left = 0, pwm_right = 0, mot_base = 0;
     uint32_t mot_t_ms = 0;  // Host time of the sample
+    bool     pose_valid = false;
+    int32_t  pose_x_mm = 0, pose_y_mm = 0, heading_cdeg = 9000, heading_enc_cdeg = 9000, gyro_cdps = 0;
+    bool     gyro_ok = false;
 };
 
 // Direct ST-Link V2 -> OpenOCD TCL live reader for QTR-8RC + 8x VL53L0X ToF sensors!
@@ -156,6 +159,12 @@ private:
             const std::string a_pwml   = find_sym(elf_path_, "g_pwm_left");
             const std::string a_pwmr   = find_sym(elf_path_, "g_pwm_right");
             const std::string a_mbase  = find_sym(elf_path_, "g_mot_base");
+            const std::string a_px     = find_sym(elf_path_, "g_pose_x_mm");
+            const std::string a_py     = find_sym(elf_path_, "g_pose_y_mm");
+            const std::string a_hd     = find_sym(elf_path_, "g_heading_cdeg");
+            const std::string a_hde    = find_sym(elf_path_, "g_heading_enc_cdeg");
+            const std::string a_gz     = find_sym(elf_path_, "g_gyro_rate_cdps");
+            const std::string a_gok    = find_sym(elf_path_, "g_gyro_ok");
 
             if (a_raw.empty() || a_norm.empty() || a_iron.empty() || a_ircmd.empty()) {
                 std::this_thread::sleep_for(std::chrono::seconds(2));
@@ -266,6 +275,15 @@ private:
                         parse_hex_list(tcl_cmd(sock, "read_memory " + a_pwmr + " 16 1"), &mv[3], 1) &&
                         parse_hex_list(tcl_cmd(sock, "read_memory " + a_mbase + " 16 1"), &mv[4], 1);
 
+                    int pv[6] = {};
+                    const bool pose_ok = mot_ok && !a_px.empty() && !a_gok.empty() &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_px + " 32 1"), &pv[0], 1) &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_py + " 32 1"), &pv[1], 1) &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_hd + " 32 1"), &pv[2], 1) &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_hde + " 32 1"), &pv[3], 1) &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_gz + " 32 1"), &pv[4], 1) &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_gok + " 8 1"), &pv[5], 1);
+
                     int sd[7] = {};
                     const bool sd_ok = ok && !a_sdst.empty() && !a_rst.empty() &&
                         parse_hex_list(tcl_cmd(sock, "read_memory " + a_sdst + " 8 1"), &sd[0], 1) &&
@@ -293,6 +311,13 @@ private:
                             tel_.mot_t_ms = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                 std::chrono::steady_clock::now().time_since_epoch()).count());
                             ++tel_.mot_seq;
+                        }
+                        tel_.pose_valid = pose_ok;
+                        if (pose_ok) {
+                            auto s32 = [](int v) { return static_cast<int32_t>(static_cast<uint32_t>(v)); };
+                            tel_.pose_x_mm = s32(pv[0]); tel_.pose_y_mm = s32(pv[1]);
+                            tel_.heading_cdeg = s32(pv[2]); tel_.heading_enc_cdeg = s32(pv[3]);
+                            tel_.gyro_cdps = s32(pv[4]); tel_.gyro_ok = pv[5] != 0;
                         }
                         tel_.sd_valid = sd_ok;
                         if (sd_ok) {

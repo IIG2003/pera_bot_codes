@@ -68,10 +68,8 @@ bool     g_tof_live   = false;
 uint32_t g_ir_ms      = 0;  // Last $IR / $TOF line from the STM32: telemetry goes stale (not
 uint32_t g_tof_ms     = 0;  // "live" forever) if the STM32 resets, hangs or is unplugged
 static constexpr uint32_t kTelemStaleMs = 1000;
-// Drive-train telemetry from the STM32 ($ENC,ms,leftTicks,rightTicks,leftPwm,rightPwm,base)
-long     g_enc_l = 0, g_enc_r = 0;
-int      g_enc_lp = 0, g_enc_rp = 0, g_enc_base = 0;
-uint32_t g_enc_stm_ms = 0, g_enc_rx_ms = 0;
+// Drive-train telemetry from the STM32 ($ENC,...) is forwarded verbatim (see EncSample)
+uint32_t g_enc_rx_ms = 0;
 bool     g_enc_live = false;
 // Studio -> STM32 passthrough: "!<text>\n" from USB / ESP-NOW is relayed as "$<text>\n" on Serial2
 char     g_pass[48] = {};
@@ -340,13 +338,14 @@ void send_telemetry() {
 
 // Drive-train telemetry: one small @T{"enc":...} per $ENC from the STM32 (20 Hz) - separate from the
 // 5 Hz sensor line, which has no room left in a 240-byte ESP-NOW packet
-struct EncSample { uint32_t t; long l, r; int lp, rp, b; };
+// Raw "$ENC," payload as sent by the STM32 (ticks, PWM, robot pose, gyro...): forwarded verbatim so
+// new fields need no camera change. Studio parses it.
+struct EncSample { char txt[100]; };
 EncSample g_enc_q[8];                 // $ENC lines parsed during one long loop pass (frame send) queue
 int       g_enc_qn = 0;               // up here instead of overwriting each other (kept the 20 Hz rate)
 bool send_enc_telemetry(const EncSample &e) {
-    char js[96];
-    const int n = snprintf(js, sizeof(js), "{\"enc\":\"%lu,%ld,%ld,%d,%d,%d\"}",
-                           static_cast<unsigned long>(e.t), e.l, e.r, e.lp, e.rp, e.b);
+    char js[120];
+    const int n = snprintf(js, sizeof(js), "{\"enc\":\"%s\"}", e.txt);
     if (n <= 0 || n >= static_cast<int>(sizeof(js))) return true;   // Unsendable: drop
 #if ENABLE_ESPNOW
     if (output_is_espnow()) return perabots::wireless::send_telem(js, static_cast<size_t>(n));
@@ -551,19 +550,20 @@ void loop() {
                     g_ir_ms   = millis();
                 }
             } else if (strncmp(g_s2_line, "$ENC,", 5) == 0) {
-                unsigned long t = 0;
-                long l = 0, r = 0;
-                int lp = 0, rp = 0, b = 0;
-                if (sscanf(g_s2_line + 5, "%lu,%ld,%ld,%d,%d,%d", &t, &l, &r, &lp, &rp, &b) == 6) {
-                    g_enc_stm_ms = static_cast<uint32_t>(t);
-                    g_enc_l = l; g_enc_r = r; g_enc_lp = lp; g_enc_rp = rp; g_enc_base = b;
+                // Only digits, '-', ',' allowed (it goes into a JSON string verbatim)
+                const char *p = g_s2_line + 5;
+                bool clean = (*p != '\0') && strlen(p) < sizeof(EncSample::txt);
+                for (const char *q = p; clean && *q; ++q) clean = (*q == ',' || *q == '-' || (*q >= '0' && *q <= '9'));
+                if (clean) {
                     g_enc_live = true;
                     g_enc_rx_ms = millis();
                     if (g_enc_qn == 8) {               // Full: drop the OLDEST (keep the newest data)
                         for (int i = 1; i < 8; ++i) g_enc_q[i - 1] = g_enc_q[i];
                         g_enc_qn = 7;
                     }
-                    g_enc_q[g_enc_qn++] = {static_cast<uint32_t>(t), l, r, lp, rp, b};
+                    strncpy(g_enc_q[g_enc_qn].txt, p, sizeof(EncSample::txt) - 1);
+                    g_enc_q[g_enc_qn].txt[sizeof(EncSample::txt) - 1] = '\0';
+                    ++g_enc_qn;
                 }
             } else if (strncmp(g_s2_line, "$TOF,", 5) == 0) {
                 unsigned mask = 0;

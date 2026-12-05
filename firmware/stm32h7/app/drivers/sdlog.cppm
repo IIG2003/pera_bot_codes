@@ -59,7 +59,10 @@ inline char     boot_note[96]{};
 
 inline uint32_t used() { return (head - tail) & (kRingSize - 1U); }
 inline uint32_t free_space() { return kRingSize - 1U - used(); }
-inline uint32_t us_now() { return DWT->CYCCNT / (SystemCoreClock / 1000000U); }
+// Elapsed time from CYCCNT deltas: subtract raw cycles FIRST (wraps cleanly every 8.9 s at 480 MHz),
+// then scale. Scaling before subtracting (CYCCNT / 480 per sample) turned a wrap into ~4.29e9 us.
+inline uint32_t cycles() { return DWT->CYCCNT; }
+inline uint32_t us_since(uint32_t c0) { return (cycles() - c0) / (SystemCoreClock / 1000000U); }
 
 inline void fail(FRESULT fr, uint32_t now) {
     st.last_fresult = static_cast<int>(fr);
@@ -211,10 +214,10 @@ inline void service(uint32_t now) {
     if (n > 0U) {
         const uint32_t contiguous = kRingSize - tail;
         if (n > contiguous) n = contiguous;
-        const uint32_t t0 = us_now();
+        const uint32_t c0 = cycles();
         UINT w = 0U;
         const FRESULT fr = f_write(&file, &ring[tail], n, &w);
-        const uint32_t dt = us_now() - t0;
+        const uint32_t dt = us_since(c0);
         if (dt > st.max_write_us) st.max_write_us = dt;
         if (fr != FR_OK || w != n) { fail(fr != FR_OK ? fr : FR_DISK_ERR, now); return; }
         tail = (tail + n) & (kRingSize - 1U);
@@ -225,9 +228,9 @@ inline void service(uint32_t now) {
     }
     if (want_sync) {                              // Only on a pass where the card is idle
         last_sync_ms = now;
-        const uint32_t t0 = us_now();
+        const uint32_t c0 = cycles();
         const FRESULT fr = f_sync(&file);
-        const uint32_t dt = us_now() - t0;
+        const uint32_t dt = us_since(c0);
         if (dt > st.max_write_us) st.max_write_us = dt;
         if (fr != FR_OK) { fail(fr, now); return; }
     }

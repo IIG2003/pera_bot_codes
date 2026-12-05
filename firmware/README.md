@@ -140,6 +140,39 @@ Plug-friendly: one `2 × 5` block (J2 pins 7–16) + one pair (J2 pins 19–20);
 - TB6612 `STBY`: add a `10 kΩ` pull-down so the driver stays off while the STM32 resets / is flashed.
 - Gripper servos (later): `PB4 / PB5` (`TIM3_CH1/CH2`, J2 pins 38 / 37).
 
+### MPU-6050 Gyro (`GY-521`) — heading for odometry (`mpu6050.cppm`, `odometry.cppm`)
+
+| GY-521 pin | STM32 | Header | Notes |
+| :--- | :--- | :--- | :--- |
+| `VCC` | `3.3 V` | J2 pin 3 / 4 | (module has its own regulator; 3.3 V is fine) |
+| `GND` | `GND` | J2 pin 5 / 6 | |
+| `SCL` | `PB6` (`I2C4`) | **J2 pin 40** | Own bus, next to the ToF bus (`PB8/PB9` on J2 42 / 41) |
+| `SDA` | `PB7` (`I2C4`) | **J2 pin 39** | |
+| `AD0` | `GND` / open | — | Address `0x68` |
+| `XDA` / `XCL` / `INT` | — | — | Not used |
+
+- Gyro Z at 200 Hz into the chip's FIFO (no samples lost when the main loop stalls); ±500 °/s; bias calibrated at boot (**keep the robot still for the first second**) and re-tracked whenever stopped.
+- On-robot odometry: encoders for distance + gyro for heading (falls back to encoder heading if the gyro fails). Pose in `$ENC` telemetry, ST-Link (`g_pose_x_mm`, `g_pose_y_mm`, `g_heading_cdeg`, `g_gyro_ok`) and the SD log; Studio's motor panel draws the robot's own path (green) next to the encoder-only path (purple).
+- Mount the module flat, near the axle centre; calibrate wheel diameter (drive 1 m) and wheelbase (spin 360°) in the motor panel.
+
+### Diagnostic OLED (0.96" SSD1306 128x64, I2C, yellow/blue) — `oled.cppm`, `i2c4_bus.cppm`
+
+Shares the aux bus with the MPU-6050 (wire both in parallel; the OLED is `0x3C`, the gyro `0x68`). The aux bus runs at 400 kHz.
+
+| OLED pin | STM32 | Header | Notes |
+| :--- | :--- | :--- | :--- |
+| `VCC` | `3.3 V` | J2 pin 3 / 4 | 3.3–5 V module; use 3.3 V so the I2C pull-ups go to 3.3 V |
+| `GND` | `GND` | J2 pin 5 / 6 | |
+| `SCL` | `PB6` (`I2C4`) | **J2 pin 40** | Same pins as the GY-521 |
+| `SDA` | `PB7` (`I2C4`) | **J2 pin 39** | |
+
+- Works standalone: you don't need the ESP32-CAM, Studio or the gyro. Plug it in at any time; the STM32 probes for it every 2 s. Unplugging or a brownout recovers on its own, because the config and the full frame are re-sent every 5 s.
+- Never stalls the control loop: it redraws into RAM at 5 Hz and sends at most one changed 64-byte chunk (~1.7 ms) per loop pass.
+- Yellow band: page name, uptime, page n/5, then `C:` camera link (`ok` means vision packets arrived in the last 1.5 s), `S:` SD (`LOG`/`ERR`/`PAU`/`---`), `G:` gyro (`ok`/`cal`/`--`), `T` ToF sensors online.
+- Pages: **SYSTEM** (reset cause, with `ALERT` after an IWDG/brownout reset; loop Hz and worst pass; UART rx/drops; SD file/size/errors; OLED/ToF bus errors), **LINE** (8 QTR bars plus the line-position marker), **TOF** (8 distances in mm), **DRIVE** (encoders, PWM, fail-safe count, x/y, heading gyro vs encoder), **VISION** (object colour/dx/distance, path type, line error, packet age).
+- Pages rotate every 4 s. Press **K2** (`PC5`, on the DevEBox board) to step through them manually; auto-rotate stops after the first press. Over ST-Link you can also set `g_oled_page_req = 0..4`.
+- The new ST-Link globals `g_loop_hz` and `g_loop_max_us` show main-loop health.
+
 > **CRITICAL — `GA12-N20` (`RB0267`) Encoder Wiring:**  
 > On `RB0267` modules, **Black = `VCC (3.3 V)`** and **Blue = `GND`** (reversed from standard color conventions!). Green = `C1`, Yellow = `C2`, White = `M1+`, Red = `M2-`.
 

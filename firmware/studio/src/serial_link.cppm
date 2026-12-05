@@ -418,10 +418,21 @@ private:
                     // Drive-train sample: {"enc":"ms,left,right,lpwm,rpwm,base"}
                     const std::string v = detail::json_get_string(js, "enc");
                     unsigned long t = 0;
-                    long l = 0, r = 0;
+                    long l = 0, r = 0, x = 0, y = 0, hd = 9000, gz = 0, hde = 9000;
                     int lp = 0, rp = 0, b = 0;
-                    if (std::sscanf(v.c_str(), "%lu,%ld,%ld,%d,%d,%d", &t, &l, &r, &lp, &rp, &b) == 6 && motor_q_.size() < 4000)
-                        motor_q_.push_back({static_cast<uint32_t>(t), static_cast<int32_t>(l), static_cast<int32_t>(r), lp, rp, b});
+                    unsigned g = 0;
+                    const int n = std::sscanf(v.c_str(), "%lu,%ld,%ld,%d,%d,%d,%ld,%ld,%ld,%u,%ld,%ld",
+                                              &t, &l, &r, &lp, &rp, &b, &x, &y, &hd, &g, &gz, &hde);
+                    if (n >= 6 && motor_q_.size() < 4000) {
+                        MotorSample m{static_cast<uint32_t>(t), static_cast<int32_t>(l), static_cast<int32_t>(r), lp, rp, b};
+                        if (n >= 12) {
+                            m.has_pose = true;
+                            m.x_mm = static_cast<int32_t>(x); m.y_mm = static_cast<int32_t>(y);
+                            m.heading_cdeg = static_cast<int32_t>(hd); m.gyro_ok = g != 0;
+                            m.gyro_cdps = static_cast<int32_t>(gz); m.heading_enc_cdeg = static_cast<int32_t>(hde);
+                        }
+                        motor_q_.push_back(m);
+                    }
                 } else {
                     telem_ = parse_telem_json(js);
                     telem_time_ = std::chrono::steady_clock::now();

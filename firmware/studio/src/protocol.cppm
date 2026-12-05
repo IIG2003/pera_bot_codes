@@ -77,6 +77,10 @@ struct MotorSample {
     uint32_t t_ms = 0;
     int32_t  left = 0, right = 0;
     int      left_pwm = 0, right_pwm = 0, base = 0;
+    // The robot's own odometry (encoders + MPU-6050 gyro heading), when the firmware sends it
+    bool     has_pose = false;
+    int32_t  x_mm = 0, y_mm = 0, heading_cdeg = 9000, heading_enc_cdeg = 9000, gyro_cdps = 0;
+    bool     gyro_ok = false;
 };
 
 struct MaturityMeta {

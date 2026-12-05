@@ -25,7 +25,16 @@ typedef enum { GPIO_PIN_RESET = 0, GPIO_PIN_SET } GPIO_PinState;
 #define GPIO_SPEED_FREQ_VERY_HIGH 0x3U
 
 typedef struct { uint32_t Pin, Mode, Pull, Speed, Alternate; } GPIO_InitTypeDef;
-typedef struct { uint32_t Instance; uint32_t ErrorCode; } I2C_HandleTypeDef;
+typedef struct {
+    uint32_t Timing, OwnAddress1, AddressingMode, DualAddressMode, OwnAddress2, OwnAddress2Masks,
+             GeneralCallMode, NoStretchMode;
+} I2C_InitTypeDef;
+typedef struct { I2C_TypeDef *Instance; I2C_InitTypeDef Init; uint32_t ErrorCode; } I2C_HandleTypeDef;
+#define I2C_ADDRESSINGMODE_7BIT  1U
+#define I2C_DUALADDRESS_DISABLE  0U
+#define I2C_OA2_NOMASK           0U
+#define I2C_GENERALCALL_DISABLE  0U
+#define I2C_NOSTRETCH_DISABLE    0U
 
 #define I2C_MEMADD_SIZE_8BIT 1U
 
@@ -53,6 +62,7 @@ HAL_StatusTypeDef HAL_I2C_Mem_Write(I2C_HandleTypeDef *h, uint16_t dev, uint16_t
 HAL_StatusTypeDef HAL_I2C_Mem_Read(I2C_HandleTypeDef *h, uint16_t dev, uint16_t reg, uint16_t regsz,
                                    uint8_t *data, uint16_t n, uint32_t timeout);
 HAL_StatusTypeDef HAL_I2C_DeInit(I2C_HandleTypeDef *h);
+HAL_StatusTypeDef HAL_I2C_Init(I2C_HandleTypeDef *h);
 HAL_StatusTypeDef HAL_FLASH_Unlock(void);
 HAL_StatusTypeDef HAL_FLASH_Lock(void);
 HAL_StatusTypeDef HAL_FLASH_Program(uint32_t type, uint32_t addr, uintptr_t data);
