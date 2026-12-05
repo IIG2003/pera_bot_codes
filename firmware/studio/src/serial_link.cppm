@@ -8,6 +8,7 @@ module;
 #include <glob.h>
 #include <mutex>
 #include <cerrno>
+#include <cstdio>
 #include <optional>
 #include <queue>
 #include <string>
@@ -94,6 +95,19 @@ public:
     void send_command(char cmd) {
         std::scoped_lock lk(mtx_);
         cmd_queue_.push(cmd);
+    }
+
+    // Whole line, queued atomically (e.g. "!MOT,w\n": relayed by the camera to the STM32)
+    void send_text(const std::string &s) {
+        std::scoped_lock lk(mtx_);
+        for (char c : s) cmd_queue_.push(c);
+    }
+
+    std::vector<MotorSample> take_motor_samples() {
+        std::scoped_lock lk(mtx_);
+        std::vector<MotorSample> v;
+        v.swap(motor_q_);
+        return v;
     }
 
     std::optional<CameraPacket> take_latest_if_newer(uint64_t last_seq) {
@@ -400,6 +414,14 @@ private:
                 if (t[1] == 'D') {
                     dongle_ = parse_dongle_json(js);
                     dongle_time_ = std::chrono::steady_clock::now();
+                } else if (js.find("\"enc\":") != std::string::npos && js.find("\"up\":") == std::string::npos) {
+                    // Drive-train sample: {"enc":"ms,left,right,lpwm,rpwm,base"}
+                    const std::string v = detail::json_get_string(js, "enc");
+                    unsigned long t = 0;
+                    long l = 0, r = 0;
+                    int lp = 0, rp = 0, b = 0;
+                    if (std::sscanf(v.c_str(), "%lu,%ld,%ld,%d,%d,%d", &t, &l, &r, &lp, &rp, &b) == 6 && motor_q_.size() < 4000)
+                        motor_q_.push_back({static_cast<uint32_t>(t), static_cast<int32_t>(l), static_cast<int32_t>(r), lp, rp, b});
                 } else {
                     telem_ = parse_telem_json(js);
                     telem_time_ = std::chrono::steady_clock::now();
@@ -648,6 +670,7 @@ private:
     DongleDiag dongle_{};
     std::chrono::steady_clock::time_point dongle_time_{};
     Telemetry telem_{};
+    std::vector<MotorSample> motor_q_;
     std::chrono::steady_clock::time_point telem_time_{};
     HostDiag host_{};
     std::chrono::steady_clock::time_point host_last_frame_{};

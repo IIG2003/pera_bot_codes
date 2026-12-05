@@ -22,7 +22,12 @@ volatile bool     g_paired         = false;
 volatile bool     g_need_pair      = false;
 volatile bool     g_send_pair_ack  = false;
 volatile uint32_t g_last_link_ms   = 0;
-volatile uint8_t  g_pending_cmd    = 0;
+// Command bytes from the dongle: a ring, not a single slot. Multi-byte lines ("!MOT,w\n") arrive
+// within milliseconds while the camera loop may be busy sending a frame; one slot kept only the
+// last byte.
+volatile uint8_t  g_cmd_ring[64]   = {};
+volatile uint8_t  g_cmd_head       = 0;   // Written by the Wi-Fi callback
+volatile uint8_t  g_cmd_tail       = 0;   // Read by loop()
 uint8_t           g_frame_id       = 0;
 
 // Send-completion tracking. Every esp_now_send() from this module goes through tx(), which
@@ -105,7 +110,8 @@ void on_recv(const uint8_t *src_mac, const uint8_t *data, int len) {
         g_st_beacons = g_st_beacons + 1; // Dongle is alive & asking: try ESP-NOW video again
     } else if (data[2] == P::kPktCmd) {
         if (!g_paired || !src_mac || memcmp(g_dongle_mac, src_mac, 6) != 0) return;
-        g_pending_cmd  = data[3];
+        const uint8_t h = g_cmd_head, nh = static_cast<uint8_t>((h + 1U) & 63U);
+        if (nh != g_cmd_tail) { g_cmd_ring[h] = data[3]; g_cmd_head = nh; }
         g_last_link_ms = millis();
         g_frame_fail_streak = 0;
         g_st_cmds = g_st_cmds + 1;
@@ -350,9 +356,10 @@ char poll() {
         g_ota_active = false;
     }
     char cmd = 0;
-    if (g_pending_cmd != 0) {
-        cmd = static_cast<char>(g_pending_cmd);
-        g_pending_cmd = 0;
+    const uint8_t t = g_cmd_tail;
+    if (t != g_cmd_head) {
+        cmd = static_cast<char>(g_cmd_ring[t]);
+        g_cmd_tail = static_cast<uint8_t>((t + 1U) & 63U);
     }
     return cmd;
 }

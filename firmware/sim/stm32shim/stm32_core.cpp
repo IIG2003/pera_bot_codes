@@ -53,6 +53,9 @@ extern "C" {
 #include <vector>
 
 extern "C" void USART2_IRQHandler(void);
+extern "C" void TIM6_DAC_IRQHandler(void);
+extern "C" volatile int32_t g_enc_left, g_enc_right;
+extern "C" volatile int16_t g_pwm_left, g_pwm_right;
 extern "C" volatile uint32_t g_vision_rx_count;
 extern "C" volatile uint8_t  g_tof_mask;
 extern "C" volatile uint16_t g_tof_mm[8];
@@ -181,10 +184,11 @@ struct Usart {
     uint64_t ore_count = 0, rx_count = 0, tx_count = 0, irq_count = 0;
 } us2;
 bool irq_global = true, in_irq = false;
+uint32_t nvic_iser[8] = {};   // NVIC enable bits (ISER is write-1-to-set on silicon)
 constexpr uint64_t kByteUs = 87; // 10 bits @ 115200
 
 bool rx_irq_enabled() {
-    return irq_global && (us2.cr1 & USART_CR1_RXNEIE_RXFNEIE) && (pbsim_NVIC.ISER[USART2_IRQn >> 5] & (1U << (USART2_IRQn & 31)));
+    return irq_global && (us2.cr1 & USART_CR1_RXNEIE_RXFNEIE) && (nvic_iser[USART2_IRQn >> 5] & (1U << (USART2_IRQn & 31)));
 }
 
 void uart_rx_thread() {
@@ -383,6 +387,39 @@ void flash_open() {
 }
 void busy_wait_us(uint64_t us);
 
+// ============================================================================================ drive train
+// TB6612FNG + 2x N20 model: PWM duty (TIM4 CCR3/CCR4) and IN1/IN2 (PD8..PD11, STBY PD12) set a
+// target wheel speed; first-order response (tau 80 ms, coasts down when IN1=IN2=0); quadrature
+// encoder counters TIM8 (left) / TIM1 (right) at 1400 ticks/rev. Right motor 4 % weaker, as real
+// N20s never match (makes odometry curve like the real robot).
+constexpr double kMaxTicksPerS = 2840.0;  // ~28 cm/s no-load on a 44 mm wheel (motor_ui.py figure)
+double wheel_tps[2] = {0, 0}, wheel_ticks[2] = {0, 0};
+uint64_t phys_last_us = 0;
+uint32_t tim4_ccr3 = 0, tim4_ccr4 = 0, tim4_arr = 11999;
+bool tim6_on = false, tim6_uie = false, tim6_uif = false;
+uint64_t tim6_next_us = 0;
+int32_t enc_offset[2] = {0, 0};
+uint64_t tim6_irqs = 0;
+
+void drive_physics() {
+    const uint64_t n = now_us();
+    if (phys_last_us == 0) { phys_last_us = n; return; }
+    const double dt = (n - phys_last_us) / 1e6;
+    if (dt < 50e-6) return;
+    phys_last_us = n;
+    const uint32_t od = ports[3].odr;   // GPIOD
+    const bool stby = od & (1U << 12);
+    for (int w = 0; w < 2; ++w) {
+        const bool in1 = od & (1U << (w == 0 ? 8 : 10)), in2 = od & (1U << (w == 0 ? 9 : 11));
+        const double duty = std::min(1.0, (w == 0 ? tim4_ccr3 : tim4_ccr4) / (tim4_arr + 1.0));
+        const double sgn = (!stby || in1 == in2) ? 0.0 : (in2 ? 1.0 : -1.0);
+        const double target = sgn * duty * kMaxTicksPerS * (w == 1 ? 0.96 : 1.0);
+        const double tau = (sgn == 0.0) ? 0.15 : 0.08;
+        wheel_tps[w] += (target - wheel_tps[w]) * std::min(1.0, dt / tau);
+        wheel_ticks[w] += wheel_tps[w] * dt;
+    }
+}
+
 // ============================================================================================ register file
 std::map<uint32_t, uint32_t> regs;
 uint32_t rcc_rsr = 0;
@@ -409,6 +446,11 @@ SCB_Type       pbsim_SCB{PbReg{0xE000ED0CU}, PbReg{0xE000ED14U}, PbReg{0xE000EF5
 DWT_Type       pbsim_DWT{PbReg{0xE0001000U}, PbReg{0xE0001004U}, PbReg{0xE0001FB0U}};
 CoreDebug_Type pbsim_CoreDebug{PbReg{0xE000EDFCU}};
 NVIC_Type      pbsim_NVIC{};
+#define T(b) TIM_TypeDef{PbReg{b}, PbReg{b + 0x04}, PbReg{b + 0x08}, PbReg{b + 0x0C}, PbReg{b + 0x10}, PbReg{b + 0x14}, \
+                         PbReg{b + 0x18}, PbReg{b + 0x1C}, PbReg{b + 0x20}, PbReg{b + 0x24}, PbReg{b + 0x28}, PbReg{b + 0x2C}, \
+                         PbReg{b + 0x30}, PbReg{b + 0x34}, PbReg{b + 0x38}, PbReg{b + 0x3C}, PbReg{b + 0x40}, PbReg{b + 0x44}}
+TIM_TypeDef pbsim_TIM1 = T(0x40010000U), pbsim_TIM4 = T(0x40000800U), pbsim_TIM6 = T(0x40001000U), pbsim_TIM8 = T(0x40010400U);
+#undef T
 I2C_HandleTypeDef hi2c1{};
 
 extern "C" uint32_t pbsim_reg_read(uint32_t a) {
@@ -438,6 +480,12 @@ extern "C" uint32_t pbsim_reg_read(uint32_t a) {
     else if (a == 0x5200200CU) v = flash_cr1;
     else if (a == 0x52002010U) v = 0;                                       // FLASH SR1: not busy
     else if (a == 0xE0001004U) v = static_cast<uint32_t>(now_us() * 480ULL); // DWT CYCCNT @ 480 MHz
+    else if (a == 0x40010424U || a == 0x40010024U) {                        // TIM8 / TIM1 CNT (encoders)
+        drive_physics();
+        const int w = (a == 0x40010424U) ? 0 : 1;
+        v = static_cast<uint32_t>(static_cast<int32_t>(std::llround(wheel_ticks[w])) - enc_offset[w]) & 0xFFFFU;
+    }
+    else if (a == 0x40001010U) v = tim6_uif ? TIM_SR_UIF : 0U;               // TIM6 SR
     else if (a == 0xE000ED14U) v = 0;                                       // SCB CCR: D-cache off (sim)
     else v = regs[a];
     cpu_leave();
@@ -488,6 +536,16 @@ extern "C" void pbsim_reg_write(uint32_t a, uint32_t v) {
         }
         tof_update_power();
     } else if (a == 0x580244D0U) { if (v & RCC_RSR_RMVF) rcc_rsr = 0; }
+    else if (a == 0x4000083CU) { drive_physics(); tim4_ccr3 = v; }              // TIM4 CCR3 (PWMA)
+    else if (a == 0x40000840U) { drive_physics(); tim4_ccr4 = v; }              // TIM4 CCR4 (PWMB)
+    else if (a == 0x4000082CU) tim4_arr = v;
+    else if (a == 0x40010424U || a == 0x40010024U) {                            // Encoder CNT write
+        const int w = (a == 0x40010424U) ? 0 : 1;
+        enc_offset[w] = static_cast<int32_t>(std::llround(wheel_ticks[w])) - static_cast<int32_t>(v);
+    }
+    else if (a == 0x40001000U) { tim6_on = v & TIM_CR1_CEN; tim6_next_us = now_us() + 1000; }
+    else if (a == 0x4000100CU) tim6_uie = v & TIM_DIER_UIE;
+    else if (a == 0x40001010U) { if (!(v & TIM_SR_UIF)) tim6_uif = false; }
     else if (a == 0x58004800U) {
         if (v == 0xCCCCU) { std::lock_guard<std::mutex> lk(wd_m); wd.started = true; wd.last_reload = now_us(); }
         else if (v == 0xAAAAU) iwdg_reload();
@@ -723,7 +781,8 @@ void send_status() {
         "{\"up_ms\":%llu,\"loops\":%llu,\"loop_avg_us\":%llu,\"loop_max_us\":%llu,\"wdt_margin_ms\":%.0f,"
         "\"ore\":%llu,\"uart_rx\":%llu,\"uart_tx\":%llu,\"irq\":%llu,\"pb_rx\":%u,\"tof_mask\":%u,"
         "\"tof\":[%u,%u,%u,%u,%u,%u,%u,%u],\"sd_state\":%u,\"sd_file\":%u,\"sd_bytes\":%u,\"sd_err\":%u,"
-        "\"sd_drop\":%u,\"sd_max_us\":%u,\"led\":%llu,\"reset\":%u,\"i2c_stuck\":%d,\"host_lag_ms\":%llu}",
+        "\"sd_drop\":%u,\"sd_max_us\":%u,\"led\":%llu,\"reset\":%u,\"i2c_stuck\":%d,\"host_lag_ms\":%llu,"
+        "\"enc_l\":%d,\"enc_r\":%d,\"pwm_l\":%d,\"pwm_r\":%d,\"tim6_irqs\":%llu}",
         static_cast<unsigned long long>(now_us() / 1000), static_cast<unsigned long long>(loops),
         static_cast<unsigned long long>(loops_window ? loop_us_sum / loops_window : 0),
         static_cast<unsigned long long>(loop_us_max), margin > 1e8 ? -1.0 : margin,
@@ -732,12 +791,30 @@ void send_status() {
         g_vision_rx_count, g_tof_mask, g_tof_mm[0], g_tof_mm[1], g_tof_mm[2], g_tof_mm[3], g_tof_mm[4],
         g_tof_mm[5], g_tof_mm[6], g_tof_mm[7], g_sd_state, g_sd_file, g_sd_bytes, g_sd_errors, g_sd_dropped,
         g_sd_max_write_us, static_cast<unsigned long long>(led_toggles), g_reset_cause, F.i2c_stuck ? 1 : 0,
-        static_cast<unsigned long long>(g_lag_total / 1000));
+        static_cast<unsigned long long>(g_lag_total / 1000),
+        static_cast<int>(g_enc_left), static_cast<int>(g_enc_right), static_cast<int>(g_pwm_left),
+        static_cast<int>(g_pwm_right), static_cast<unsigned long long>(tim6_irqs));
     ::sendto(ctrl_fd, b, static_cast<size_t>(n), 0, reinterpret_cast<sockaddr *>(&ctrl_peer), sizeof(ctrl_peer));
     loop_us_sum = loop_us_max = loops_window = 0;
 }
 
+bool in_tim6 = false;
+void tim6_poll() {   // 1 kHz update interrupt on the virtual clock
+    if (!tim6_on || in_tim6) return;
+    const bool enabled = tim6_uie && irq_global && (nvic_iser[TIM6_DAC_IRQn >> 5] & (1U << (TIM6_DAC_IRQn & 31)));
+    int guard = 0;
+    while (now_us() >= tim6_next_us && guard++ < 50) {
+        tim6_next_us += 1000;
+        tim6_uif = true;
+        if (enabled) { in_tim6 = true; ++tim6_irqs; TIM6_DAC_IRQHandler(); in_tim6 = false; }
+    }
+    if (now_us() > tim6_next_us + 50000) tim6_next_us = now_us() + 1000;
+}
+
 void poll() {
+    // ISER write-1-to-set: a plain store of one IRQ's bit must not disable the others
+    for (int i = 0; i < 8; ++i) nvic_iser[i] |= pbsim_NVIC.ISER[i];
+    tim6_poll();
     uart_poll();
     iwdg_check();
     if (ctrl_fd >= 0) {

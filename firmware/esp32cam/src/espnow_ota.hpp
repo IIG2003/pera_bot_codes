@@ -12,7 +12,8 @@ void init(StatusMsgFn msg_cb, int tx_power_qdbm = 60);
 bool is_paired();
 bool ota_active();
 
-// Call from loop(): completes deferred AES-128 pairing, PAIR_ACK, OTA packets, returns pending cmd (or 0)
+// Call from loop(): completes deferred AES-128 pairing, PAIR_ACK, OTA packets, returns the next queued
+// command byte (or 0). Call repeatedly to drain the queue.
 char poll();
 
 // Sends complete Studio binary frame over 12 Mbps AES-128 ESP-NOW (MAC-ACK paced + 2-retry)

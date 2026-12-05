@@ -12,6 +12,7 @@ import perabots.stm32_link;
 import perabots.jpeg;
 import perabots.ui;
 import perabots.diag_monitor;
+import perabots.motor_panel;
 
 struct CmdEntry {
     const char *cmd;
@@ -39,6 +40,7 @@ static constexpr CmdEntry kCommands[] = {
     {"mode usb",   "Force wired ESP32-CAM USB mode (115200 baud)"},
     {"diag",       "Toggle link diagnostics overlay (also key D)"},
     {"sd",         "STM32 microSD logger status (file, size, errors) via ST-Link"},
+    {"motor",      "Drive-train panel: W/A/S/D drive, speed, odometry map (also key M)"},
     {"clear",      "Clear console output"},
 };
 
@@ -97,6 +99,20 @@ int main(int argc, char **argv) {
     perabots::LinkMonitor monitor;
     monitor.start_logs();
     bool show_diag = false;
+
+    // Drive-train panel (port of the motor_ui.py dashboard). Commands go over ST-Link when it is
+    // connected (direct memory write), otherwise through the camera relay ("!MOT,c" -> "$MOT,c").
+    perabots::MotorPanel motor;
+    bool show_motor = false;
+    uint64_t last_mot_seq = 0;
+    motor.send_cmd = [&](char c) {
+        if (stm32.snapshot().connected) stm32.motor_cmd(c);
+        else link.send_text(std::string("!MOT,") + c + "\n");
+    };
+    motor.send_speed = [&](int v) {
+        if (stm32.snapshot().connected) stm32.motor_speed(v);
+        else link.send_text("!SPD," + std::to_string(v) + "\n");
+    };
     log_line("[DIAG] Link log -> " + monitor.log_dir() + "  (press D for diagnostics)");
 
     // Helper: route ESP32 commands directly over ESP-NOW/USB when streaming, else STM32 PD5 -> IO14
@@ -130,6 +146,9 @@ int main(int argc, char **argv) {
                               kRst[std::clamp(stm.reset_cause, 0, 5)]);
                 log_line(b);
             }
+        } else if (c == "motor") {
+            show_motor = !show_motor;
+            if (!show_motor) motor.stop_if_moving();
         } else if (c == "diag") {
             show_diag = !show_diag;
         } else if (c == "clear") {
@@ -241,6 +260,14 @@ int main(int argc, char **argv) {
             }
         } else {
             if (IsKeyPressed(KEY_SLASH)) { console_focused = true; input_buf.clear(); }
+            if (IsKeyPressed(KEY_M)) {
+                show_motor = !show_motor;
+                if (!show_motor) motor.stop_if_moving();   // Never leave the robot driving
+            }
+        }
+        if (!console_focused && show_motor) {
+            motor.handle_input();                            // W/A/S/D drive here, not shortcuts
+        } else if (!console_focused) {
             if (IsKeyPressed(KEY_D)) show_diag = !show_diag;
             if (IsKeyPressed(KEY_F)) { send_esp('F'); log_line("[ESP32] Flash toggled OFF/LOW"); }
             if (IsKeyPressed(KEY_W)) { send_esp('W'); log_line("[STM32->ESP32] WB Calibrate"); }
@@ -279,6 +306,11 @@ int main(int argc, char **argv) {
         }
 
         monitor.update(link, meta, new_packet, log_line);
+        for (const auto &ms : link.take_motor_samples()) motor.add_sample(ms);   // Wireless $ENC (20 Hz)
+        if (stm.connected && stm.mot_valid && stm.mot_seq != last_mot_seq) {    // ST-Link (~10 Hz)
+            last_mot_seq = stm.mot_seq;
+            motor.add_sample({stm.mot_t_ms, stm.enc_left, stm.enc_right, stm.pwm_left, stm.pwm_right, stm.mot_base});
+        }
 
         const bool cam_live = link.streaming();
         const auto ltype    = link.link_type();
@@ -345,7 +377,7 @@ int main(int argc, char **argv) {
         const int res_idx   = cam_res;
         const int flash_idx = cam_flash;
 
-        if (!show_diag) {
+        if (!show_diag && !show_motor) {
         // ===== Top-Left Card: Live ESP32-CAM Vision =====
         perabots::ui::draw_card({16, 16, 668, 540});
 
@@ -590,7 +622,14 @@ int main(int argc, char **argv) {
         perabots::ui::draw_text(theme.mono, vs2, 778, 510, 12.5f, {250, 204, 21, 255});
 
         } // !show_diag
-        if (show_diag) monitor.draw(theme, {16, 16, 1148, 540});
+        if (show_diag && !show_motor) monitor.draw(theme, {16, 16, 1148, 540});
+        if (show_motor) {
+            const bool st_link = stm.connected && stm.mot_valid;
+            const double age = motor.sample_age();
+            const char *src = st_link ? "telemetry: ST-Link" :
+                              (age < 1.0 ? "telemetry: wireless via ESP32-CAM" : "no drive telemetry (connect ST-Link or the robot link)");
+            motor.draw(theme, {16, 16, 1148, 540}, src, st_link || age < 1.0);
+        }
 
         // ===== Bottom Full-Width Card: Searchable Interactive Console =====
         perabots::ui::draw_card({16, 570, 1148, 164});
@@ -655,7 +694,7 @@ int main(int argc, char **argv) {
         }
 
         // Open dropdown lists last so they paint over everything else
-        if (!show_diag) {
+        if (!show_diag && !show_motor) {
         if (const int pick = perabots::ui::dropdown_list(theme, dd_link, kLinkItems, 2, link_idx); pick >= 0) {
             link.set_mode(static_cast<perabots::LinkMode>(pick));
             log_line(std::string("[LINK] Mode -> ") + kLinkItems[pick]);

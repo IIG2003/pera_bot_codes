@@ -222,22 +222,18 @@ def make_jaw(side: int = 1) -> m3d.Manifold:
     ]
     top_bridge = extrude_poly(bridge_pts, Z_GEAR_Z0 - 5.5, Z_GEAR_Z0 - 0.5)
 
-    # Full-length C-shaped vertical gripping cradle (z = -12..Z_GEAR_Z0-0.5 -> 9..50 mm above floor!)
-    # Front lip at x=+22..+26.5 and rear lip at x=-16..-12 wrap around the 50 mm cube & Ø50 mm cylinder!
+    # Clean snag-free 42 mm full-length flat serrated pad + shallow center V-notch + gentle lead-in chamfers
+    # (No inward hooks — forgiving ±10 mm fore/aft stopping tolerance & zero snag on release!)
     pad_pts = [
-        (-16.0, pad_y - 3.5),                # rear inward C-hook tip
-        (-12.5, pad_y - 3.5),                # rear hook inner face
-        (-11.0, pad_y),                      # start of main flat gripping pad
+        (-15.5, pad_y + 2.2),                # gentle rear lead-in chamfer
+        (-13.0, pad_y),                      # start of main flat gripping pad
         (2.0, pad_y),
-        (5.5, pad_y + 1.4),                  # shallow V-notch cradles Ø50 mm cylinder
+        (5.5, pad_y + 1.4),                  # shallow V-notch self-centers Ø50 mm cylinder
         (9.0, pad_y),
-        (21.5, pad_y),                       # end of main flat gripping pad
-        (23.0, pad_y - 3.5),                 # front inward C-hook inner face
-        (26.5, pad_y - 3.5),                 # front C-hook tip
-        (27.0, pad_y + 2.5),                 # rounded front nose
+        (24.0, pad_y),                       # end of main flat gripping pad
+        (26.8, pad_y + 2.5),                 # gentle front lead-in chamfer (guides block in!)
         (25.0, pad_y + 6.8),                 # outer back spine front
         (-15.5, pad_y + 6.8),                # outer back spine rear
-        (-16.8, pad_y + 2.5),                # rounded rear corner
     ]
     pad_drop = extrude_poly(pad_pts, Z_JAW_BOT, Z_GEAR_Z0 - 0.5)
 

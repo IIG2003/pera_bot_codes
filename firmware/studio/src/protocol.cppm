@@ -72,6 +72,13 @@ struct HostDiag {
     double   max_gap_s = 0;       // Longest gap between frames in the last second
 };
 
+// Drive-train sample (STM32 $ENC: encoder ticks x4 + applied PWM), 20 Hz
+struct MotorSample {
+    uint32_t t_ms = 0;
+    int32_t  left = 0, right = 0;
+    int      left_pwm = 0, right_pwm = 0, base = 0;
+};
+
 struct MaturityMeta {
     uint64_t ms = 0;
     int width = 0;

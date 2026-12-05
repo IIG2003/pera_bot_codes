@@ -34,6 +34,12 @@ struct Stm32Telemetry {
     int  sd_state = 0;   // 0 no card, 1 logging, 2 error, 3 paused
     int  sd_file = 0, sd_bytes = 0, sd_errors = 0, sd_dropped = 0, sd_max_write_us = 0;
     int  reset_cause = 0; // 0 POWERON 1 NRST 2 SW 3 IWDG 4 BROWNOUT 5 OTHER
+    // Drive train (g_enc_* / g_pwm_* / g_mot_base)
+    bool     mot_valid = false;
+    uint64_t mot_seq = 0;
+    int32_t  enc_left = 0, enc_right = 0;
+    int      pwm_left = 0, pwm_right = 0, mot_base = 0;
+    uint32_t mot_t_ms = 0;  // Host time of the sample
 };
 
 // Direct ST-Link V2 -> OpenOCD TCL live reader for QTR-8RC + 8x VL53L0X ToF sensors!
@@ -59,6 +65,8 @@ public:
     void set_ir(bool on)   { ir_cmd_req_.store(on ? 1 : 0, std::memory_order_relaxed); }
     void rescan_tof()      { tof_rescan_req_.store(true, std::memory_order_relaxed); }
     void send_esp_cmd(char c) { esp_cmd_req_.store(static_cast<int>(c), std::memory_order_relaxed); }
+    void motor_cmd(char c)    { mot_cmd_req_.store(static_cast<int>(c), std::memory_order_relaxed); }
+    void motor_speed(int v)   { mot_speed_req_.store(v, std::memory_order_relaxed); }
 
     Stm32Telemetry snapshot() const {
         std::scoped_lock lk(mtx_);
@@ -141,6 +149,13 @@ private:
             const std::string a_sddrop = find_sym(elf_path_, "g_sd_dropped");
             const std::string a_sdmax  = find_sym(elf_path_, "g_sd_max_write_us");
             const std::string a_rst    = find_sym(elf_path_, "g_reset_cause");
+            const std::string a_mcmd   = find_sym(elf_path_, "g_mot_cmd");
+            const std::string a_mspd   = find_sym(elf_path_, "g_mot_speed_req");
+            const std::string a_encl   = find_sym(elf_path_, "g_enc_left");
+            const std::string a_encr   = find_sym(elf_path_, "g_enc_right");
+            const std::string a_pwml   = find_sym(elf_path_, "g_pwm_left");
+            const std::string a_pwmr   = find_sym(elf_path_, "g_pwm_right");
+            const std::string a_mbase  = find_sym(elf_path_, "g_mot_base");
 
             if (a_raw.empty() || a_norm.empty() || a_iron.empty() || a_ircmd.empty()) {
                 std::this_thread::sleep_for(std::chrono::seconds(2));
@@ -231,6 +246,26 @@ private:
                         parse_hex_list(tcl_cmd(sock, "read_memory " + a_tmm + " 16 8"), tmm, 8);
                     }
 
+                    const int mc = mot_cmd_req_.exchange(0, std::memory_order_relaxed);
+                    if (!a_mcmd.empty() && mc != 0) {
+                        char wcmd[96];
+                        std::snprintf(wcmd, sizeof(wcmd), "write_memory %s 8 {0x%x}", a_mcmd.c_str(), mc & 0xFF);
+                        tcl_cmd(sock, wcmd);
+                    }
+                    const int ms = mot_speed_req_.exchange(-1, std::memory_order_relaxed);
+                    if (!a_mspd.empty() && ms >= 0) {
+                        char wcmd[96];
+                        std::snprintf(wcmd, sizeof(wcmd), "write_memory %s 16 {0x%x}", a_mspd.c_str(), ms & 0xFFFF);
+                        tcl_cmd(sock, wcmd);
+                    }
+                    int mv[5] = {};
+                    const bool mot_ok = !a_encl.empty() && !a_mbase.empty() &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_encl + " 32 1"), &mv[0], 1) &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_encr + " 32 1"), &mv[1], 1) &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_pwml + " 16 1"), &mv[2], 1) &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_pwmr + " 16 1"), &mv[3], 1) &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_mbase + " 16 1"), &mv[4], 1);
+
                     int sd[7] = {};
                     const bool sd_ok = ok && !a_sdst.empty() && !a_rst.empty() &&
                         parse_hex_list(tcl_cmd(sock, "read_memory " + a_sdst + " 8 1"), &sd[0], 1) &&
@@ -249,6 +284,16 @@ private:
                         tel_.ir_on = (iron != 0);
                         tel_.ir_pos = (pos_u >= 32768) ? (pos_u - 65536) : pos_u;
                         tel_.tof_mask = static_cast<uint8_t>(tmask & 0xFF);
+                        tel_.mot_valid = mot_ok;
+                        if (mot_ok) {
+                            auto s16 = [](int v) { return (v & 0x8000) ? v - 0x10000 : v; };
+                            tel_.enc_left = static_cast<int32_t>(static_cast<uint32_t>(mv[0]));
+                            tel_.enc_right = static_cast<int32_t>(static_cast<uint32_t>(mv[1]));
+                            tel_.pwm_left = s16(mv[2]); tel_.pwm_right = s16(mv[3]); tel_.mot_base = s16(mv[4]);
+                            tel_.mot_t_ms = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch()).count());
+                            ++tel_.mot_seq;
+                        }
                         tel_.sd_valid = sd_ok;
                         if (sd_ok) {
                             tel_.sd_state = sd[0]; tel_.sd_file = sd[1]; tel_.sd_bytes = sd[2];
@@ -286,6 +331,8 @@ private:
     std::atomic<int>  ir_cmd_req_{-1}; // -1=none, 0=off, 1=on, 2=toggle
     std::atomic<bool> tof_rescan_req_{false};
     std::atomic<int>  esp_cmd_req_{0};
+    std::atomic<int>  mot_cmd_req_{0};
+    std::atomic<int>  mot_speed_req_{-1};
 };
 
 } // namespace perabots

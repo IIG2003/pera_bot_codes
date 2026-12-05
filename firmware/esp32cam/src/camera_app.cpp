@@ -68,6 +68,14 @@ bool     g_tof_live   = false;
 uint32_t g_ir_ms      = 0;  // Last $IR / $TOF line from the STM32: telemetry goes stale (not
 uint32_t g_tof_ms     = 0;  // "live" forever) if the STM32 resets, hangs or is unplugged
 static constexpr uint32_t kTelemStaleMs = 1000;
+// Drive-train telemetry from the STM32 ($ENC,ms,leftTicks,rightTicks,leftPwm,rightPwm,base)
+long     g_enc_l = 0, g_enc_r = 0;
+int      g_enc_lp = 0, g_enc_rp = 0, g_enc_base = 0;
+uint32_t g_enc_stm_ms = 0, g_enc_rx_ms = 0;
+bool     g_enc_live = false;
+// Studio -> STM32 passthrough: "!<text>\n" from USB / ESP-NOW is relayed as "$<text>\n" on Serial2
+char     g_pass[48] = {};
+int      g_pass_len = -1;   // -1 = not capturing
 char     g_s2_line[128] = {};
 uint8_t  g_s2_len     = 0;
 
@@ -330,6 +338,27 @@ void send_telemetry() {
     Serial.write('\n');
 }
 
+// Drive-train telemetry: one small @T{"enc":...} per $ENC from the STM32 (20 Hz) - separate from the
+// 5 Hz sensor line, which has no room left in a 240-byte ESP-NOW packet
+struct EncSample { uint32_t t; long l, r; int lp, rp, b; };
+EncSample g_enc_q[8];                 // $ENC lines parsed during one long loop pass (frame send) queue
+int       g_enc_qn = 0;               // up here instead of overwriting each other (kept the 20 Hz rate)
+void send_enc_telemetry(const EncSample &e) {
+    char js[96];
+    const int n = snprintf(js, sizeof(js), "{\"enc\":\"%lu,%ld,%ld,%d,%d,%d\"}",
+                           static_cast<unsigned long>(e.t), e.l, e.r, e.lp, e.rp, e.b);
+    if (n <= 0 || n >= static_cast<int>(sizeof(js))) return;
+#if ENABLE_ESPNOW
+    if (output_is_espnow()) {
+        perabots::wireless::send_telem(js, static_cast<size_t>(n));
+        return;
+    }
+#endif
+    Serial.write(reinterpret_cast<const uint8_t *>("@T"), 2);
+    Serial.write(reinterpret_cast<const uint8_t *>(js), static_cast<size_t>(n));
+    Serial.write('\n');
+}
+
 void vision_task_core0(void *) {
     int null_streak = 0;
     int init_fails  = 0;
@@ -398,6 +427,21 @@ void vision_task_core0(void *) {
 }
 
 void handle_cmd(char c, bool from_stm32) {
+    if (!from_stm32) {
+        if (g_pass_len >= 0) {                    // Capturing a passthrough line
+            if (c == '\n' || c == '\r') {
+                g_pass[g_pass_len] = '\0';
+                Serial2.printf("$%s\n", g_pass);  // e.g. "!MOT,w" -> "$MOT,w" (motor commands)
+                g_pass_len = -1;
+            } else if (g_pass_len < static_cast<int>(sizeof(g_pass)) - 1) {
+                g_pass[g_pass_len++] = c;
+            } else {
+                g_pass_len = -1;                  // Overlong: drop
+            }
+            return;
+        }
+        if (c == '!') { g_pass_len = 0; return; }
+    }
     if (c == 'F' || c == 'f')      apply_flash_level(g_flash_lvl == 0 ? 1 : 0); // OFF <-> LOW only
     else if (c == 'W' || c == 'w') { g_req_wb_cal = true; if (from_stm32) Serial2.println("$ACK,WB"); }
     else if (c == 'I' || c == 'i') { if (!from_stm32) Serial2.println("$IRTOG"); }
@@ -471,7 +515,9 @@ void loop() {
     }
 
 #if ENABLE_ESPNOW
-    if (const char wcmd = perabots::wireless::poll(); wcmd != 0) {
+    for (int n = 0; n < 64; ++n) {             // Drain every queued command byte
+        const char wcmd = perabots::wireless::poll();
+        if (wcmd == 0) break;
         handle_cmd(wcmd, false);
     }
     if (perabots::wireless::ota_active()) {
@@ -501,6 +547,17 @@ void loop() {
                     g_ir_live = true;
                     g_ir_ms   = millis();
                 }
+            } else if (strncmp(g_s2_line, "$ENC,", 5) == 0) {
+                unsigned long t = 0;
+                long l = 0, r = 0;
+                int lp = 0, rp = 0, b = 0;
+                if (sscanf(g_s2_line + 5, "%lu,%ld,%ld,%d,%d,%d", &t, &l, &r, &lp, &rp, &b) == 6) {
+                    g_enc_stm_ms = static_cast<uint32_t>(t);
+                    g_enc_l = l; g_enc_r = r; g_enc_lp = lp; g_enc_rp = rp; g_enc_base = b;
+                    g_enc_live = true;
+                    g_enc_rx_ms = millis();
+                    if (g_enc_qn < 8) g_enc_q[g_enc_qn++] = {static_cast<uint32_t>(t), l, r, lp, rp, b};
+                }
             } else if (strncmp(g_s2_line, "$TOF,", 5) == 0) {
                 unsigned mask = 0;
                 int d[8] = {};
@@ -523,6 +580,8 @@ void loop() {
         last_telem_ms = millis();
         send_telemetry();
     }
+    for (int i = 0; i < g_enc_qn; ++i) send_enc_telemetry(g_enc_q[i]);
+    g_enc_qn = 0;
 
     perabots::vision::Result res{};
     size_t len = 0;

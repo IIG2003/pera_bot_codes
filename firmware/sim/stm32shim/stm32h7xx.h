@@ -29,12 +29,14 @@ struct PbReg {
 
 struct USART_TypeDef { PbReg CR1, CR2, CR3, BRR, GTPR, RTOR, RQR, ISR, ICR, RDR, TDR, PRESC; };
 struct GPIO_TypeDef  { PbReg MODER, OTYPER, OSPEEDR, PUPDR, IDR, ODR, BSRR, LCKR; PbReg AFR[2]; };
-struct RCC_TypeDef   { PbReg RSR, AHB4ENR, APB1LENR; };
+struct RCC_TypeDef   { PbReg RSR, AHB4ENR, APB1LENR, APB2ENR; };
+struct TIM_TypeDef   { PbReg CR1, CR2, SMCR, DIER, SR, EGR, CCMR1, CCMR2, CCER, CNT, PSC, ARR, RCR, CCR1, CCR2, CCR3, CCR4, BDTR; };
 struct IWDG_TypeDef  { PbReg KR, PR, RLR, SR, WINR; };
 struct FLASH_TypeDef { PbReg KEYR1, CR1, SR1, CCR1; };
 struct SCB_Type      { PbReg AIRCR, CCR, DCIMVAC; };
 struct DWT_Type      { PbReg CTRL, CYCCNT, LAR; };
 struct CoreDebug_Type { PbReg DEMCR; };
+// ISER is write-1-to-set on silicon; the model keeps every bit ever written (sticky) at each poll
 struct NVIC_Type     { volatile uint32_t ISER[8]; volatile uint8_t IP[240]; };
 
 extern USART_TypeDef  pbsim_USART2;
@@ -46,6 +48,11 @@ extern SCB_Type       pbsim_SCB;
 extern DWT_Type       pbsim_DWT;
 extern CoreDebug_Type pbsim_CoreDebug;
 extern NVIC_Type      pbsim_NVIC;
+extern TIM_TypeDef    pbsim_TIM1, pbsim_TIM4, pbsim_TIM6, pbsim_TIM8;
+#define TIM1      (&pbsim_TIM1)
+#define TIM4      (&pbsim_TIM4)
+#define TIM6      (&pbsim_TIM6)
+#define TIM8      (&pbsim_TIM8)
 
 #define USART2    (&pbsim_USART2)
 #define GPIOA     (&pbsim_GPIOA)
@@ -61,7 +68,7 @@ extern NVIC_Type      pbsim_NVIC;
 #define CoreDebug (&pbsim_CoreDebug)
 #define NVIC      (&pbsim_NVIC)
 
-typedef enum { USART2_IRQn = 38 } IRQn_Type;
+typedef enum { USART2_IRQn = 38, TIM6_DAC_IRQn = 54 } IRQn_Type;
 #define __NVIC_PRIO_BITS 4U
 
 // ---- bit definitions (RM0433 values)
@@ -71,6 +78,19 @@ typedef enum { USART2_IRQn = 38 } IRQn_Type;
 #define RCC_AHB4ENR_GPIODEN  (1U << 3)
 #define RCC_AHB4ENR_GPIOEEN  (1U << 4)
 #define RCC_APB1LENR_USART2EN (1U << 17)
+#define RCC_APB1LENR_TIM4EN  (1U << 2)
+#define RCC_APB1LENR_TIM6EN  (1U << 4)
+#define RCC_APB2ENR_TIM1EN   (1U << 0)
+#define RCC_APB2ENR_TIM8EN   (1U << 1)
+#define TIM_CR1_CEN          (1U << 0)
+#define TIM_CR1_ARPE         (1U << 7)
+#define TIM_DIER_UIE         (1U << 0)
+#define TIM_SR_UIF           (1U << 0)
+#define TIM_EGR_UG           (1U << 0)
+#define TIM_CCMR2_OC3PE      (1U << 3)
+#define TIM_CCMR2_OC4PE      (1U << 11)
+#define TIM_CCER_CC3E        (1U << 8)
+#define TIM_CCER_CC4E        (1U << 12)
 #define RCC_RSR_RMVF      (1U << 16)
 #define RCC_RSR_BORRSTF   (1U << 21)
 #define RCC_RSR_PINRSTF   (1U << 22)

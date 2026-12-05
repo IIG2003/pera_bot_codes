@@ -38,10 +38,11 @@ uint32_t          g_dg_cmd_ok       = 0; // Commands MAC-ACKed by the cam
 uint32_t          g_dg_cmd_fail     = 0; // Commands lost after all retries
 volatile uint32_t g_dg_telem        = 0; // Telemetry packets received
 
-// Cam telemetry (kPktTelem) -> printed as "@T{...}\n" between frames
-char              g_telem_buf[P::kChunkPayload + 1] = {};
-volatile size_t   g_telem_len       = 0;
-volatile bool     g_telem_ready     = false;
+// Cam telemetry (kPktTelem) -> printed as "@T{...}\n" between frames. A queue, not one slot: the
+// 20 Hz encoder lines arrive while loop() is busy writing a ~65 ms video frame to USB.
+struct TelemMsg { uint8_t len; char buf[P::kChunkPayload]; };
+TelemMsg          g_telem_q[8];
+volatile uint8_t  g_telem_head = 0, g_telem_tail = 0;
 
 // Send-completion tracking (same scheme as the cam): every send goes through tx()
 std::atomic<uint32_t> g_tx_issued{0};
@@ -154,10 +155,11 @@ void on_espnow_recv(const uint8_t *src_mac, const uint8_t *data, int len) {
         const size_t n = data[3];
         if (n > 0 && n <= P::kChunkPayload && static_cast<int>(4 + n) <= len) {
             portENTER_CRITICAL_ISR(&g_mux);
-            if (!g_telem_ready) {
-                memcpy(g_telem_buf, data + 4, n);
-                g_telem_len   = n;
-                g_telem_ready = true;
+            const uint8_t h = g_telem_head, nh = static_cast<uint8_t>((h + 1U) & 7U);
+            if (nh != g_telem_tail) {
+                g_telem_q[h].len = static_cast<uint8_t>(n);
+                memcpy(g_telem_q[h].buf, data + 4, n);
+                g_telem_head = nh;
             }
             portEXIT_CRITICAL_ISR(&g_mux);
             g_dg_telem = g_dg_telem + 1;
@@ -362,13 +364,14 @@ void loop() {
         g_dg_usb_us_max = 0;
     }
 
-    if (g_telem_ready) {
-        char t[P::kChunkPayload + 1];
+    while (g_telem_tail != g_telem_head) {
+        char t[P::kChunkPayload];
         size_t n = 0;
         portENTER_CRITICAL(&g_mux);
-        n = g_telem_len;
-        memcpy(t, g_telem_buf, n);
-        g_telem_ready = false;
+        const uint8_t tl = g_telem_tail;
+        n = g_telem_q[tl].len;
+        memcpy(t, g_telem_q[tl].buf, n);
+        g_telem_tail = static_cast<uint8_t>((tl + 1U) & 7U);
         portEXIT_CRITICAL(&g_mux);
         Serial.write(reinterpret_cast<const uint8_t *>("@T"), 2);
         Serial.write(reinterpret_cast<const uint8_t *>(t), n);

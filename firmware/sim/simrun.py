@@ -273,6 +273,7 @@ class Host(threading.Thread):
         self.lock = threading.Lock()
         self.paused = threading.Event()     # Set: release the port (an OTA tool needs it)
         self.outq = []                      # Raw bytes to send (e.g. '6' = flash FULL)
+        self.enc_samples = []               # (host_t, stm_ms, l, r, lpwm, rpwm, base) from @T{"enc":...}
 
     def open_port(self):
         while True:
@@ -362,6 +363,12 @@ class Host(threading.Thread):
             with self.lock:
                 if m.group(1) == b"D":
                     self.dongle_diag = js
+                elif "enc" in js and "up" not in js:
+                    try:
+                        v = [int(x) for x in js["enc"].split(",")]
+                        self.enc_samples.append((now(), *v))
+                    except ValueError:
+                        pass
                 else:
                     self.telem = js
                     self.telem_t = now()
@@ -552,6 +559,8 @@ def main():
 
     plan = scenario(args.scenario, args.duration, stm32=not args.no_stm32)
     ota_results = []
+    if args.scenario in ("clean", "soak") and host and stm_mon:
+        threading.Thread(target=drive_test, daemon=True, args=(host, stm_mon, ota_results)).start()
     if args.scenario == "ota" and host:
         threading.Thread(target=ota_sequence, daemon=True,
                          args=(host, air, stm_mon, link, run_dir, events, ota_results, resets)).start()
@@ -779,6 +788,62 @@ def report(host, events, resets, air, run_dir, args, mem, leak_results, stm_mon=
     print(text)
     open(os.path.join(run_dir, "report.txt"), "w").write(text + "\n")
     sys.exit(0 if all(ok for _, ok, _ in checks) else 1)
+
+
+def drive_test(host, mon, results, t_start=8.0):
+    """Studio-style driving through the real chain: host -> dongle -> ESP-NOW -> camera relay ->
+    UART -> STM32 motor driver -> (motor + encoder model) -> $ENC -> camera -> dongle -> host."""
+    while now() < t_start:
+        time.sleep(0.1)
+
+    def send(line):
+        with host.lock:
+            host.outq.append(line.encode())
+
+    def stm():
+        return mon.latest() if mon else {}
+
+    send("!SPD,200\n")
+    send("!MOT,w\n")
+    e0 = stm()
+    n0 = len(host.enc_samples)
+    t_end = now() + 3.0
+    while now() < t_end:                    # Keepalive every 0.3 s, like the Studio panel
+        time.sleep(0.3)
+        send("!MOT,k\n")
+    s1 = stm()
+    n1 = len(host.enc_samples)
+    moved = (s1.get("enc_l", 0) - e0.get("enc_l", 0), s1.get("enc_r", 0) - e0.get("enc_r", 0))
+    rate = (n1 - n0) / 3.0
+    results.append(("drive: forward via ESP-NOW + camera relay",
+                    s1.get("pwm_l") == 200 and s1.get("pwm_r") == 200 and moved[0] > 2000 and moved[1] > 2000,
+                    f"PWM L/R {s1.get('pwm_l')}/{s1.get('pwm_r')}, encoders +{moved[0]}/+{moved[1]} ticks in 3 s"))
+    results.append(("drive: encoder telemetry reaches host", rate >= 15,
+                    f"{rate:.1f} samples/s (20 Hz expected)"))
+    # Fail-safe: stop sending -> STM32 must stop within ~1 s (+ slew)
+    t_stop = now()
+    stopped_at = None
+    while now() < t_stop + 4.0:
+        st = stm()
+        if st.get("pwm_l", 1) == 0 and st.get("pwm_r", 1) == 0:
+            stopped_at = now() - t_stop
+            break
+        time.sleep(0.1)
+    results.append(("drive: fail-safe stop without keepalive", stopped_at is not None and stopped_at <= 2.2,
+                    f"stopped {stopped_at if stopped_at is None else round(stopped_at, 1)} s after the last command (1 s timeout + slew + 1 Hz status)"))
+    # Turn left: left slower than right
+    send("!MOT,a\n")
+    for _ in range(4):
+        time.sleep(0.3)
+        send("!MOT,k\n")
+    st = stm()
+    results.append(("drive: turn left (A)", st.get("pwm_l", 0) < st.get("pwm_r", 0),
+                    f"PWM L/R {st.get('pwm_l')}/{st.get('pwm_r')}"))
+    send("!MOT,x\n")
+    time.sleep(1.5)
+    st = stm()
+    results.append(("drive: STOP", st.get("pwm_l", 1) == 0 and st.get("pwm_r", 1) == 0,
+                    f"PWM L/R {st.get('pwm_l')}/{st.get('pwm_r')}"))
 
 
 def ota_sequence(host, air, mon, link, run_dir, events, results, resets):

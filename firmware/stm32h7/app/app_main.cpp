@@ -10,6 +10,7 @@ import vl53l0x;
 import ota_flash;
 import uart2_rx;
 import sdlog;
+import motor;
 
 /* Exposed in RAM so PeraBots Studio / OpenOCD CLI can inspect all sensors live */
 extern "C" {
@@ -39,12 +40,30 @@ volatile uint32_t g_sd_dropped      = 0U;
 volatile uint32_t g_sd_max_write_us = 0U;
 volatile uint8_t  g_reset_cause     = 0U; // 0 power-on, 1 NRST pin, 2 software, 3 IWDG, 4 brownout, 5 other
 
+// Drive train (Studio over ST-Link writes the *_req fields; telemetry for Studio / OpenOCD)
+volatile uint8_t  g_mot_cmd         = 0U;      // 'w' 's' 'a' 'd' 'x' 'k' (keepalive) 'r' (reset encoders)
+volatile int16_t  g_mot_speed_req   = -1;      // 0..255 sets the base speed, -1 = none
+volatile int32_t  g_enc_left        = 0;
+volatile int32_t  g_enc_right       = 0;
+volatile int16_t  g_pwm_left        = 0;
+volatile int16_t  g_pwm_right       = 0;
+volatile int16_t  g_mot_base        = 160;
+volatile uint8_t  g_mot_mode        = 'x';
+
 void SysTick_Handler(void) {
     HAL_IncTick();
 }
 
 void USART2_IRQHandler(void) {
     uart2_rx::on_irq();
+}
+
+// 1 kHz drive-train tick (encoders, fail-safe, slew, PWM): independent of main-loop stalls
+void TIM6_DAC_IRQHandler(void) {
+    if (TIM6->SR & TIM_SR_UIF) {
+        TIM6->SR = ~TIM_SR_UIF;
+        motor::tick_1khz();
+    }
 }
 }
 
@@ -55,6 +74,16 @@ static uint32_t g_last_blink_ms = 0U;
 static uint32_t g_last_cal_ms   = 0U;
 static uint32_t g_last_sens_ms  = 0U;
 static uint32_t g_last_log_ms   = 0U;
+static uint32_t g_last_enc_ms   = 0U;
+
+static void motor_command(char c) {
+    switch (c) {
+        case 'w': case 's': case 'a': case 'd': case 'x': motor::drive(c); break;
+        case 'k': motor::keepalive(); break;
+        case 'r': motor::reset_encoders(); break;
+        default: break;
+    }
+}
 static uint8_t  g_logged_tof_mask = 0U;
 static uint32_t g_logged_uart_drops = 0U;
 static bool     g_logged_ota    = false;
@@ -123,13 +152,14 @@ extern "C" void app_init(void) {
     vl53l0x::init_all(g_tof); // I2C1 (PB8/PB9) + XSHUT = PB2,PE8,PE10,PE12,PE14,PB10,PB12,PB14
     g_tof_mask = g_tof.online_mask;
     vision::init();         // USART2: PD6 (RX) <- ESP32 GPIO 13, PD5 (TX) -> ESP32 GPIO 14
+    motor::init();          // TB6612FNG PD8-PD15 + encoders PC6/PC7 (TIM8), PA8/PA9 (TIM1), 1 kHz TIM6
 
     char note[96];
     std::snprintf(note, sizeof(note), "reset=%s,tof_mask=0x%02X", kResetNames[g_reset_cause],
                   static_cast<unsigned>(g_tof.online_mask));
     sdlog::init(note,
         "t_ms,ir_on,qtr_pos,q1,q2,q3,q4,q5,q6,q7,q8,tof_mask,tof1,tof2,tof3,tof4,tof5,tof6,tof7,tof8,"
-        "vis_rx,obj,obj_dx,obj_dist,path,line_err,line_ang,uart_tx_drop,tof_bus_rec\n");
+        "vis_rx,obj,obj_dx,obj_dist,path,line_err,line_ang,uart_tx_drop,tof_bus_rec,enc_l,enc_r,pwm_l,pwm_r\n");
     sdlog::event("boot reset=%s tof_online=0x%02X", kResetNames[g_reset_cause],
                  static_cast<unsigned>(g_tof.online_mask));
     g_logged_tof_mask = g_tof.online_mask;
@@ -152,6 +182,23 @@ extern "C" void app_loop(void) {
     if (cmds.ir_on)     g_qtr_ir_cmd = 1U;
     if (cmds.ir_off)    g_qtr_ir_cmd = 0U;
     if (cmds.tof_scan)  g_tof_rescan_cmd = 1U;
+    if (cmds.motor)     motor_command(cmds.motor);
+    if (cmds.motor_speed >= 0) motor::set_base(cmds.motor_speed);
+    if (g_mot_cmd != 0U) {           // From Studio over ST-Link
+        const char c = static_cast<char>(g_mot_cmd);
+        g_mot_cmd = 0U;
+        motor_command(c);
+    }
+    if (g_mot_speed_req >= 0) {
+        motor::set_base(g_mot_speed_req);
+        g_mot_speed_req = -1;
+    }
+    {
+        const auto mt = motor::telemetry();
+        g_enc_left = mt.left_ticks;  g_enc_right = mt.right_ticks;
+        g_pwm_left = mt.left_pwm;    g_pwm_right = mt.right_pwm;
+        g_mot_base = mt.base;        g_mot_mode = static_cast<uint8_t>(mt.mode);
+    }
     if (cmds.cal) {
         sdlog::event("cal remote");
         qtr8rc::reset_calibration();
@@ -195,6 +242,17 @@ extern "C" void app_loop(void) {
 
     // 3) Read QTR-8RC + all online VL53L0X ToF sensors every 30 ms (~33 Hz)
     // Pause UART telemetry TX while a wireless OTA update is in progress so ACKs stay clean!
+    // 20 Hz drive-train telemetry to the ESP32-CAM -> Studio (same fields as the ESP32 sketch's T line)
+    if (!ota::active() && (now - g_last_enc_ms) >= 50U) {
+        g_last_enc_ms = now;
+        const auto mt = motor::telemetry();
+        char eb[80];
+        std::snprintf(eb, sizeof(eb), "$ENC,%lu,%ld,%ld,%d,%d,%d\n", static_cast<unsigned long>(now),
+                      static_cast<long>(mt.left_ticks), static_cast<long>(mt.right_ticks),
+                      static_cast<int>(mt.left_pwm), static_cast<int>(mt.right_pwm), static_cast<int>(mt.base));
+        vision::send_str(eb);
+    }
+
     if (!ota::active() && (now - g_last_sens_ms) >= 30U) {
         g_last_sens_ms = now;
 
@@ -229,6 +287,7 @@ extern "C" void app_loop(void) {
     if (ota::active()) {
         if (!g_logged_ota) {           // An OTA ends in a reset: flush and close the file first
             g_logged_ota = true;
+            motor::emergency_stop();   // The final bank copy runs with interrupts off: no PWM left on
             sdlog::event("ota begin");
             sdlog::close();
             publish_sd_stats();        // Status shows PAUSED during the OTA (was stale "logging")
@@ -252,7 +311,8 @@ extern "C" void app_loop(void) {
             // Fixed 10 Hz cadence (g_last_log_ms = now drifted to ~8.5 Hz with loop jitter);
             // resync after a long stall instead of bursting catch-up rows
             g_last_log_ms = ((now - g_last_log_ms) > 1000U) ? now : g_last_log_ms + 100U;
-            sdlog::line("%lu,%u,%d,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%lu,%u,%d,%d,%u,%d,%d,%lu,%lu",
+            const auto mt = motor::telemetry();
+            sdlog::line("%lu,%u,%d,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%lu,%u,%d,%d,%u,%d,%d,%lu,%lu,%ld,%ld,%d,%d",
                         static_cast<unsigned long>(now), g_ir.ir_on ? 1U : 0U, static_cast<int>(g_ir.position),
                         g_ir.norm[0], g_ir.norm[1], g_ir.norm[2], g_ir.norm[3],
                         g_ir.norm[4], g_ir.norm[5], g_ir.norm[6], g_ir.norm[7],
@@ -264,7 +324,9 @@ extern "C" void app_loop(void) {
                         static_cast<unsigned>(g_pkt.path_state), static_cast<int>(g_pkt.line_err),
                         static_cast<int>(g_pkt.line_angle),
                         static_cast<unsigned long>(vision::g_tx_dropped),
-                        static_cast<unsigned long>(g_tof.bus_recoveries));
+                        static_cast<unsigned long>(g_tof.bus_recoveries),
+                        static_cast<long>(mt.left_ticks), static_cast<long>(mt.right_ticks),
+                        static_cast<int>(mt.left_pwm), static_cast<int>(mt.right_pwm));
         }
         sdlog::service(now);
         publish_sd_stats();

@@ -120,15 +120,25 @@ cd ~/projects/perabots; and xmake studio
 | **ESP32-CAM Ground** | `GND` | `GND` ↔ ESP32 `GND` | Mandatory common ground |
 | **User UI** | `K1` / `K2` / `D2` | `PE3` (Cal) / `PC5` (Start) / `PA1` (LED) | `K1` triggers 2-min arena calibration |
 
-### Drive Train & Gripper (Reserved)
+### Drive Train (`stm32h7/app/drivers/motor.cppm`) — all on header **J2**, one block
 
-| Subsystem | Signal | STM32H743 Pin | Notes |
-| :--- | :--- | :--- | :--- |
-| **TB6612FNG (`MD0241`)** | `PWMA / PWMB` | `PB6 / PB7` (`TIM4`) | Left / Right motor PWM |
-| **TB6612FNG (`MD0241`)** | `AIN1/2, BIN1/2, STBY` | `PD8 – PD12` | Direction & standby control |
-| **Left Encoder (`RB0267`)** | `C1 / C2` | `PA15 / PB3` (`TIM2`) | Hardware quadrature |
-| **Right Encoder (`RB0267`)** | `C1 / C2` | `PC6 / PC7` (`TIM8`) | Hardware quadrature |
-| **Gripper Servos** | `S1 / S2` | `PA8 / PA9` (`TIM1`) | Grabber open/close + lift |
+Plug-friendly: one `2 × 5` block (J2 pins 7–16) + one pair (J2 pins 19–20); `3.3 V` / `GND` on J2 pins 3–6 of the same header.
+
+| J2 pin | STM32 | Signal | | J2 pin | STM32 | Signal |
+| :---: | :--- | :--- | --- | :---: | :--- | :--- |
+| 3 / 4 | `3.3 V` | TB6612 `VCC`, encoder `VCC` (black) | | 5 / 6 | `GND` | TB6612 `GND`, encoder `GND` (blue) |
+| 8 | `PD8` | `AIN1` | | 7 | `PD9` | `AIN2` |
+| 10 | `PD10` | `BIN1` | | 9 | `PD11` | `BIN2` |
+| 12 | `PD12` | `STBY` | | 11 | `PD13` | *(spare)* |
+| 14 | `PD14` | **`PWMA`** (`TIM4_CH3`, 20 kHz) | | 13 | `PD15` | **`PWMB`** (`TIM4_CH4`) |
+| 16 | `PC6` | **Left encoder `C1`** (`TIM8_CH1`) | | 15 | `PC7` | **Left encoder `C2`** (`TIM8_CH2`) |
+| 18 / 17 | `PC8` / `PC9` | ⛔ on-board microSD — **leave free** | | | | |
+| 20 | `PA8` | **Right encoder `C1`** (`TIM1_CH1`) | | 19 | `PA9` | **Right encoder `C2`** (`TIM1_CH2`) |
+
+- Hardware quadrature encoders (x4: `1400` ticks/rev on a 50:1 N20), motor output in a **1 kHz TIM6 interrupt** (immune to SD / I2C stalls), slew-limited PWM (no current spikes), **fail-safe stop after 1 s without commands**, motors stopped before any OTA.
+- Commands: `$MOT,<w|s|a|d|x|k|r>` / `$SPD,<0-255>` on USART2 (Studio → `!MOT,…` → camera relay), or ST-Link (`g_mot_cmd`, `g_mot_speed_req`). Telemetry `$ENC,ms,leftTicks,rightTicks,leftPWM,rightPWM,base` at 20 Hz.
+- TB6612 `STBY`: add a `10 kΩ` pull-down so the driver stays off while the STM32 resets / is flashed.
+- Gripper servos (later): `PB4 / PB5` (`TIM3_CH1/CH2`, J2 pins 38 / 37).
 
 > **CRITICAL — `GA12-N20` (`RB0267`) Encoder Wiring:**  
 > On `RB0267` modules, **Black = `VCC (3.3 V)`** and **Blue = `GND`** (reversed from standard color conventions!). Green = `C1`, Yellow = `C2`, White = `M1+`, Red = `M2-`.
@@ -159,7 +169,8 @@ cd ~/projects/perabots; and xmake studio
 Press `/` to focus the searchable command bar (`Tab` to autocomplete, `Enter` to run, `Esc` to exit):
 - **Dropdowns:** Link (`ESP-NOW` default / `CAM USB`, top bar — the only way the link changes; no auto-detection), Resolution and Flash level (bottom row).
 - **Single-key shortcuts:** `F` Flash OFF/LOW toggle (FULL only via the Flash dropdown / `flash high`) · `W` WB Cal · `I` IR toggle · `R` / `1` / `2` / `3` Resolution (`160×120`, `240×240`, `320×240`)
-- **Console commands:** `sd` (microSD logger status via ST-Link), `help`, `tof`, `tof scan`, `qtr`, `ir on`, `ir off`, `ir toggle`, `wb`, `cal`, `flash`, `flash off`, `flash low`, `flash high`, `res 160`, `res 240`, `res 320`, `mode espnow`, `mode usb`, `diag`, `clear`
+- **Drive train panel (`M` / `motor`):** W/A/S/D drive, speed slider, odometry path map, velocity / distance plots (port of the old `motor_ui.py`).
+- **Console commands:** `motor`, `sd` (microSD logger status via ST-Link), `help`, `tof`, `tof scan`, `qtr`, `ir on`, `ir off`, `ir toggle`, `wb`, `cal`, `flash`, `flash off`, `flash low`, `flash high`, `res 160`, `res 240`, `res 320`, `mode espnow`, `mode usb`, `diag`, `clear`
 
 ---
 
