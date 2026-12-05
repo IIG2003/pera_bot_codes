@@ -1,94 +1,109 @@
-# Printed chassis (8-sensor build)
+# Printed chassis, version 2 (wide and low)
 
-The chassis is built around the simulated robot (`protos/FinalRobot.proto`): the axle sits 8 mm ahead of centre, the wheels are 40 mm, the line bar is 36 mm ahead of the axle, and the rear caster is at x = −30. On top, a deck tower holds the three `pcb_final` boards on their own M3 holes.
+Version 1 had a tall stack of three boards on 10–55 mm standoffs. Version 2 uses the space the rules and the arena allow. The body is wider, the battery and power modules sit low in the base, and the controller boards lie on one flat top deck.
 
-All dimensions are set at the top of `make_chassis.py` (chassis) and `make_claw.py` (claw and lift). After changing one, run `python make_chassis.py` and then `python make_claw.py` to rebuild every STL and preview. `make_claw.py` also sweeps the lift through its full travel and reports any collision. The scripts need `numpy`, `matplotlib` and `manifold3d`.
+Run the scripts in this order: `python make_chassis.py`, `python make_claw.py`, `python make_camera.py`, `python make_viewer.py`. They need `numpy`, `matplotlib` and `manifold3d`. Each script checks its parts for collisions:
+
+- **Chassis:** printed parts against every bought part, in both electronics layouts.
+- **Claw:** the lift through its full travel.
+- **Camera:** every tilt angle (wires included) combined with every lift position.
+
+**`robot_assembly.html`** shows the assembled robot in 3D in a browser. It has sliders for the camera tilt, the claw lift, the fingers and an exploded view. It also has the electronics layout picker, all the screws, nuts and standoffs, an *Electronics & screws* view, a parts list, the competition arena around the robot, a height ruler and the 20 cm limit box.
 
 ![assembly](chassis_preview.png)
 
+## Size, and why
+
+| | v1 | v2 |
+|---|---|---|
+| Body (deck) | 113 × 96 mm, boards up to 135 mm high | **110 × 144 mm, deck top at 61 mm** |
+| Base | 84 × 48 mm | 102 × 112 mm |
+| Wheel track | 76 mm | **125 mm** |
+| Highest point | 173 mm (finger servos, claw raised) | 173 mm (same claw) |
+
+- **Length:** the robot can't get longer. At mid-swing the claw tips are 199 mm from the back of the deck, so the length is already at the 200 mm limit.
+- **Width:** the limit is turning. In the maze the walls are about 119 mm from the cell centre. In the obstacle field, the widest robot that gets from the start to the goal is about 230 mm across. So every point must stay inside a circle of about 110 mm around the axle. The deck reaches 93 mm (rounded rear corners), and the claw tips reach 109 mm.
+- **Centre of gravity:**
+  - In layout A, the battery (the heaviest part) sits on the floor plate, between z = 28 and 48 mm.
+  - The deck is 61 mm up, and the only tall parts are the claw and the camera.
+
+## Electronics layouts (pick one in the viewer)
+
+| | A: low centre of gravity | B: everything on the deck |
+|---|---|---|
+| Inside the base | 2 × 18650 holder, 2S BMS, 2 × MP1584 buck, TB6612FNG | only the motors and wiring |
+| On the deck | STM32H743 board (on 6 mm standoffs), PCF8574, MPU-6050 | battery (BMS on top), STM32, 2 × buck, TB6612FNG, MPU-6050, PCF8574 |
+| Good for | Stability: the claw lifts weight up front, so a low battery helps | Reaching and rewiring everything without opening the base |
+| Print | `base_A.stl`, `electronics_deck_A.stl` | `base_B.stl`, `electronics_deck_B.stl` |
+
+Both layouts have the start and calibrate buttons and the blue and green LEDs at the front left of the deck. The switch and charge jack are in the rear wall of the base.
+
+- **Holding the parts:**
+  - The battery holder is held with 2 cable ties through slots.
+  - The modules without mounting holes (buck converters, TB6612FNG, BMS, MPU-6050, PCF8574) are held with double-sided foam tape.
+- **The STM32 board:** a DevEBox STM32H7XX-M, 68 × 40 mm. stm32-base.org gives only its outline, 4 M3 holes and header types. The hole and part positions in `layouts.py` are scaled from its photo (±1 mm). Measure your board and correct `STM32_HOLES` if they differ.
+- **Changing a layout:** module positions are in `layouts.py` (`ITEMS`). Move a module and rerun: the fit check reports overlaps, and the deck holes follow.
+
+## Tilting ESP32-CAM
+
+![camera](camera_preview.png)
+
+The ESP32-CAM's camera cable is short, so the **whole board tilts with the camera**. The board lies sideways in `camera_pocket.stl`:
+- The board has no screw holes. It drops in from the front, and `camera_cover.stl` clamps its two end strips with 2 M2 screws.
+- The pocket's right end wall screws to the horn of a **standard 180° SG90**. A continuous-rotation SG90 can't hold an angle, so it won't work here.
+- The SG90 stands in `camera_tower.stl` at the front right of the deck.
+- The header pins point out of the open back half of the pocket, and the wires (Dupont fits) leave backwards over the deck. Leave about 40 mm of slack for the tilt.
+
+| Tilt (down from horizontal) | Use | Floor it sees (claw raised) |
+|---|---|---|
+| 34° | Colour checks, as in the simulation | 91 to 384 mm ahead, 100 % open floor |
+| **50°** | **Line following** | 73 to 176 mm ahead, image centre at 100 mm, 101 mm wide, 86 % open floor |
+| above 60° | – | the deck edge fills the bottom of the picture |
+
+- **Where it sits:** the tilt axis is at x = 34, z = 79 mm. The lens is at y = −3.75 mm (the board is off-centre so the servo fits), and the firmware has to allow for that offset.
+- **With the IR bar:** at 50° the camera sees bends and junctions 40–140 mm ahead of the IR bar (x = 36), while the bar keeps the robot on the line.
+- **Claw lowered:** the claw blocks most of the floor view, so follow lines with the claw raised.
+
+To make room for the 49 mm-wide pocket and its servo, the claw masts and links moved out 16 mm each side compared with v1. The claw is now 129 mm wide over the links, and the carriage is wider to match. The claw positions and finger travel are unchanged.
+
 ## Parts to print
 
-| File | Qty | Size (mm) | Notes |
-|---|---|---|---|
-| `base.stl` | 1 | 89 × 80 × 33 | Lower deck, sensor walls with the 8 VL53L0X mounts, line-bar crossbar. Already lying deck-down; no supports needed |
-| `electronics_deck.stl` | 1 | 111 × 96 × 25 | Board deck with the tilted camera mount and the 4 mast holes. Prints flat |
-| `motor_cradle.stl` | 2 | 28 × 18 × 13 | Channel facing up. The same part works on both sides |
-| `caster.stl` | 1 | 18 × 30 × 21 | Holds a ½″ (12.7 mm) steel ball: press it in, the slits let it snap past the lip |
-| `chassis_assembly.stl` | – | – | Every chassis part in its place. Import it to look at the fit; don't print it |
-| `lift_mast_left.stl`, `lift_mast_right.stl` | 1 each | 44 × 34 × 16 | Lying on the outer face. The left one has the window for the MG90S |
-| `lift_link.stl` | 3 | 76 × 7 × 3 | Plain links, M3 holes at both ends |
-| `lift_link_servo.stl` | 1 | 76 × 7 × 3 | Left lower link: screw the MG90S single-arm horn to it |
-| `lift_spacer.stl` | 3 | Ø7 × 7.5 | Between the mast and the link on the 3 bolted mast pivots |
-| `claw_carriage.stl` | 1 | 90 × 38 × 47 | Back bar, two finger-servo plates and the side frames. Already upside down (servo plates on the bed). The back bar bridges 50 mm |
-| `claw_finger_left.stl`, `claw_finger_right.stl` | 1 each | 61 × 23 × 40 | Print standing up, as they are in the file |
+| File | Qty | Notes |
+|---|---|---|
+| `base_A.stl` or `base_B.stl` | 1 | Floor plate, walls, 8 VL53L0X mounts, line-bar crossbar. Lies deck-down, no supports |
+| `electronics_deck_A.stl` or `_B.stl` | 1 | 110 × 144 mm, prints flat |
+| `motor_cradle.stl` | 2 | Same part both sides |
+| `caster.stl` | 1 | Holds a ½″ steel ball |
+| `camera_tower.stl`, `camera_pocket.stl`, `camera_cover.stl` | 1 each | Tower and pocket lie on their flat faces; the cover prints face-down |
+| `lift_mast_left.stl`, `lift_mast_right.stl` | 1 each | |
+| `lift_link.stl` × 3, `lift_link_servo.stl` × 1, `lift_spacer.stl` × 3 | | |
+| `claw_carriage.stl`, `claw_finger_left.stl`, `claw_finger_right.stl` | 1 each | |
 
-Print settings: PLA or PETG, 0.2 mm layers, 3 walls, 25–30 % infill, no supports. The chassis uses about 85 g of plastic and the claw and lift about 65 g.
+Print settings: PLA or PETG, 0.2 mm layers, 3 walls, 25–30 % infill, no supports.
 
-**Tinkercad:** Import each STL with units set to **mm**. You can add text or holes, then export as STL for your slicer. If you change a hole, keep the same position for its matching part (deck ↔ base lugs, deck ↔ cradles/caster).
+## Screws and hardware
 
-## Hardware
+The viewer's parts list has the full count for each layout (106 pieces). The main ones:
 
 | Where | What |
 |---|---|
-| Motor cradles → base deck | 4 × M3×16 countersunk from inside the base, nuts in the cradle's hex pockets |
-| Caster → base deck | 2 × M3×8 countersunk, nuts in the flange pockets |
-| Electronics deck → base | 4 × M3×10 screwed into the side lugs (2.8 mm holes, self-tapping) |
-| Power board | 4 × M3 standoffs **10 mm** |
-| Sensor board | 4 × M3 standoffs **30 mm** (they pass beside the power board) |
-| Main board | 4 × M3 standoffs **55 mm**, e.g. 25 + 30 stacked (they pass beside both boards) |
-| Line sensor board | M3 standoffs from the crossbar slots, about 12 mm. Set them so the sensor faces are 3–5 mm above the floor |
-| VL53L0X modules | M2×6 + nuts. The holes are 20 mm apart, one above the other (GY-530 style module standing on end). Glue other modules |
-| Battery | 2 × 18650 holder (77 × 41 × 20) inside the base, held with 2 cable ties through the deck slots |
-| Rear wall | 6.5 mm hole for a mini toggle switch, 8 mm hole for the DC charge jack |
-| Masts → electronics deck | 4 × M3×10 + nuts |
-| Mast pivots | Left lower: the MG90S shaft (servo tabs against the inside of the mast, M2 screws from the servo bag). Other 3: M3×20 + spacer + nyloc nut, not over-tightened |
-| Carriage pivots | 4 × M3×10 + a washer between link and frame + nyloc nut |
-| Finger servos | 2 × SG90 dropped into the carriage plates shaft-down, tab screws from the servo bag. Screw each horn to the top of its finger (pilot holes along the finger), then push it on the spline and fit the centre screw through the hole in the finger's bottom |
+| Deck → base | 4 × M3×10 into the side lugs (self-tapping) |
+| Motor cradles, caster | M3×16 / M3×8 countersunk from inside the base, nuts in the hex pockets |
+| Masts, camera tower → deck | M3×10 from under the deck, nuts on top |
+| Mast pivots | 3 × M3×20 + spacer + nyloc (the 4th pivot is the MG90S shaft) |
+| Carriage pivots | 4 × M3×10 + nyloc |
+| Servo tabs (lift, fingers, tilt) | M2 self-tapping screws from the servo bag |
+| VL53L0X modules | 2 × M2×8 + nut each |
+| Line sensor board | 2 × M3 standoffs (14 mm) under the crossbar |
+| STM32 board | 4 × M3×6 standoffs + 8 × M3×6 screws |
+| ESP32-CAM cover | 2 × M2×8 |
 
-## Changes from the simulation
+## Controller values
 
-The real parts didn't fit the simulated dimensions exactly. `controllers/final_robot/config.py` has these values: set `REAL_ROBOT = True` on the real robot and leave it `False` for Webots.
+`controllers/final_robot/config.py` (`REAL_ROBOT = True`) has the new values:
+- `AXLE_TRACK` 0.125
+- `ROBOT_RADIUS` 0.088
+- the new VL53L0X positions (the side sensors are now at x = −30 mm, behind the wheels)
+- `OFF_B` 0.062 and `OFF_SIDE` 0.058
 
-- **Wheel track 76 mm instead of 64 mm.** Two N20 motors with encoders are about 31 mm long each, so back to back they don't fit inside a 64 mm track. `AXLE_TRACK = 0.076`. If your motors are a different length, change `MOTOR_LEN` in the script and update this value too.
-- **Distance sensor positions** (`DISTANCE_SENSORS`). The base is 84 mm long so the 18650 holder fits, and the angled modules sit on the chamfered corners:
-
-  | Sensor | x, y (m) | was |
-  |---|---|---|
-  | `ds_f` | 0.044, 0 | 0.041, 0 |
-  | `ds_fl45` / `ds_fr45` | 0.0435, ±0.022 | 0.041, ±0.018 |
-  | `ds_fl70` / `ds_fr70` | 0.030, ±0.0279 | 0.030, ±0.026 |
-  | `ds_l` / `ds_r` | 0, ±0.026 | same |
-  | `ds_b` | −0.044, 0 | −0.041, 0 |
-
-  `OFF_F` and `OFF_B` are 0.044, and `END_STOP_X` is 0.150 so the longer body still stops inside END.
-- **Width:** the top deck and the main board are 96 mm wide, and the robot is 86 mm wide over the wheels (simulation: 74 mm). It's still well inside the 20 cm limit, and the 25 cm maze cells leave plenty of room. Without the claw the robot is 113 × 96 × about 135 mm.
-
-## Claw and lift
-
-![claw](claw_preview.png)
-
-The lift is a parallelogram on the left and right of the deck front, as in `docs/robot_3d.html`. Two 68.6 mm links per side keep the carriage level as it swings from −45° (lowered) to +45° (raised). The MG90S drives the left lower link directly. At both ends of the travel the claw sits where the simulated slider puts it:
-
-| | Bar centre (x, z) | Fingers above the floor |
-|---|---|---|
-| Lowered (`LIFT_DOWN`) | 47, 21 mm | 8–33 mm (plus the horn blocks up to 47 mm, outside the piece) |
-| Raised (`LIFT_UP`) | 47, 118 mm | from 105 mm, clear of the 10 cm walls and obstacles |
-
-The two fingers are 56 mm long with a 16 mm hook. They are 58 mm apart (inner faces), so a 50 mm cube or cylinder has 4 mm of play each side. Fully open (0.70 rad) the claw is 137 mm wide.
-
-**Size:** stowed or lowered, the robot is 179 × 97 × 173 mm. Mid-swing the finger tips reach 133 mm ahead of centre, 199 mm from the rear of the deck. That keeps it inside 200 mm all the time.
-
-**Checked by `make_claw.py`:** sweeping the lift from −45° to +45° in 5° steps, nothing on the carriage, fingers, finger servos or links touches the chassis, boards and their standoffs (with room for parts on each board), camera, sensor modules, masts or lift servo. With a 50 mm piece in place, the fingers clear it both open and straight.
-
-**Setting up the servos:**
-- **Lift:** fit the horn so the links are level (0°) at servo mid-travel. `LIFT_UP` is then +45° and `LIFT_DOWN` is −45°. In the port of `hardware.py`, map slider position 0 → +45° and −0.095 → −45°.
-- **Fingers:** `FINGER_OPEN` 0.70 rad = 40° outward, and `FINGER_CLOSED` −0.06 rad = 3.4° inward from straight ahead. Fit each finger pointing straight ahead at the servo angle you choose for 0. The left and right servos turn in opposite directions.
-
-**Controller values for the real robot** (also under `REAL_ROBOT` in `config.py`; `LIFT_SERVO_DEG` gives the lift servo angles):
-- The bar's front face is at x = 49 mm (simulation: 46), so `PIECE_OFFSET` is 0.074.
-- `ds_f` (now at x = 44 mm) reads about 5 mm when a piece touches the bar, so `GRAB_TOUCH = 0.006` still works on paper. However, a VL53L0X is not accurate below about 30 mm. Test this reading on the real robot early. If it isn't reliable, use a micro switch on the bar or a fixed drive-in distance.
-- When lowered, the finger-servo plates sit in the beams of `ds_fl45`/`ds_fr45`. Section 3 only uses `ds_f`, `ds_l` and `ds_r` while the claw is down, so that's fine. Raised, the claw is above every sensor beam.
-
-## Not included yet
-
-- **Camera cable.** The OV2640 mount is at the deck front, looking 34° down, as in the simulation. The ESP32-S3 sits on the main board about 55 mm higher, so the camera needs a 100 mm FPC version or an extension cable. The lift servo sits just above the camera mount.
+The claw values (`PIECE_OFFSET`, `LIFT_SERVO_DEG`, finger angles) are unchanged.
