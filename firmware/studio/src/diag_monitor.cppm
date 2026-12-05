@@ -336,7 +336,7 @@ private:
             const long fok    = d(dongle_.frames_ok, pre_dongle_.frames_ok);
             const long finc   = d(dongle_.frames_incomplete, pre_dongle_.frames_incomplete);
             const long usbf   = d(dongle_.usb_frames, pre_dongle_.usb_frames);
-            if (chunks <= 1) {
+            if (chunks < 8) { // A handful of stray chunks is still "nothing usable on air"
                 if (have_post_cam && cam_.out == "USB")
                     return "Camera switched to USB output (ESP-NOW unpaired / failing) - nothing sent over the air";
                 if (have_post_cam && d(cam_.frames_fail, pre_cam_.frames_fail) > 0) {

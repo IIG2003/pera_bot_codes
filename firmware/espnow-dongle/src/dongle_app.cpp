@@ -165,7 +165,7 @@ void setup() {
 
     if (esp_now_init() == ESP_OK) {
         esp_now_set_pmk(P::kPmk);
-        esp_wifi_config_espnow_rate(WIFI_IF_STA, WIFI_PHY_RATE_12M);
+        esp_wifi_config_espnow_rate(WIFI_IF_STA, WIFI_PHY_RATE_6M); // Match cam: more RF margin
         esp_now_register_recv_cb(on_espnow_recv);
         register_peer(P::kBroadcastMac, false);
     }
@@ -183,7 +183,8 @@ void loop() {
 
     // Beacon only while unpaired/idle so broadcasts never collide with incoming video
     const uint32_t now = millis();
-    if ((!g_cam_paired || (now - g_last_rx_ms) > 2500U) && (now - g_last_beacon_ms) >= 500U) {
+    // Re-beacon after 1 s of silence (was 2.5 s): the cam re-acquires quickly after an RF fade/reboot
+    if ((!g_cam_paired || (now - g_last_rx_ms) > 1000U) && (now - g_last_beacon_ms) >= 500U) {
         g_last_beacon_ms = now;
         uint8_t beacon[11] = {P::kMagic0, P::kMagic1, P::kPktBeacon};
         memcpy(beacon + 3, P::kPairToken, 8);

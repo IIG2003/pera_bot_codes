@@ -32,7 +32,6 @@ std::atomic<uint32_t> g_tx_issued{0};
 std::atomic<uint32_t> g_tx_completed{0};
 volatile bool         g_tx_ok_ring[8]  = {};
 uint8_t               g_frame_fail_streak = 0; // Whole frames lost in a row (link really down)
-static constexpr uint8_t kMaxFrameFails = 4;
 
 // Diagnostics counters (see Stats in the header)
 uint32_t          g_st_frames_ok = 0, g_st_frames_fail = 0, g_st_retries = 0, g_st_timeouts = 0;
@@ -108,6 +107,7 @@ void on_recv(const uint8_t *src_mac, const uint8_t *data, int len) {
         if (!g_paired || !src_mac || memcmp(g_dongle_mac, src_mac, 6) != 0) return;
         g_pending_cmd  = data[3];
         g_last_link_ms = millis();
+        g_frame_fail_streak = 0;
         g_st_cmds = g_st_cmds + 1;
     } else if (data[2] == P::kPktOtaReq && len <= static_cast<int>(sizeof(g_ota_rx_buf))) {
         if (!g_paired || !src_mac || memcmp(g_dongle_mac, src_mac, 6) != 0) return;
@@ -271,16 +271,20 @@ void init(StatusMsgFn msg_cb) {
 
     if (esp_now_init() == ESP_OK) {
         esp_now_set_pmk(P::kPmk);     // Hardware AES-128-CCMP encryption key
-        esp_wifi_config_espnow_rate(WIFI_IF_STA, WIFI_PHY_RATE_12M); // High FPS + indoor range
+        // 6 Mbps OFDM: ~3 dB more sensitivity than 12M; still ~10x the ~0.6 Mbps the stream needs
+        esp_wifi_config_espnow_rate(WIFI_IF_STA, WIFI_PHY_RATE_6M);
         esp_now_register_recv_cb(on_recv);
         esp_now_register_send_cb(on_sent); // Enables MAC-ACK pacing & per-chunk retry
         register_peer(P::kBroadcastMac, false); // Broadcast only for MAC-free pairing ACK
     }
 }
 
+// NOTE: deliberately NOT gated on g_frame_fail_streak. Falling back to USB after a few lost
+// frames made every short RF fade a multi-second freeze in ESP-NOW mode (nothing listens on
+// USB; the cam stopped transmitting until the next dongle beacon). Wired mode is selected
+// explicitly by Studio's 'U' hold instead. Keep sending: the first frame after a fade gets through.
 bool is_paired() {
-    return g_paired && g_frame_fail_streak < kMaxFrameFails &&
-           (millis() - g_last_link_ms) < 5000U;
+    return g_paired && (millis() - g_last_link_ms) < 5000U;
 }
 
 Stats stats() {
@@ -392,8 +396,8 @@ bool send_frame(const uint8_t *magic, const uint8_t *hdr,
             if (done && g_tx_ok_ring[my_seq & 7U]) sent = true;
         }
         if (!sent) {
-            // is_paired() turns false after a few lost frames, so camera_app falls back to USB
-            // instead of silently dropping every frame for 5 s; a dongle beacon re-arms ESP-NOW.
+            // Frame lost (RF fade): abort the rest of its chunks to save airtime; the next frame
+            // is tried normally. The streak is diagnostics only (see is_paired()).
             if (g_frame_fail_streak < 255) ++g_frame_fail_streak;
             ++g_st_frames_fail;
             return false;
