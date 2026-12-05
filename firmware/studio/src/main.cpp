@@ -35,7 +35,6 @@ static constexpr CmdEntry kCommands[] = {
     {"res 160",    "Switch ESP32-CAM to 160x120 (Fast)"},
     {"res 240",    "Switch ESP32-CAM to 240x240 (Balanced)"},
     {"res 320",    "Switch ESP32-CAM to 320x240 (Sharp)"},
-    {"mode auto",  "Auto-detect ESP-NOW dongle or wired CAM USB"},
     {"mode espnow","Force wireless ESP-NOW dongle mode (921600 baud)"},
     {"mode usb",   "Force wired ESP32-CAM USB mode (115200 baud)"},
     {"diag",       "Toggle link diagnostics overlay (also key D)"},
@@ -70,8 +69,9 @@ int main(int argc, char **argv) {
     perabots::ui::Dropdown dd_res{};
     perabots::ui::Dropdown dd_flash{};
     dd_res.up = dd_flash.up = true;
-    static constexpr const char *kLinkItems[]  = {"Auto (dongle first)", "ESP-NOW dongle", "CAM USB (wired)"};
-    static constexpr const char *kLinkShort[]  = {"Auto", "ESP-NOW", "CAM USB"};
+    // Link is chosen only here (default ESP-NOW); index == LinkMode
+    static constexpr const char *kLinkItems[]  = {"ESP-NOW dongle (default)", "CAM USB (wired)"};
+    static constexpr const char *kLinkShort[]  = {"ESP-NOW", "CAM USB"};
     static constexpr const char *kResItems[]   = {"160x120  Fast", "240x240  Balanced", "320x240  Sharp"};
     static constexpr const char *kResShort[]   = {"160x120", "240x240", "320x240"};
     static constexpr const char *kFlashItems[] = {"Flash OFF", "Flash LOW (dim signal)", "Flash FULL (competition)"};
@@ -108,7 +108,7 @@ int main(int argc, char **argv) {
         log_line("> " + c);
 
         if (c == "help") {
-            log_line("Commands: tof | tof scan | qtr | ir on/off/toggle | cal | wb | flash [off/low/high] | res 160/240/320 | mode auto/espnow/usb | clear");
+            log_line("Commands: tof | tof scan | qtr | ir on/off/toggle | cal | wb | flash [off/low/high] | res 160/240/320 | mode espnow/usb | diag | clear");
         } else if (c == "diag") {
             show_diag = !show_diag;
         } else if (c == "clear") {
@@ -177,7 +177,6 @@ int main(int argc, char **argv) {
         else if (c == "flash off")  { send_esp('4'); log_line("[ESP32] Flash -> OFF"); }
         else if (c == "flash low")  { send_esp('5'); log_line("[ESP32] Flash -> LOW"); }
         else if (c == "flash high") { send_esp('6'); log_line("[ESP32] Flash -> FULL"); }
-        else if (c == "mode auto")   { link.set_mode(perabots::LinkMode::Auto);     log_line("[LINK] Mode -> AUTO (ESP-NOW / CAM USB)"); }
         else if (c == "mode espnow") { link.set_mode(perabots::LinkMode::EspNow);   log_line("[LINK] Mode -> ESP-NOW DONGLE (921600)"); }
         else if (c == "mode usb")    { link.set_mode(perabots::LinkMode::WiredCam); log_line("[LINK] Mode -> CAM USB (115200)"); }
         else {
@@ -305,7 +304,7 @@ int main(int argc, char **argv) {
         perabots::ui::draw_icon(theme, perabots::ui::icons::kCamera, 34, 29, 20, {56, 189, 248, 255});
         perabots::ui::draw_text(theme.sans, "ESP32-CAM Vision", 62, 28, 20, perabots::ui::kText);
 
-        // Link 1: ESP-NOW Wireless Dongle pill (click to force ESP-NOW mode, click again for Auto)
+        // Link 1: ESP-NOW Wireless Dongle status pill
         const auto cur_mode  = link.mode();
         const bool is_dongle = (ltype == perabots::LinkType::Dongle);
         const bool is_wired  = (ltype == perabots::LinkType::WiredCam);
@@ -609,7 +608,7 @@ int main(int argc, char **argv) {
 
         // Open dropdown lists last so they paint over everything else
         if (!show_diag) {
-        if (const int pick = perabots::ui::dropdown_list(theme, dd_link, kLinkItems, 3, link_idx); pick >= 0) {
+        if (const int pick = perabots::ui::dropdown_list(theme, dd_link, kLinkItems, 2, link_idx); pick >= 0) {
             link.set_mode(static_cast<perabots::LinkMode>(pick));
             log_line(std::string("[LINK] Mode -> ") + kLinkItems[pick]);
         }

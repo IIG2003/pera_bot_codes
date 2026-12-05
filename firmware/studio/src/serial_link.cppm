@@ -61,7 +61,9 @@ bool json_get_bool(const std::string &s, const char *key) {
 export namespace perabots {
 
 enum class LinkType : int { None = 0, Dongle = 1, WiredCam = 2 };
-enum class LinkMode : int { Auto = 0, EspNow = 1, WiredCam = 2 };
+// Link is chosen ONLY by the user (Studio's Link dropdown). Default = ESP-NOW wireless.
+// No auto-detection, baud probing or failover between links.
+enum class LinkMode : int { EspNow = 0, WiredCam = 1 };
 
 class SerialLink {
 public:
@@ -382,9 +384,14 @@ private:
             reconnect_req_.store(false, std::memory_order_relaxed);
             const LinkMode cur_mode = mode();
             auto ports = resolve_ports(port_hint_);
-            if (cur_mode == LinkMode::EspNow) {
-                std::erase_if(ports, [](const std::string &p) { return is_wired_cam_port(p); });
-            } else if (cur_mode == LinkMode::WiredCam) {
+            const bool want_dongle = (cur_mode == LinkMode::EspNow);
+            if (want_dongle) {
+                // Dongle = CP2102 (SLAB / usbserial-<serial no.>). Never a wired cam or a
+                // usbmodem (ST-Link / USB-CDC) port.
+                std::erase_if(ports, [](const std::string &p) {
+                    return is_wired_cam_port(p) || p.find("usbmodem") != std::string::npos;
+                });
+            } else {
                 std::erase_if(ports, [](const std::string &p) { return !is_wired_cam_port(p); });
             }
             if (ports.empty()) {
@@ -395,30 +402,23 @@ private:
                 fps_.store(0.0f);
                 {
                     std::scoped_lock lk(mtx_);
-                    status_ = "Waiting for USB device (auto-detecting via kernel kqueue)...";
+                    status_ = want_dongle ? "Waiting for ESP32U dongle on USB..."
+                                          : "Waiting for ESP32-CAM USB (CH340)...";
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(250));
                 continue;
             }
 
-            // Try every candidate port matching the selected mode
+            // Open the device for the selected link (fixed baud per link type)
             std::string port;
             int fd = -1;
-            int active_baud = 921600;
-            bool likely_dongle = true;
+            const int active_baud = want_dongle ? 921600 : 115200;
             bool saw_usb_err = false;
-            const size_t n_ports = ports.size();
-            for (size_t i = 0; i < n_ports; ++i) {
-                size_t &rr = port_rr_[static_cast<int>(cur_mode)];
-                const auto &cand = ports[(rr + i) % n_ports];
-                likely_dongle = (cur_mode == LinkMode::EspNow) ? true :
-                                (cur_mode == LinkMode::WiredCam) ? false : !is_wired_cam_port(cand);
-                active_baud = likely_dongle ? 921600 : 115200;
-                int try_fd = open_port(cand, active_baud);
+            for (const auto &cand : ports) {
+                const int try_fd = open_port(cand, active_baud);
                 if (try_fd >= 0) {
                     port = cand;
                     fd = try_fd;
-                    rr = (rr + i) % n_ports;
                     break;
                 }
                 if (try_fd == -2) saw_usb_err = true;
@@ -428,18 +428,18 @@ private:
                 connected_.store(false);
                 streaming_.store(false);
                 usb_error_.store(saw_usb_err);
-                link_type_.store(static_cast<int>(LinkType::Dongle));
+                link_type_.store(static_cast<int>(want_dongle ? LinkType::Dongle : LinkType::WiredCam));
                 fps_.store(0.0f);
                 {
                     std::scoped_lock lk(mtx_);
-                    status_ = saw_usb_err ? "USB Error (unplug & replug dongle)"
+                    status_ = saw_usb_err ? "USB Error (unplug & replug)"
                                           : "Failed to open USB port";
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(800));
                 continue;
             }
 
-            link_type_.store(static_cast<int>(likely_dongle ? LinkType::Dongle : LinkType::WiredCam));
+            link_type_.store(static_cast<int>(want_dongle ? LinkType::Dongle : LinkType::WiredCam));
             usb_error_.store(false);
             connected_.store(true);
             {
@@ -452,7 +452,6 @@ private:
                 host_.reconnects++;
             }
             auto t_open = std::chrono::steady_clock::now();
-            auto t_baud_try = t_open;
             auto t_last_frame = t_open;
             bool got_any_frame = false;
             auto t_keepalive = t_open - std::chrono::seconds(10);
@@ -460,47 +459,19 @@ private:
             while (!st.stop_requested()) {
                 if (reconnect_req_.load(std::memory_order_relaxed)) break;
                 const auto now_loop = std::chrono::steady_clock::now();
-                // In Auto mode only, switch baud IN-PLACE (via IOSSIOSPEED, no close/RTS reset!)
-                if (!got_any_frame && cur_mode == LinkMode::Auto) {
-                    const float since_try = std::chrono::duration<float>(now_loop - t_baud_try).count();
-                    if (since_try > 2.2f) {
-                        t_baud_try = now_loop;
-                        active_baud = (active_baud == 921600) ? 115200 : 921600;
-#ifdef __APPLE__
-                        speed_t sp = static_cast<speed_t>(active_baud);
-                        ioctl(fd, IOSSIOSPEED, &sp);
-#endif
-                        buf.clear();
-                        link_type_.store(static_cast<int>(active_baud == 921600 ? LinkType::Dongle : LinkType::WiredCam));
-                    }
-                } else if (got_any_frame) {
+                if (got_any_frame) {
                     const float idle = std::chrono::duration<float>(now_loop - t_last_frame).count();
                     if (idle > 2.5f) {
                         streaming_.store(false);
                         fps_.store(0.0f);
                     }
                 }
-                // Fail over to the next candidate port if this one stays silent. Locked modes used to
-                // sit on a dead/wrong port forever. Only when another candidate exists: reopening the
-                // same port just RTS-resets the board again (and a dongle reset drops its pairing).
-                {
-                    const float silent = std::chrono::duration<float>(now_loop - t_last_frame).count();
-                    const float limit  = got_any_frame ? 3.5f : (cur_mode == LinkMode::Auto ? 9.0f : 6.0f);
-                    if (silent > limit && n_ports > 1) {
-                        port_rr_[static_cast<int>(cur_mode)]++;
-                        break;
-                    }
-                }
-                // Output-select keepalive for the ESP32-CAM: 'U' = "send video on your USB port"
-                // (lease ~4 s, so it survives cam reboots and lapses once we stop), 'N' via the
-                // dongle = "send over ESP-NOW". Without this, a powered dongle nearby pairs with the
-                // cam and steals every frame from the wired link -> 0 FPS in CAM USB mode.
-                // (Auto mode waits for a frame first: a byte sent at the wrong probe baud reaches the
-                // dongle as garbage, and the dongle forwards every byte to the cam as a command.)
-                if ((got_any_frame || cur_mode != LinkMode::Auto) &&
-                    std::chrono::duration<float>(now_loop - t_keepalive).count() >= 1.0f) {
+                // Output-select keepalive for the ESP32-CAM (1 Hz): 'N' through the dongle =
+                // "send video over ESP-NOW" (also the cam's default); 'U' on the cam's own USB =
+                // "send video on USB" (a ~4 s lease, so it lapses back to ESP-NOW once we stop).
+                if (std::chrono::duration<float>(now_loop - t_keepalive).count() >= 1.0f) {
                     t_keepalive = now_loop;
-                    const char sel = (link_type() == LinkType::WiredCam) ? 'U' : 'N';
+                    const char sel = want_dongle ? 'N' : 'U';
                     [[maybe_unused]] auto wr = ::write(fd, &sel, 1);
                 }
                 {
@@ -610,7 +581,6 @@ private:
     }
 
     std::string port_hint_;
-    size_t port_rr_[3] = {0, 0, 0}; // Per LinkMode: each mode indexes its own filtered port list
     std::jthread thread_;
 
     mutable std::mutex mtx_;
