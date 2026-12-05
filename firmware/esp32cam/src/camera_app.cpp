@@ -343,20 +343,18 @@ void send_telemetry() {
 struct EncSample { uint32_t t; long l, r; int lp, rp, b; };
 EncSample g_enc_q[8];                 // $ENC lines parsed during one long loop pass (frame send) queue
 int       g_enc_qn = 0;               // up here instead of overwriting each other (kept the 20 Hz rate)
-void send_enc_telemetry(const EncSample &e) {
+bool send_enc_telemetry(const EncSample &e) {
     char js[96];
     const int n = snprintf(js, sizeof(js), "{\"enc\":\"%lu,%ld,%ld,%d,%d,%d\"}",
                            static_cast<unsigned long>(e.t), e.l, e.r, e.lp, e.rp, e.b);
-    if (n <= 0 || n >= static_cast<int>(sizeof(js))) return;
+    if (n <= 0 || n >= static_cast<int>(sizeof(js))) return true;   // Unsendable: drop
 #if ENABLE_ESPNOW
-    if (output_is_espnow()) {
-        perabots::wireless::send_telem(js, static_cast<size_t>(n));
-        return;
-    }
+    if (output_is_espnow()) return perabots::wireless::send_telem(js, static_cast<size_t>(n));
 #endif
     Serial.write(reinterpret_cast<const uint8_t *>("@T"), 2);
     Serial.write(reinterpret_cast<const uint8_t *>(js), static_cast<size_t>(n));
     Serial.write('\n');
+    return true;
 }
 
 void vision_task_core0(void *) {
@@ -484,6 +482,9 @@ void setup() {
     g_mb_mtx = xSemaphoreCreateMutex();
     init_camera_for_mode(0);
 
+    // 2 KB RX buffer (default 256): the STM32 streams ~4 KB/s of $IR/$TOF/$ENC, and a boot or a long
+    // frame send must not overflow it (measured in the simulator: 1452 bytes lost at boot)
+    Serial2.setRxBufferSize(2048);
     Serial2.begin(kStm32Baud, SERIAL_8N1, kStm32RxPin, kStm32TxPin);
 
     // Brownout guard: after a brownout reset, start with lower Wi-Fi TX power (current peaks
@@ -526,8 +527,10 @@ void loop() {
     }
 #endif
 
-    // Bounded Serial2 RX drain (max 256 bytes/loop so Core 1 never starves)
-    for (int n = 0; n < 256 && Serial2.available(); ++n) {
+    // Serial2 RX drain: everything waiting (cap 2 KB). It used to stop at 256 bytes per pass, but a pass
+    // that sends a video frame takes 50-90 ms, so it drained only ~3 KB/s of the STM32's ~4 KB/s
+    // ($IR/$TOF/$ENC) and the backlog overflowed: ~25 % of encoder samples were lost. Parsing is cheap.
+    for (int n = 0; n < 2048 && Serial2.available(); ++n) {
         const char c = static_cast<char>(Serial2.read());
         if (g_s2_len == 0 && (c == 'W' || c == 'F' || c == 'R' || (c >= '1' && c <= '6') || c == '?')) {
             handle_cmd(c, true);
@@ -556,7 +559,11 @@ void loop() {
                     g_enc_l = l; g_enc_r = r; g_enc_lp = lp; g_enc_rp = rp; g_enc_base = b;
                     g_enc_live = true;
                     g_enc_rx_ms = millis();
-                    if (g_enc_qn < 8) g_enc_q[g_enc_qn++] = {static_cast<uint32_t>(t), l, r, lp, rp, b};
+                    if (g_enc_qn == 8) {               // Full: drop the OLDEST (keep the newest data)
+                        for (int i = 1; i < 8; ++i) g_enc_q[i - 1] = g_enc_q[i];
+                        g_enc_qn = 7;
+                    }
+                    g_enc_q[g_enc_qn++] = {static_cast<uint32_t>(t), l, r, lp, rp, b};
                 }
             } else if (strncmp(g_s2_line, "$TOF,", 5) == 0) {
                 unsigned mask = 0;
@@ -580,8 +587,11 @@ void loop() {
         last_telem_ms = millis();
         send_telemetry();
     }
-    for (int i = 0; i < g_enc_qn; ++i) send_enc_telemetry(g_enc_q[i]);
-    g_enc_qn = 0;
+    // Send queued encoder samples in order; if the radio queue is full, keep the rest for next pass
+    int sent = 0;
+    while (sent < g_enc_qn && send_enc_telemetry(g_enc_q[sent])) ++sent;
+    for (int i = sent; i < g_enc_qn; ++i) g_enc_q[i - sent] = g_enc_q[i];
+    g_enc_qn -= sent;
 
     perabots::vision::Result res{};
     size_t len = 0;

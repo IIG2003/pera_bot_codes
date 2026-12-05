@@ -33,8 +33,9 @@ struct Stats {
 };
 Stats stats();
 
-// Fire-and-forget telemetry JSON (<= 240 B) to the dongle (no-op if unpaired)
-void send_telem(const char *json, size_t len);
+// Telemetry JSON (<= 240 B) to the dongle. Returns false if the radio's TX queue was full (or
+// unpaired): the caller keeps the message and retries on its next loop pass.
+bool send_telem(const char *json, size_t len);
 
 bool send_frame(const uint8_t *magic, const uint8_t *hdr,
                 const uint8_t *meta, size_t meta_len,

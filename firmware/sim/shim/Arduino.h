@@ -44,6 +44,7 @@ class HardwareSerial {
 public:
     explicit HardwareSerial(int index) : index_(index) {}
     void   setTxBufferSize(size_t n);
+    void   setRxBufferSize(size_t n);
     void   begin(unsigned long baud, uint32_t config = SERIAL_8N1, int8_t rx = -1, int8_t tx = -1);
     int    available();
     int    read();

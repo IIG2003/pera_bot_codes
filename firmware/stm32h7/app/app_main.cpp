@@ -244,7 +244,8 @@ extern "C" void app_loop(void) {
     // Pause UART telemetry TX while a wireless OTA update is in progress so ACKs stay clean!
     // 20 Hz drive-train telemetry to the ESP32-CAM -> Studio (same fields as the ESP32 sketch's T line)
     if (!ota::active() && (now - g_last_enc_ms) >= 50U) {
-        g_last_enc_ms = now;
+        // Fixed 20 Hz cadence (g_last_enc_ms = now drifted to ~16 Hz with loop jitter)
+        g_last_enc_ms = ((now - g_last_enc_ms) > 500U) ? now : g_last_enc_ms + 50U;
         const auto mt = motor::telemetry();
         char eb[80];
         std::snprintf(eb, sizeof(eb), "$ENC,%lu,%ld,%ld,%d,%d,%d\n", static_cast<unsigned long>(now),

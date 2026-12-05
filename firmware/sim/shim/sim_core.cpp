@@ -279,6 +279,15 @@ void uart_pump() {
                 }
             }
         }
+        // Report RX-buffer overflows (bytes the firmware didn't read in time)
+        static int64_t last_drop_log = 0;
+        static uint64_t last_drops = 0;
+        if (now_ms() - last_drop_log >= 5000) {
+            last_drop_log = now_ms();
+            uint64_t d;
+            { std::lock_guard<std::mutex> lk(uart2.m); d = uart2.rx_dropped; }
+            if (d != last_drops) { log("UART2 RX buffer overflow: %llu bytes dropped so far (cap %zu)", static_cast<unsigned long long>(d), uart2.rx_cap); last_drops = d; }
+        }
         // Fake STM32 telemetry, 30 ms period (like app_main)
         if (fake_stm32_on && now_ms() - last_stm_ms >= 30) {
             last_stm_ms = now_ms();
@@ -463,6 +472,7 @@ HardwareSerial Serial(0);
 HardwareSerial Serial2(2);
 static Uart &U(int idx) { return idx == 0 ? uart0 : uart2; }
 
+void HardwareSerial::setRxBufferSize(size_t n) { std::lock_guard<std::mutex> lk(U(index_).m); U(index_).rx_cap = std::max<size_t>(n, 256); }
 void HardwareSerial::setTxBufferSize(size_t n) { std::lock_guard<std::mutex> lk(U(index_).m); U(index_).tx_cap = std::max<size_t>(n, 128); }
 void HardwareSerial::begin(unsigned long baud, uint32_t, int8_t, int8_t) {
     Uart &u = U(index_);

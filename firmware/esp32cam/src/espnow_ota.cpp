@@ -296,15 +296,15 @@ bool is_paired() {
     return g_paired;
 }
 
-void send_telem(const char *json, size_t len) {
-    if (!g_paired || !json || len == 0 || len > P::kChunkPayload) return;
+bool send_telem(const char *json, size_t len) {
+    if (!g_paired || !json || len == 0 || len > P::kChunkPayload) return false;
     uint8_t pkt[4 + P::kChunkPayload];
     pkt[0] = P::kMagic0;
     pkt[1] = P::kMagic1;
     pkt[2] = P::kPktTelem;
     pkt[3] = static_cast<uint8_t>(len);
     memcpy(pkt + 4, json, len);
-    (void)tx(g_dongle_mac, pkt, 4 + len);
+    return tx(g_dongle_mac, pkt, 4 + len) != 0;   // 0 = ESP_ERR_ESPNOW_NO_MEM (queue full of video)
 }
 
 Stats stats() {

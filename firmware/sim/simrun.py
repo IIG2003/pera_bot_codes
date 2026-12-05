@@ -566,7 +566,7 @@ def main():
                          args=(host, air, stm_mon, link, run_dir, events, ota_results, resets)).start()
     active = []          # (kind, t0, t_end, budget)
     csv = open(os.path.join(run_dir, "timeline.csv"), "w")
-    csv.write("t,fps,frames,telem_age,flash,cam_up,cam_rst,cam_txp,cam_bo,cam_out,dg_paired,dg_rssi,air_tx,air_failed\n")
+    csv.write("t,fps,frames,telem_age,flash,cam_up,cam_rst,cam_txp,cam_bo,cam_out,dg_paired,dg_rssi,air_tx,air_failed,dg_telem,host_enc\n")
     last_frames = 0
     t_last_csv = 0.0
     pi = 0
@@ -634,7 +634,8 @@ def main():
                     tage = t - host.telem_t if host.telem_t else -1
                 csv.write(f"{t:.1f},{n - last_frames},{n},{tage:.2f},{tel.get('flash', '')},{cd.get('d_up', '')},"
                           f"{cd.get('d_rst', '')},{cd.get('d_txp', '')},{cd.get('d_bo', '')},{cd.get('d_out', '')},"
-                          f"{dd.get('paired', '')},{dd.get('rssi', '')},{air.stats['tx']},{air.stats['failed']}\n")
+                          f"{dd.get('paired', '')},{dd.get('rssi', '')},{air.stats['tx']},{air.stats['failed']},"
+                          f"{dd.get('telem', '')},{len(host.enc_samples)}\n")
                 csv.flush()
                 if int(t) % 10 == 0:
                     say(f"   fps={n - last_frames:2d} frames={n} telem_age={tage:.1f}s "
@@ -818,7 +819,7 @@ def drive_test(host, mon, results, t_start=8.0):
     results.append(("drive: forward via ESP-NOW + camera relay",
                     s1.get("pwm_l") == 200 and s1.get("pwm_r") == 200 and moved[0] > 2000 and moved[1] > 2000,
                     f"PWM L/R {s1.get('pwm_l')}/{s1.get('pwm_r')}, encoders +{moved[0]}/+{moved[1]} ticks in 3 s"))
-    results.append(("drive: encoder telemetry reaches host", rate >= 15,
+    results.append(("drive: encoder telemetry reaches host", rate >= 18,
                     f"{rate:.1f} samples/s (20 Hz expected)"))
     # Fail-safe: stop sending -> STM32 must stop within ~1 s (+ slew)
     t_stop = now()
