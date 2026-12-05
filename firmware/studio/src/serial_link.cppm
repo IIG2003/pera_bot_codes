@@ -161,6 +161,8 @@ private:
             "/dev/cu.wchusbserial*",
             "/dev/cu.usbmodem*",
         };
+        // An explicit port (CLI argument) comes first: e.g. the SIL simulator's virtual dongle
+        if (!hint.empty() && ::access(hint.c_str(), F_OK) == 0) add_unique(hint);
         for (const char *pat : kPatterns) {
             glob_t g{};
             if (glob(pat, 0, nullptr, &g) == 0) {
@@ -168,7 +170,6 @@ private:
             }
             globfree(&g);
         }
-        if (!hint.empty() && ::access(hint.c_str(), F_OK) == 0) add_unique(hint);
         // Prefer ESP32U wireless dongle ports ahead of wired CH340 cam ports when both are plugged in
         std::stable_sort(ports.begin(), ports.end(), [](const std::string &a, const std::string &b) {
             return !is_wired_cam_port(a) && is_wired_cam_port(b);
@@ -223,10 +224,10 @@ private:
 
 #ifdef __APPLE__
         speed_t speed = static_cast<speed_t>(baud);
-        if (ioctl(fd, IOSSIOSPEED, &speed) != 0) {
-            ::close(fd);
+        if (ioctl(fd, IOSSIOSPEED, &speed) != 0 && port.rfind("/dev/cu.", 0) == 0) {
+            ::close(fd); // Real USB serial adapter refusing the baud = stuck driver
             return -2;
-        }
+        } // Pseudo-terminals (SIL simulator) have no baud rate: fine
 #endif
 
         // Release DTR and RTS together (one ioctl): the board keeps running. No reset pulse on

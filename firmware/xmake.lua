@@ -73,3 +73,19 @@ task("studio")
         usage = "xmake studio",
         description = "Build and launch PeraBots Studio GUI"
     }
+
+task("sim")
+    on_run(function ()
+        import("core.base.option")
+        os.execv("xmake", {"build", "-P", "sim"})
+        local args = {"sim/simrun.py"}
+        for _, a in ipairs(option.get("args") or {}) do table.insert(args, a) end
+        os.execv("python3", args)
+    end)
+    set_menu {
+        usage = "xmake sim [-- simrun options]",
+        description = "Software-in-the-loop: run the real ESP32-CAM + dongle firmware on this Mac with fault injection",
+        options = {
+            {nil, "args", "vs", nil, "Options for sim/simrun.py, e.g. --duration 3600 --rssi -83 --studio"}
+        }
+    }

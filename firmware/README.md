@@ -191,6 +191,34 @@ Competition rules require **100% autonomous operation with zero wireless communi
 
 ---
 
+## Software-in-the-Loop Simulator (`sim/`)
+
+Runs the **real, unmodified** ESP32-CAM and ESP32U dongle firmware as macOS processes, wired through
+virtual links, under the boards' real constraints, with fault injection and automatic checks.
+
+```fish
+xmake sim                                   # build + 4-min fault soak (antenna fitted, -60 dBm)
+xmake sim -- --duration 3600                # 1-hour soak
+xmake sim -- --rssi -83                     # today's real link (no dongle antenna)
+xmake sim -- --studio --scenario clean      # watch the simulated robot live in PeraBots Studio
+xmake sim -- --millis-offset 4294900000     # cross the 49.7-day millis() wrap
+```
+
+| Constraint | Model |
+| :--- | :--- |
+| CPU | ESP32 @ 240 MHz ≈ 20× slower than M1 (per-thread CPU-time dilation); JPEG encode charged at ~1.2 µs/pixel |
+| Memory / stacks | 160 KB heap, 4 MB PSRAM budgets (allocations fail beyond); real task stack sizes |
+| UART | Byte-paced at baud; 4 KB TX buffer blocks writers; 256 B RX buffer drops on overflow |
+| ESP-NOW | Airtime at the PHY rate, MAC retries/ACK, 8-deep TX queue, bursty fading calibrated to the real robot (~10 % incomplete frames at −83 dBm) |
+| Watchdog / resets | Core-0 task WDT (5 s); brownout / restart / panic restart the board with the right reset reason; RTC RAM persists |
+
+Faults injected: RF blackouts (8 s / 30 s), marginal link, camera brownouts (×2), sensor DMA stall, camera crash,
+dongle USB replug. Checks: every freeze explained and recovered within budget, no crashes / WDT resets, commands
+confirmed, telemetry alive while video is stalled, brownout guard steps TX power down, **0 memory leaks**
+(`leaks`) and flat RSS. Reports and per-second timelines go to `sim/out/<run>/`.
+
+---
+
 ## Development Roadmap
 
 - [x] Unified `xmake` workspace & modular C++23 / C++ firmware architecture
