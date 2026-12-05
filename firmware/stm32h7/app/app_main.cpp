@@ -9,6 +9,7 @@ import qtr8rc;
 import vl53l0x;
 import ota_flash;
 import uart2_rx;
+import sdlog;
 
 /* Exposed in RAM so PeraBots Studio / OpenOCD CLI can inspect all sensors live */
 extern "C" {
@@ -29,6 +30,15 @@ volatile uint16_t g_tof_mm[8]       = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0
 volatile uint8_t  g_tof_rescan_cmd  = 0U;
 volatile uint8_t  g_esp_cmd         = 0U; // Studio -> STM32 -> PD5 TX -> ESP32 GPIO 14 RX!
 
+// microSD logger status (read by Studio over ST-Link)
+volatile uint8_t  g_sd_state        = 0U; // 0 no card, 1 logging, 2 error, 3 paused
+volatile uint32_t g_sd_file         = 0U; // LOGnnnnn.CSV index
+volatile uint32_t g_sd_bytes        = 0U; // Bytes in the current file
+volatile uint32_t g_sd_errors       = 0U;
+volatile uint32_t g_sd_dropped      = 0U;
+volatile uint32_t g_sd_max_write_us = 0U;
+volatile uint8_t  g_reset_cause     = 0U; // 0 power-on, 1 NRST pin, 2 software, 3 IWDG, 4 brownout, 5 other
+
 void SysTick_Handler(void) {
     HAL_IncTick();
 }
@@ -44,6 +54,35 @@ static vl53l0x::State  g_tof{};
 static uint32_t g_last_blink_ms = 0U;
 static uint32_t g_last_cal_ms   = 0U;
 static uint32_t g_last_sens_ms  = 0U;
+static uint32_t g_last_log_ms   = 0U;
+static uint8_t  g_logged_tof_mask = 0U;
+static uint32_t g_logged_uart_drops = 0U;
+static bool     g_logged_ota    = false;
+
+static constexpr const char *kResetNames[] = {"POWERON", "NRST", "SW", "IWDG", "BROWNOUT", "OTHER"};
+
+// Why did we boot? Read before anything else, then clear (RM0433 RCC_RSR). Logged on the SD card,
+// so a reset loop (watchdog / brownout) is visible after a run even with no Mac attached.
+static uint8_t read_reset_cause() {
+    const uint32_t rsr = RCC->RSR;
+    RCC->RSR |= RCC_RSR_RMVF;
+    if (rsr & RCC_RSR_IWDG1RSTF) return 3U;
+    if (rsr & RCC_RSR_BORRSTF)   return (rsr & RCC_RSR_PORRSTF) ? 0U : 4U; // BOR is also set on power-on
+    if (rsr & RCC_RSR_SFTRSTF)   return 2U;
+    if (rsr & RCC_RSR_PORRSTF)   return 0U;
+    if (rsr & RCC_RSR_PINRSTF)   return 1U;
+    return 5U;
+}
+
+static void publish_sd_stats() {
+    const auto s = sdlog::stats();
+    g_sd_state        = static_cast<uint8_t>(s.state);
+    g_sd_file         = s.file_index;
+    g_sd_bytes        = s.file_bytes;
+    g_sd_errors       = s.errors;
+    g_sd_dropped      = s.dropped;
+    g_sd_max_write_us = s.max_write_us;
+}
 // Remote calibration window: Studio 'cal' ($CAL) wipes QTR min/max, so it must also sweep-learn
 // for a while. Before, only a physically HELD K1 button learned, so a remote 'cal' left every
 // channel at norm=0 (line sensor dead) until someone pressed K1.
@@ -77,12 +116,24 @@ static inline void feed_watchdog() {
 }
 
 extern "C" void app_init(void) {
+    g_reset_cause = read_reset_cause();
     led::init();
     init_cal_button();
     qtr8rc::init();         // D1..D8 = PC0,PC2,PA0,PA2,PA4,PA6,PC4,PB0 | IR = PE6
     vl53l0x::init_all(g_tof); // I2C1 (PB8/PB9) + XSHUT = PB2,PE8,PE10,PE12,PE14,PB10,PB12,PB14
     g_tof_mask = g_tof.online_mask;
     vision::init();         // USART2: PD6 (RX) <- ESP32 GPIO 13, PD5 (TX) -> ESP32 GPIO 14
+
+    char note[96];
+    std::snprintf(note, sizeof(note), "reset=%s,tof_mask=0x%02X", kResetNames[g_reset_cause],
+                  static_cast<unsigned>(g_tof.online_mask));
+    sdlog::init(note,
+        "t_ms,ir_on,qtr_pos,q1,q2,q3,q4,q5,q6,q7,q8,tof_mask,tof1,tof2,tof3,tof4,tof5,tof6,tof7,tof8,"
+        "vis_rx,obj,obj_dx,obj_dist,path,line_err,line_ang,uart_tx_drop,tof_bus_rec\n");
+    sdlog::event("boot reset=%s tof_online=0x%02X", kResetNames[g_reset_cause],
+                 static_cast<unsigned>(g_tof.online_mask));
+    g_logged_tof_mask = g_tof.online_mask;
+    publish_sd_stats();
     init_iwdg_watchdog();
 }
 
@@ -102,6 +153,7 @@ extern "C" void app_loop(void) {
     if (cmds.ir_off)    g_qtr_ir_cmd = 0U;
     if (cmds.tof_scan)  g_tof_rescan_cmd = 1U;
     if (cmds.cal) {
+        sdlog::event("cal remote");
         qtr8rc::reset_calibration();
         g_cal_until_ms = HAL_GetTick() + kRemoteCalMs; // Sweep the robot over line + floor now
         vision::send_cmd('\n');
@@ -109,6 +161,7 @@ extern "C" void app_loop(void) {
     }
     const bool want_ir = (g_qtr_ir_cmd != 0U);
     if (want_ir != qtr8rc::ir_enabled()) {
+        sdlog::event("ir %s", want_ir ? "on" : "off");
         qtr8rc::set_ir(want_ir);
     }
 
@@ -123,6 +176,7 @@ extern "C" void app_loop(void) {
     // Allow hot-rescanning ToF sensors from Studio Console ('tof scan')!
     if (g_tof_rescan_cmd != 0U) {
         g_tof_rescan_cmd = 0U;
+        sdlog::event("tof scan");
         vl53l0x::init_all(g_tof);
         g_tof_mask = g_tof.online_mask;
     }
@@ -133,6 +187,7 @@ extern "C" void app_loop(void) {
     const bool cal_held   = cal_button_pressed();
     const bool remote_cal = static_cast<int32_t>(g_cal_until_ms - now) > 0;
     if (cal_held && (now - g_last_cal_ms) > 500U) {
+        if ((now - g_last_cal_ms) > 1500U) sdlog::event("cal button");
         g_last_cal_ms = now;
         qtr8rc::reset_calibration();
         vision::send_cmd('W');
@@ -170,7 +225,44 @@ extern "C" void app_loop(void) {
         vision::send_str(buf);
     }
 
-    // 4) Status LED heartbeat
+    // 4) microSD run log: 10 Hz telemetry row + change events, then one bounded write
+    if (ota::active()) {
+        if (!g_logged_ota) {           // An OTA ends in a reset: flush and close the file first
+            g_logged_ota = true;
+            sdlog::event("ota begin");
+            sdlog::close();
+        }
+    } else {
+        if (g_tof.online_mask != g_logged_tof_mask) {
+            sdlog::event("tof online 0x%02X -> 0x%02X", static_cast<unsigned>(g_logged_tof_mask),
+                         static_cast<unsigned>(g_tof.online_mask));
+            g_logged_tof_mask = g_tof.online_mask;
+        }
+        if (vision::g_tx_dropped != g_logged_uart_drops) {
+            sdlog::event("uart tx dropped %lu", static_cast<unsigned long>(vision::g_tx_dropped));
+            g_logged_uart_drops = vision::g_tx_dropped;
+        }
+        if ((now - g_last_log_ms) >= 100U) {
+            g_last_log_ms = now;
+            sdlog::line("%lu,%u,%d,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%lu,%u,%d,%d,%u,%d,%d,%lu,%lu",
+                        static_cast<unsigned long>(now), g_ir.ir_on ? 1U : 0U, static_cast<int>(g_ir.position),
+                        g_ir.norm[0], g_ir.norm[1], g_ir.norm[2], g_ir.norm[3],
+                        g_ir.norm[4], g_ir.norm[5], g_ir.norm[6], g_ir.norm[7],
+                        static_cast<unsigned>(g_tof.online_mask),
+                        g_tof.mm[0], g_tof.mm[1], g_tof.mm[2], g_tof.mm[3],
+                        g_tof.mm[4], g_tof.mm[5], g_tof.mm[6], g_tof.mm[7],
+                        static_cast<unsigned long>(g_pkt.rx_count), static_cast<unsigned>(g_pkt.obj_color),
+                        static_cast<int>(g_pkt.obj_dx), static_cast<int>(g_pkt.obj_dist),
+                        static_cast<unsigned>(g_pkt.path_state), static_cast<int>(g_pkt.line_err),
+                        static_cast<int>(g_pkt.line_angle),
+                        static_cast<unsigned long>(vision::g_tx_dropped),
+                        static_cast<unsigned long>(g_tof.bus_recoveries));
+        }
+        sdlog::service(now);
+        publish_sd_stats();
+    }
+
+    // 5) Status LED heartbeat
     uint32_t period_ms = 800U;
     if (g_pkt.rx_count > 0U || g_tof.online_mask != 0U) {
         period_ms = (g_pkt.obj_color != vision::ObjColor::None) ? 100U : 300U;

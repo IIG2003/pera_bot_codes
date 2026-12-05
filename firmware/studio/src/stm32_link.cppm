@@ -29,6 +29,11 @@ struct Stm32Telemetry {
     std::array<int, 8> ir_norm{};
     uint8_t tof_mask = 0;
     std::array<int, 8> tof_mm{65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535};
+    // microSD logger (g_sd_* in app_main.cpp); sd_valid = firmware has the logger
+    bool sd_valid = false;
+    int  sd_state = 0;   // 0 no card, 1 logging, 2 error, 3 paused
+    int  sd_file = 0, sd_bytes = 0, sd_errors = 0, sd_dropped = 0, sd_max_write_us = 0;
+    int  reset_cause = 0; // 0 POWERON 1 NRST 2 SW 3 IWDG 4 BROWNOUT 5 OTHER
 };
 
 // Direct ST-Link V2 -> OpenOCD TCL live reader for QTR-8RC + 8x VL53L0X ToF sensors!
@@ -129,6 +134,13 @@ private:
             const std::string a_tmm    = find_sym(elf_path_, "g_tof_mm");
             const std::string a_tscan  = find_sym(elf_path_, "g_tof_rescan_cmd");
             const std::string a_espcmd = find_sym(elf_path_, "g_esp_cmd");
+            const std::string a_sdst   = find_sym(elf_path_, "g_sd_state");
+            const std::string a_sdfile = find_sym(elf_path_, "g_sd_file");
+            const std::string a_sdbyte = find_sym(elf_path_, "g_sd_bytes");
+            const std::string a_sderr  = find_sym(elf_path_, "g_sd_errors");
+            const std::string a_sddrop = find_sym(elf_path_, "g_sd_dropped");
+            const std::string a_sdmax  = find_sym(elf_path_, "g_sd_max_write_us");
+            const std::string a_rst    = find_sym(elf_path_, "g_reset_cause");
 
             if (a_raw.empty() || a_norm.empty() || a_iron.empty() || a_ircmd.empty()) {
                 std::this_thread::sleep_for(std::chrono::seconds(2));
@@ -219,6 +231,16 @@ private:
                         parse_hex_list(tcl_cmd(sock, "read_memory " + a_tmm + " 16 8"), tmm, 8);
                     }
 
+                    int sd[7] = {};
+                    const bool sd_ok = ok && !a_sdst.empty() && !a_rst.empty() &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_sdst + " 8 1"), &sd[0], 1) &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_sdfile + " 32 1"), &sd[1], 1) &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_sdbyte + " 32 1"), &sd[2], 1) &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_sderr + " 32 1"), &sd[3], 1) &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_sddrop + " 32 1"), &sd[4], 1) &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_sdmax + " 32 1"), &sd[5], 1) &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_rst + " 8 1"), &sd[6], 1);
+
                     if (!ok) break;
 
                     {
@@ -227,6 +249,12 @@ private:
                         tel_.ir_on = (iron != 0);
                         tel_.ir_pos = (pos_u >= 32768) ? (pos_u - 65536) : pos_u;
                         tel_.tof_mask = static_cast<uint8_t>(tmask & 0xFF);
+                        tel_.sd_valid = sd_ok;
+                        if (sd_ok) {
+                            tel_.sd_state = sd[0]; tel_.sd_file = sd[1]; tel_.sd_bytes = sd[2];
+                            tel_.sd_errors = sd[3]; tel_.sd_dropped = sd[4]; tel_.sd_max_write_us = sd[5];
+                            tel_.reset_cause = sd[6];
+                        }
                         for (int i = 0; i < 8; ++i) {
                             tel_.ir_raw[i]  = raw[i];
                             tel_.ir_norm[i] = norm[i];

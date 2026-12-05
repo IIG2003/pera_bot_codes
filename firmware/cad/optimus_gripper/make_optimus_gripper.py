@@ -65,8 +65,9 @@ X_PIN = X_MAS - (R_PIN + R_MAS) * math.cos(PIN_ANG)  # 9.40 mm (completely clear
 Y_PIN = Y_MAS - (R_PIN + R_MAS) * math.sin(PIN_ANG)  # 8.51 mm
 
 # 4-bar parallelogram geometry (identical on L & R)
-X_IDL, Y_IDL = 43.0, 5.5                             # front idler pivots on base nose
-DX_PI = X_IDL - X_MAS                                # +14.0 mm
+# Placed at x=46.5 so distance to Master center (29, 12.5) is 18.85 mm > R_tip(13.65) + boss(3.8) = 17.45 mm!
+X_IDL, Y_IDL = 46.5, 5.5                             # front idler pivots on base nose
+DX_PI = X_IDL - X_MAS                                # +17.5 mm
 DY_PI = Y_IDL - Y_MAS                                # -7.0 mm (inward)
 L_ARM = 32.0                                         # drive crank & idler link length
 
@@ -263,15 +264,21 @@ def make_base_plate() -> m3d.Manifold:
     deck_pts = [
         (0.0, -24.0),
         (31.0, -23.0),
-        (49.0, -10.0),
-        (49.0, 10.0),
+        (52.0, -10.0),
+        (52.0, 10.0),
         (31.0, 23.0),
         (0.0, 24.0),
     ]
     deck = extrude_poly(deck_pts, z0, z1)
 
     # Rear cross-beam bridging out to the existing lift side frames (y = ±58..61 mm)
-    rear_beam = box(-1.5, 6.0, -claw.FRAME_Y[1], claw.FRAME_Y[1], z0, z1 + 3.0)
+    # Kept flush at z0..z1 (14.0..17.2 mm) in the center so pinion/gears spin completely clear above it,
+    # with stepped stiffening ribs outside y = ±24 mm!
+    rear_beam = union([
+        box(-1.5, 6.0, -claw.FRAME_Y[1], claw.FRAME_Y[1], z0, z1),
+        box(-1.5, 6.0, 24.0, claw.FRAME_Y[1], z0, z1 + 4.0),
+        box(-1.5, 6.0, -claw.FRAME_Y[1], -24.0, z0, z1 + 4.0),
+    ])
 
     # Side ears matching make_claw.py's EXACT 4-bar lift pivot bolts (C_OFF, LINK_H)!
     ears = []
@@ -300,29 +307,48 @@ def make_base_plate() -> m3d.Manifold:
     for dy in (-claw.SV_TAB_HOLES / 2, claw.SV_TAB_HOLES / 2):
         cuts.append(cyl(X_PIN, sv_tab_yc + dy, z0 - 5.0, z1 + 1.0, R_M2_TAP, 16))
 
+    # Integral stepped spacer bosses on optimus_base so NO part floats in mid-air:
+    # - At Idler pivots (X_IDL, ±Y_IDL): solid pillar rises from z1 (17.2) -> Z_IDL_Z0 - 0.3 (22.7)
+    #   so both idler links rest directly on solid PLA bearing pads!
+    # - At Master pivots (X_MAS, ±Y_MAS): 0.2 mm low-friction thrust pad under each 20T gear.
+    bosses = []
+    for s in (1, -1):
+        bosses.append(cyl(X_IDL, s * Y_IDL, z1, Z_IDL_Z0 - 0.3, 3.8, 24))
+        bosses.append(cyl(X_MAS, s * Y_MAS, z1, Z_GEAR_Z0 - 0.1, 4.6, 24))
+
+    # Pinion hub clearance bore around (X_PIN, Y_PIN) so 12T pinion hub clears base deck cleanly
+    cuts.append(cyl(X_PIN, Y_PIN, z0 - 1.0, z1 + 1.0, 5.0, 24))
+    # Rear cross-beam stops at z1 (17.2) under gear sweep zone so gears & pinion have full clearance
     # M3 clearance pivot holes for both Master gears and both Idler links
     for s in (1, -1):
-        cuts.append(cyl(X_MAS, s * Y_MAS, z0 - 1.0, z1 + 1.0, R_M3_CLEAR, 24))
-        cuts.append(cyl(X_IDL, s * Y_IDL, z0 - 1.0, z1 + 1.0, R_M3_CLEAR, 24))
+        cuts.append(cyl(X_MAS, s * Y_MAS, z0 - 1.0, Z_GEAR_Z0 + 1.0, R_M3_CLEAR, 24))
+        cuts.append(cyl(X_IDL, s * Y_IDL, z0 - 1.0, Z_IDL_Z0 + 1.0, R_M3_CLEAR, 24))
 
-    return union([deck, rear_beam, collar] + ears) - union(cuts)
+    return union([deck, rear_beam, collar] + ears + bosses) - union(cuts)
 
 
 def make_top_bridge() -> m3d.Manifold:
-    """Upper sandwich plate tying all 4 pivot bolts (Master L/R + Idler L/R) together for zero play."""
+    """Upper sandwich plate with integral downward spacer bosses tying all 4 pivot bolts rigidly!
+    When M3x20 + nyloc nuts are tightened, the bosses clamp solid while gears/idlers spin freely.
+    """
     z0, z1 = Z_TOP_Z0, Z_TOP_Z0 + Z_TOP_T
     pts = [
-        (23.0, -18.0),
-        (48.0, -10.5),
-        (48.0, 10.5),
-        (23.0, 18.0),
+        (18.0, -18.5),
+        (51.5, -10.5),
+        (51.5, 10.5),
+        (18.0, 18.5),
     ]
     plate = extrude_poly(pts, z0, z1)
+    # Downward integral spacer bosses reaching cleanly down to 0.3 mm above Master Gears & Idlers
+    bosses = []
+    for s in (1, -1):
+        bosses.append(cyl(X_MAS, s * Y_MAS, Z_GEAR_Z0 + Z_GEAR_T + 0.3, z0, 4.6, 24))
+        bosses.append(cyl(X_IDL, s * Y_IDL, Z_IDL_Z0 + Z_IDL_T + 0.3, z0, 4.2, 24))
     cuts = []
     for s in (1, -1):
-        cuts.append(cyl(X_MAS, s * Y_MAS, z0 - 1.0, z1 + 1.0, R_M3_CLEAR, 24))
-        cuts.append(cyl(X_IDL, s * Y_IDL, z0 - 1.0, z1 + 1.0, R_M3_CLEAR, 24))
-    return plate - union(cuts)
+        cuts.append(cyl(X_MAS, s * Y_MAS, Z_GEAR_Z0, z1 + 1.0, R_M3_CLEAR, 24))
+        cuts.append(cyl(X_IDL, s * Y_IDL, Z_IDL_Z0, z1 + 1.0, R_M3_CLEAR, 24))
+    return union([plate] + bosses) - union(cuts)
 
 
 def grip_servo_body() -> m3d.Manifold:
@@ -446,21 +472,68 @@ def export_all():
         reach = X_MAS + L_ARM * math.cos(a) + 52.0
         print(f'  [{label:9s}] alpha={deg:4.1f} deg -> parallel jaw gap = {gap:5.1f} mm, tip reach = {reach:5.1f} mm')
 
-    # Collision check against full robot across lift sweep -45..+45 deg
+    # 1) INTERNAL SELF-COLLISION CHECK across full grip stroke (16..70 deg)
+    # (Skip intentional gear-tooth contact pairs: Pinion<->MasterL and MasterL<->MasterR)
+    mesh_pairs = {
+        frozenset(('optimus pinion (12T)', 'optimus master gear L (20T)')),
+        frozenset(('optimus master gear L (20T)', 'optimus master gear R (20T)')),
+    }
+    int_hits = {}
+    for deg in (ALPHA_CLOSED, ALPHA_GRIP, 50.0, ALPHA_OPEN):
+        pp = placed_parts(deg)
+        for i in range(len(pp)):
+            for j in range(i + 1, len(pp)):
+                n1, m1, _ = pp[i]
+                n2, m2, _ = pp[j]
+                if frozenset((n1, n2)) in mesh_pairs:
+                    continue
+                v = (m1 ^ m2).volume()
+                if v > 0.25:
+                    k = (n1, n2)
+                    int_hits[k] = max(int_hits.get(k, (0, 0)), (v, deg))
+    print('  Internal self-collision (16..70 deg):', '0 COLLISIONS!' if not int_hits else f'{len(int_hits)} hits:')
+    for (n1, n2), (v, d) in sorted(int_hits.items()):
+        print(f'    SELF-HIT: {n1} x {n2} = {v:.2f} mm3 at alpha={d:.0f} deg')
+
+    # 2) EXTERNAL COLLISION CHECK against full robot across lift sweep (-45..+45 deg) at OPEN & CLOSED
     scene = claw.static_scene('A')
     worst = {}
-    for theta in (-45.0, -15.0, 15.0, 45.0):
-        r = claw.bar_pos(theta)
-        for mn, mm, _ in placed_parts(ALPHA_GRIP):
-            wm = claw.at(mm, r)
-            for sn, sm in scene:
-                v = (wm ^ sm).volume()
-                if v > 0.5:
-                    worst[(mn, sn)] = max(worst.get((mn, sn), (0, 0)), (v, theta))
+    for deg in (ALPHA_CLOSED, ALPHA_OPEN):
+        for theta in (-45.0, -15.0, 15.0, 45.0):
+            r = claw.bar_pos(theta)
+            for mn, mm, _ in placed_parts(deg):
+                wm = claw.at(mm, r)
+                for sn, sm in scene:
+                    v = (wm ^ sm).volume()
+                    if v > 0.5:
+                        worst[(mn, sn)] = max(worst.get((mn, sn), (0, 0)), (v, theta))
     print(f'  Total printed volume: {total_vol:.0f} mm3 (~{total_vol*0.00124*0.35:.1f} g PLA at 35% infill)')
-    print('  Lift sweep (-45..+45 deg) vs chassis:', '0 COLLISIONS!' if not worst else f'{len(worst)} hits:')
+    print('  Lift sweep (-45..+45 deg, open & closed) vs chassis:', '0 COLLISIONS!' if not worst else f'{len(worst)} hits:')
     for (mn, sn), (v, th) in sorted(worst.items()):
         print(f'    HIT: {mn} x {sn} = {v:.1f} mm3 at theta={th:+.0f} deg')
+
+    # 3) STRUCTURAL LOAD & WEIGHT CHECK (3g shock + 150g payload + 5.0 N lateral clamp load)
+    # Conservative FDM PLA allowables: sigma_y,xy = 38 MPa, sigma_z,layer = 20 MPa, E_xy = 2600 MPa
+    m_hand_kg = (total_vol * 0.00124 * 0.35 + 14.0 + 18.0) / 1000.0  # PLA + 1x MG90S + fasteners (~49 g)
+    m_payload_kg = 0.150                                             # 150 g worst-case competition block
+    f_vert_3g = (m_hand_kg + m_payload_kg) * 9.81 * 3.0              # 3g dynamic shock vertical force (N)
+    f_clamp = 5.0                                                    # 5.0 N lateral clamping load per jaw
+    # (a) Jaw blade cantilever bending under 5 N clamp load (b=7.2 mm, h=29 mm, L=32 mm)
+    sig_jaw = (6.0 * f_clamp * 32.0) / (29.0 * (7.2 ** 2))
+    # (b) Master gear drive arm bending under 5 N clamp load (b=5.0 mm, h=8.8 mm, L=32 mm)
+    sig_arm = (6.0 * f_clamp * 32.0) / (5.0 * (8.8 ** 2))
+    # (c) Rear cross-beam bending under 3g shock vertical load (span=116 mm, b=7.5 mm, h=6.2 mm)
+    sig_beam = (3.0 * f_vert_3g * 58.0) / (2.0 * 7.5 * (6.2 ** 2))
+    # (d) M3 bolt bearing stress in 3.2 mm PLA plate (single-shear share = f_vert_3g / 4)
+    sig_bear = (f_vert_3g / 4.0) / (3.0 * 3.2)
+    # (e) MG90S lift servo torque check (arm = LINK_L = 68.6 mm, rated MG90S stall = 2.2 kg·cm = 216 N·mm)
+    tau_lift_1g = (m_hand_kg + m_payload_kg) * 9.81 * claw.LINK_L
+    print(f'  === Structural & Weight Check (Hand={m_hand_kg*1000:.0f}g + Payload=150g @ 3g = {f_vert_3g:.2f} N) ===')
+    print(f'    Jaw bending (5N clamp):     {sig_jaw:5.2f} MPa  (FoS = {38.0/sig_jaw:5.1f}x)')
+    print(f'    Drive arm bending (5N):     {sig_arm:5.2f} MPa  (FoS = {38.0/sig_arm:5.1f}x)')
+    print(f'    Base rear beam (3g shock):  {sig_beam:5.2f} MPa  (FoS = {20.0/sig_beam:5.1f}x interlayer)')
+    print(f'    M3 bolt bearing (3g shock): {sig_bear:5.2f} MPa  (FoS = {38.0/sig_bear:5.1f}x)')
+    print(f'    MG90S lift torque (1g):     {tau_lift_1g:5.1f} N·mm (MG90S rated 216 N·mm -> {216.0/tau_lift_1g:.1f}x margin)')
 
 
 if __name__ == '__main__':

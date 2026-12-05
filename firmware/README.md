@@ -52,6 +52,7 @@ A dual-processor autonomous competition robot built around an **STM32H743VIT6** 
 | `stm32h7/app/drivers/vl53l0x.cppm` | `8× VL53L0X` full ST bring-up (ref-SPAD map, tuning, 33 ms timing budget, VHV/Phase cal), range-status validation, stale detection, self-healing per-sensor + I2C bus recovery |
 | `stm32h7/app/drivers/qtr8rc.cppm` | `QTR-8RC` reflectance array driver (`DWT->CYCCNT` wrap-safe microsecond timing) |
 | `stm32h7/app/drivers/vision_uart.cppm` | `USART2` (`PD5/PD6`) link for `$PB` vision, wireless commands, and binary OTA |
+| `stm32h7/app/drivers/sdlog.cppm` + `sd/sd_disk.c` | microSD run logger on the DevEBox slot (SDMMC1 4-bit, FatFs): 10 Hz CSV telemetry + events + boot reset cause, `LOGnnnnn.CSV`, never blocks the control loop |
 | `stm32h7/app/drivers/ota_flash.cppm` | Dual-bank OTA receiver (stages to Bank 2 `0x08100000`, copies from DTCMRAM) |
 | `esp32cam/` | **AI-Thinker ESP32-CAM (`OV3660`)** modular C++ firmware |
 | `esp32cam/src/vision_cv.{hpp,cpp}` | Pure-integer HSV (`< 2 ms/frame`), chroma floor, bounded BFS, 3-row maze tracker |
@@ -158,7 +159,7 @@ cd ~/projects/perabots; and xmake studio
 Press `/` to focus the searchable command bar (`Tab` to autocomplete, `Enter` to run, `Esc` to exit):
 - **Dropdowns:** Link (`ESP-NOW` default / `CAM USB`, top bar — the only way the link changes; no auto-detection), Resolution and Flash level (bottom row).
 - **Single-key shortcuts:** `F` Flash OFF/LOW toggle (FULL only via the Flash dropdown / `flash high`) · `W` WB Cal · `I` IR toggle · `R` / `1` / `2` / `3` Resolution (`160×120`, `240×240`, `320×240`)
-- **Console commands:** `help`, `tof`, `tof scan`, `qtr`, `ir on`, `ir off`, `ir toggle`, `wb`, `cal`, `flash`, `flash off`, `flash low`, `flash high`, `res 160`, `res 240`, `res 320`, `mode espnow`, `mode usb`, `diag`, `clear`
+- **Console commands:** `sd` (microSD logger status via ST-Link), `help`, `tof`, `tof scan`, `qtr`, `ir on`, `ir off`, `ir toggle`, `wb`, `cal`, `flash`, `flash off`, `flash low`, `flash high`, `res 160`, `res 240`, `res 320`, `mode espnow`, `mode usb`, `diag`, `clear`
 
 ---
 

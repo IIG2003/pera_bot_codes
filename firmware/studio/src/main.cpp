@@ -38,6 +38,7 @@ static constexpr CmdEntry kCommands[] = {
     {"mode espnow","Force wireless ESP-NOW dongle mode (921600 baud)"},
     {"mode usb",   "Force wired ESP32-CAM USB mode (115200 baud)"},
     {"diag",       "Toggle link diagnostics overlay (also key D)"},
+    {"sd",         "STM32 microSD logger status (file, size, errors) via ST-Link"},
     {"clear",      "Clear console output"},
 };
 
@@ -113,6 +114,22 @@ int main(int argc, char **argv) {
 
         if (c == "help") {
             log_line("Commands: tof | tof scan | qtr | ir on/off/toggle | cal | wb | flash [off/low/high] | res 160/240/320 | mode espnow/usb | diag | clear");
+        } else if (c == "sd") {
+            if (!stm.connected) {
+                log_line("[SD] Connect the ST-Link to read the STM32 microSD logger status");
+            } else if (!stm.sd_valid) {
+                log_line("[SD] STM32 firmware has no SD logger (flash the latest stm32h7 build)");
+            } else {
+                static constexpr const char *kSt[] = {"NO CARD", "LOGGING", "ERROR (retrying)", "PAUSED"};
+                static constexpr const char *kRst[] = {"POWERON", "NRST", "SW", "IWDG", "BROWNOUT", "OTHER"};
+                char b[220];
+                std::snprintf(b, sizeof(b),
+                              "[SD] %s  file LOG%05d.CSV  %.1f KB  errors %d  dropped %d  slowest write %.1f ms  | last reset: %s",
+                              kSt[std::clamp(stm.sd_state, 0, 3)], stm.sd_file, stm.sd_bytes / 1024.0,
+                              stm.sd_errors, stm.sd_dropped, stm.sd_max_write_us / 1000.0,
+                              kRst[std::clamp(stm.reset_cause, 0, 5)]);
+                log_line(b);
+            }
         } else if (c == "diag") {
             show_diag = !show_diag;
         } else if (c == "clear") {

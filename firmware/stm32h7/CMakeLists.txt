@@ -57,6 +57,15 @@ target_include_directories(${TARGET_NAME} PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/app"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/drivers"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/control"
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/third_party/fatfs"
+)
+
+# microSD logger: SDMMC1 HAL driver (not part of the CubeMX-generated source list)
+target_sources(${TARGET_NAME} PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_sd.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_sd_ex.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_ll_sdmmc.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_ll_delayblock.c"
 )
 
 # Generate .bin and .hex + print flash/RAM usage
