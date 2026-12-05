@@ -26,7 +26,7 @@ from fasteners import screw, standoff, zip_tie
 DECK = WALL_TOP + TOP_T            # top of the electronics deck
 FLOOR = DECK_Z1                    # top of the base floor plate
 PIN, PITCH = 0.64, 2.54
-STM32_STANDOFF = 6.0
+STM32_STANDOFF = 10.0              # exact tronic.lk M3 hex standoff (gives clean thread room for both M3x6 screws)
 
 COL = {'pcb_black': '#151515', 'pcb_blue': '#1f4fa8', 'pcb_red': '#a82424', 'pcb_green': '#1f7a3a',
        'headers': '#2b2b2b', 'pins': '#d9b44a', 'metal': '#c8ccd2', 'chips': '#333333',
@@ -49,7 +49,7 @@ def stm32_model():
     black, gold = [], []
     for y0 in (1.4, W - 1.4 - PITCH):                                  # 2 x 22 headers on the long edges
         for r in range(2):
-            b, p = header_pins(6.3 + PITCH / 2, y0 + r * PITCH, 22, z=t, tail=3.0)
+            b, p = header_pins(6.06 + PITCH / 2, y0 + r * PITCH, 22, z=t, tail=3.0)
             black.append(b); gold.append(p)
     black.append(box(62.0, 64.54, 9.0, 29.3, t, t + 8.5))              # LCD / OLED 8-pin female header
     black.append(box(65.8, 68.3, 7.6, 20.3, t, t + 2.5))               # SWD 5-pin right-angle header ...
@@ -126,10 +126,10 @@ LAYOUTS = {
 
 # (name, model, x0, y0, z0 or level, rotation deg): x0, y0 = PCB min corner after rotating
 COMMON = [
-    ('start button', button_model, 20, 56, 'deck', 0),
-    ('calibrate button', button_model, 7, 56, 'deck', 0),
-    ('blue LED', lambda: led_model('led_blue'), 33.5, 56.5, 'deck', 0),
-    ('green LED', lambda: led_model('led_green'), 33.5, 62.5, 'deck', 0),
+    ('start button', button_model, 30.5, 54.3, 'deck', 0),
+    ('calibrate button', button_model, 17.5, 54.3, 'deck', 0),
+    ('blue LED', lambda: led_model('led_blue'), 20.0, 66.5, 'deck', 0),
+    ('green LED', lambda: led_model('led_green'), 28.0, 66.5, 'deck', 0),
 ]
 ITEMS = {
     'A': [
@@ -138,19 +138,19 @@ ITEMS = {
         ('TB6612FNG motor driver', tb6612_model, 4, 30, 'floor', 0),
         ('buck 5 V logic (MP1584)', buck_model, -46, -47, 'floor', 0),
         ('buck 5 V servos (MP1584)', buck_model, -18, -47, 'floor', 0),
-        ('STM32H743 board', stm32_model, -62, -34, 'stm32', 90),
-        ('PCF8574 I/O expander', pcf_model, -18, 22, 'deck', 90),
-        ('MPU-6050 IMU', mpu_model, -18, -40, 'deck', 0),
+        ('STM32H743 board', stm32_model, -58, -34, 'stm32', 90),
+        ('PCF8574 I/O expander', pcf_model, -16, 22, 'deck', 90),
+        ('MPU-6050 IMU', mpu_model, -16, -40, 'deck', 0),
     ] + COMMON,
     'B': [
         ('2x18650 battery holder', battery_model, -65, -20.5, 'deck', 0),
-        ('2S BMS', bms_model, -40, -8, DECK + 20, 0),
-        ('STM32H743 board', stm32_model, -62, 21, 'stm32', 180),
-        ('buck 5 V logic (MP1584)', buck_model, -60, -42, 'deck', 0),
-        ('buck 5 V servos (MP1584)', buck_model, -60, -64, 'deck', 0),
-        ('TB6612FNG motor driver', tb6612_model, -34, -42, 'deck', 0),
-        ('MPU-6050 IMU', mpu_model, -34, -62, 'deck', 0),
-        ('PCF8574 I/O expander', pcf_model, -9, -62, 'deck', 90),
+        ('2S BMS', bms_model, -48, -8, DECK + 20, 0),
+        ('STM32H743 board', stm32_model, -55, 28, 'stm32', 180),
+        ('buck 5 V logic (MP1584)', buck_model, -60, -43, 'deck', 0),
+        ('buck 5 V servos (MP1584)', buck_model, -44, -69, 'deck', 0),
+        ('TB6612FNG motor driver', tb6612_model, -35, -45.5, 'deck', 0),
+        ('MPU-6050 IMU', mpu_model, 18, -71, 'deck', 0),
+        ('PCF8574 I/O expander', pcf_model, -12, -66, 'deck', 90),
     ] + COMMON,
 }
 
@@ -202,12 +202,12 @@ def stm32_holes(L):
 def deck_cuts(L):
     z0, z1 = WALL_TOP - 1, DECK + 1
     cuts = [cyl(x, y, z0, z1, M3 / 2) for x, y in stm32_holes(L)]
-    cuts += [cyl(13, 62, z0, z1, 2.0), cyl(26, 62, z0, z1, 2.0)]          # button wires
-    cuts += [cyl(36, 59, z0, z1, 1.2), cyl(36, 65, z0, z1, 1.2)]          # LED legs
+    cuts += [cyl(23.5, 60.3, z0, z1, 2.0), cyl(36.5, 60.3, z0, z1, 2.0)]      # button wires
+    cuts += [cyl(22.5, 69.0, z0, z1, 1.2), cyl(30.5, 69.0, z0, z1, 1.2)]      # LED legs
     if L == 'A':
         cuts.append(slot(-18, 0, 0, 0, z0, z1, 7))                       # wires up from the base
     if L == 'B':
-        for x in (-45, -5):                                              # battery cable ties
+        for x in (-54, -2):                                              # battery cable ties
             for s in (1, -1):
                 cuts.append(box(x - 2, x + 2, s * 23 - 1.5, s * 23 + 1.5, z0, z1))
     return cuts
@@ -226,12 +226,12 @@ def layout_fasteners(L, kit):
     """Add layout L's screws, standoffs and cable ties to a fasteners.Kit."""
     zs = DECK + STM32_STANDOFF
     for x, y in stm32_holes(L):
-        kit.add('STM32 mounting', 'M3 x 6 mm standoff (female-female)', standoff(x, y, DECK, zs))
+        kit.add('STM32 mounting', 'M3 x 10 mm standoff (female-female)', standoff(x, y, DECK, zs))
         kit.add('STM32 mounting', 'M3 x 6 mm screw', screw((x, y, zs + 1.6), (0, 0, -1), 'M3', 6))
         kit.add('STM32 mounting', 'M3 x 6 mm screw', screw((x, y, WALL_TOP), (0, 0, 1), 'M3', 6))
     if L == 'A':
         for x in (-35, 12):
-            kit.add('battery ties', 'cable tie 3.6 mm', zip_tie(x, -20.5, 20.5, FLOOR - 3, FLOOR + 20))
+            kit.add('battery ties', 'cable tie 3.6 mm', zip_tie(x, -21.8, 21.8, FLOOR - 3, FLOOR + 20))
     else:
-        for x in (-45, -5):
-            kit.add('battery ties', 'cable tie 3.6 mm', zip_tie(x, -20.5, 20.5, WALL_TOP, DECK + 20))
+        for x in (-54, -2):
+            kit.add('battery ties', 'cable tie 3.6 mm', zip_tie(x, -21.8, 21.8, WALL_TOP, DECK + 20))

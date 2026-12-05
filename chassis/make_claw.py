@@ -129,10 +129,12 @@ def make_mast(side=1):
     z0 = WALL_TOP + TOP_T
     plate = hull([(x, y, z) for x, z in ((17, z0), (44, z0), (50.5, 75), (50.5, PIV_Z + LINK_H + 5),
                                         (17, PIV_Z + LINK_H + 5)) for y in MAST_Y])
-    fy = MAST_Y[0] - 13                                      # flange inner edge
-    flange = box(17, 44, fy, MAST_Y[1], z0, z0 + 3)
+    fy_rear = MAST_Y[0] - 13                                 # y = 38.0 (rear bolt at y = 42.5)
+    fy_front = MAST_Y[0] - 10 if side > 0 else fy_rear       # notch mast L front to y = 41.0 for camera_pivot nut room
+    flange = union([box(17, 29, fy_rear, MAST_Y[1], z0, z0 + 3),
+                    box(28.5, 44, fy_front, MAST_Y[1], z0, z0 + 3)])
     gussets = [hull([(x, y, z) for x in (gx, gx + 3) for y, z in ((MAST_Y[0], z0 + 3), (MAST_Y[0], z0 + 17), (fy, z0 + 3))])
-               for gx in (17, 30)]
+               for gx, fy in ((17, fy_rear), (30, fy_front))]
     cuts = [cyl(x, abs(y), z0 - 1, z0 + 4, M3 / 2) for x, y in MAST_HOLES if y > 0]
     cuts.append(cyl_axis([PIV_X, MAST_Y[0] - 1, PIV_Z + LINK_H], [0, 1, 0], M3 / 2, 5, 24))
     if side > 0:      # lift servo pokes through, tabs on the inner face
@@ -173,8 +175,9 @@ def static_scene(layout='A'):
     scene = list(bought_parts())
     from layouts import layout_parts
     scene += [(n, m) for n, m, _ in layout_parts(layout)]
-    from make_camera import make_tower, tilt_servo, camera_swept
+    from make_camera import make_tower, make_pivot, tilt_servo, camera_swept
     scene.append(('camera tower', make_tower()))
+    scene.append(('camera pivot', make_pivot()))
     scene.append(('camera tilt servo', tilt_servo()))
     scene.append(('camera (any tilt)', camera_swept()))
     scene.append(('base', make_base(layout)))
@@ -260,7 +263,7 @@ def render():
     from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
     light = np.array([0.3, -0.5, 0.8]); light /= np.linalg.norm(light)
-    printed = {'base', 'electronics deck', 'mast L', 'mast R', 'camera tower'}
+    printed = {'base', 'electronics deck', 'mast L', 'mast R', 'camera tower', 'camera pivot'}
     stat = static_scene()
     fig = plt.figure(figsize=(15, 7.5))
     for i, (theta, phi, title) in enumerate(((THETA_D, FINGER_OPEN, 'lowered, fingers open'),

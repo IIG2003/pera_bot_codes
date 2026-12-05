@@ -10,7 +10,8 @@ import numpy as np
 from make_chassis import M, union
 
 HEAD = {'M2': (3.8, 1.6), 'M3': (5.5, 2.5)}     # pan / socket head diameter, height
-NUT = {'M2': (4.0, 1.6), 'M3': (5.5, 2.4)}      # across flats, thickness
+NUT = {'M2': (4.0, 1.6), 'M3': (5.5, 2.4)}      # across flats, thickness (DIN 934)
+NYLOC_T = {'M2': 2.8, 'M3': 4.0}                # DIN 985 self-locking nut thickness (tronic.lk TA0949)
 DIA = {'M2': 2.0, 'M3': 3.0}
 
 
@@ -39,9 +40,17 @@ def screw(p, axis, size='M3', length=10.0, csk=False):
 
 def nut(p, axis, size='M3', nyloc=False):
     af, t = NUT[size]
+    h = NYLOC_T[size] if nyloc else t
     r = af / 2 / math.cos(math.pi / 6)
-    m = M.cylinder(t * (1.5 if nyloc else 1.0), r, r, 6)
-    m = m - M.cylinder(t * 2 + 2, DIA[size] / 2, DIA[size] / 2, 16).translate([0, 0, -1])
+    m = M.cylinder(h, r, r, 6)
+    m = m - M.cylinder(h + 2, DIA[size] / 2, DIA[size] / 2, 16).translate([0, 0, -1])
+    return orient(m, p, axis)
+
+
+def washer(p, axis, size='M3', thickness=1.0, od=None):
+    """Flat washer (e.g. M3 nylon insulating spacer washer)."""
+    od = od if od is not None else (5.0 if size == 'M3' else 4.0)
+    m = M.cylinder(thickness, od / 2, od / 2, 24) - M.cylinder(thickness + 2, (DIA[size] + 0.2) / 2, (DIA[size] + 0.2) / 2, 16).translate([0, 0, -1])
     return orient(m, p, axis)
 
 

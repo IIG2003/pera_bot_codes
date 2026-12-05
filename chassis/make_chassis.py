@@ -57,29 +57,45 @@ DECK2_X = (-66.0, 44.0)
 DECK2_Y = 72.0
 DECK2_REAR_R = 24.0
 
-# VL53L0X positions on the real chassis (x, y, yaw deg): module front face.
-# The angled ones sit on the chamfers, the side ones behind the wheels.
-TOF = [('ds_f', 44.1, 0.0, 0), ('ds_fl45', 39.0, 44.0, 45), ('ds_fr45', 39.0, -44.0, -45),
-       ('ds_fl70', 29.7, 53.0, 70), ('ds_fr70', 29.7, -53.0, -70),
-       ('ds_l', -30.0, 58.1, 90), ('ds_r', -30.0, -58.1, -90), ('ds_b', -62.1, 0.0, 180)]
-TOF_PAD = (14.0, 24.0, 3.0)        # pad width, height, thickness
+# VL53L0X positions on the real chassis (name, x, y, yaw deg, kind): module front face.
+# 5 x CJVL53L0XV2 (purple, 25 x 11.7 mm, 2 x M3 holes at 19.7 mm spacing)
+# 3 x GY-530      (blue, 13.3 x 10.5 mm, 1 x M3 hole + 1 mm nylon washer + anti-rotation rails)
+# ds_fr70 uses mirrored 'gy530_r' (180 deg in-plane) so its rear M3 nut clears ds_fr45 comfortably.
+TOF = [('ds_f', 44.1, 0.0, 0, 'vl53v2'), ('ds_fl45', 39.0, 44.0, 45, 'vl53v2'), ('ds_fr45', 39.0, -44.0, -45, 'vl53v2'),
+       ('ds_fl70', 29.7, 53.0, 70, 'gy530'), ('ds_fr70', 29.7, -53.0, -70, 'gy530_r'),
+       ('ds_l', -30.0, 58.1, 90, 'vl53v2'), ('ds_r', -30.0, -58.1, -90, 'vl53v2'), ('ds_b', -62.1, 0.0, 180, 'gy530')]
+TOF_SPECS = {
+    'vl53v2':  dict(pad=(14.0, 25.0, 3.0), pcb=(11.7, 25.0), holes=[(0.0, -9.85), (0.0, 9.85)], screw='M3', length=8, washer=0.0),
+    'gy530':   dict(pad=(14.0, 16.5, 3.0), pcb=(10.5, 13.3), holes=[(2.2, 3.6)], screw='M3', length=10, washer=1.05),
+    'gy530_r': dict(pad=(14.0, 16.5, 3.0), pcb=(10.5, 13.3), holes=[(-2.2, -3.6)], screw='M3', length=10, washer=1.05),
+}
+TOF_PAD = (14.0, 25.0, 3.0)        # default pad thickness reference
 TOF_MOD_T = 2.0                    # module board + chip in front of the pad
-TOF_HOLES = 20.0                   # M2 hole spacing (vertical) - GY-530 style module
+
+# 8-bit red line hunting sensor (Tronic.lk MD0167, 66.0 x 16.0 x 1.6 mm):
+# 2 x M3 mounting holes spaced 37.0 mm apart (±18.5 mm), on 15 mm tronic.lk M3 standoffs.
+LINE_X0, LINE_X1 = 28.0, 44.0      # 16.0 mm wide PCB (IR emitters at x = 41.3, header at x = 29.3)
+LINE_HALF_Y = 33.0                 # 66.0 mm long PCB
+LINE_STANDOFF = 15.0               # exact tronic.lk M3 hex standoff length
+LINE_T = 1.6
+LINE_Z0 = DECK_Z0 - LINE_STANDOFF - LINE_T  # 8.4 mm (IR emitters at z = 5.9 mm, optimal 3..9.5 mm)
+LINE_HOLE_X, LINE_HOLE_Y = 31.4, 18.5
 
 CASTER_X, BALL_D = -48.0, 12.7
 
 # Tilting camera (make_camera.py): the whole ESP32-CAM turns about a y axis
-# on an SG90 held by a tower at the front right of the deck.
+# on an SG90 held by a tower at the front right and a coaxial pivot support at the front left.
 CAM_AXIS_X, CAM_AXIS_Z = 34.0, 79.0
-CAM_Y = 6.0                        # ESP32-CAM centre, lying sideways; the lens ends up at y = -3.75
-CAM_TOWER_HOLES = [(24.0, -26.0), (35.0, -26.0)]
+CAM_Y = 5.0                        # ESP32-CAM centre, lying sideways; the lens ends up at y = -4.75
+CAM_TOWER_HOLES = [(20.0, -25.2), (34.0, -25.2)]
+CAM_PIVOT_HOLES = [(20.0, 34.0), (34.0, 36.4)]
 
 LUG_X = (-48.0, 14.0)
 LUG_Y = BY + 3.0
 CRADLE_Y = (GEARBOX_Y - 22.0, GEARBOX_Y - 4.0)
-CRADLE_HOLES = [(AXLE_X + sx, s * sum(CRADLE_Y) / 2) for sx in (-10, 10) for s in (1, -1)]
-CASTER_HOLES = [(CASTER_X, s * 11.0) for s in (1, -1)]
-MAST_HOLES = [(x, s * 42.0) for x in (24.0, 40.0) for s in (1, -1)]
+CRADLE_HOLES = [(AXLE_X + sx, s * sum(CRADLE_Y) / 2) for sx in (-11.2, 11.2) for s in (1, -1)]
+CASTER_HOLES = [(CASTER_X, s * 13.5) for s in (1, -1)]
+MAST_HOLES = [(25.0, s * 42.5) for s in (1, -1)] + [(41.0, s * 46.0) for s in (1, -1)]
 
 
 # ------------------------------------------------------------------ helpers
@@ -129,7 +145,7 @@ def csk(x, y, ztop):
 
 
 def nut_trap(x, y, z0, depth):
-    return M.cylinder(depth, 3.2, 3.2, 6).translate([x, y, z0])   # M3 nut, 5.5 mm flats
+    return M.cylinder(depth, 3.38, 3.38, 6).translate([x, y, z0])  # M3 nut (5.5 AF) + 0.35 mm FDM clearance (5.85 AF)
 
 
 def frame(yaw):
@@ -148,9 +164,10 @@ def prism(pts, z0, z1):
     return hull([(x, y, z) for x, y in pts for z in (z0, z1)])
 
 
-def tof_pad(sx, sy, yaw):
+def tof_pad(sx, sy, yaw, kind='vl53v2'):
     d, t = frame(yaw)
-    w, h, th = TOF_PAD
+    spec = TOF_SPECS[kind]
+    w, h, th = spec['pad']
     c = np.array([sx, sy, TOF_Z]) - d * TOF_MOD_T            # outer face centre
     z0, z1 = TOF_Z - h / 2, TOF_Z + h / 2
     face = [c + t * u + np.array([0, 0, z - TOF_Z]) for u in (-w / 2, w / 2) for z in (z0, z1)]
@@ -174,31 +191,51 @@ def tof_pad(sx, sy, yaw):
     front = hull([c + d * a + t * u + np.array([0, 0, v]) for a in (0, 60) for u in (-60, 60) for v in (-60, 60)])
     bay = prism(outline(WALL_T), DECK_Z0, WALL_TOP + 1)
     pad = pad - front - bay
-    # wire window through pad and wall, M2 holes
-    win = hull([c + d * 1 + t * u + np.array([0, 0, dz]) for u in (-3.5, 3.5) for dz in (-5, 5)]
-               + [c - d * 9 + t * u + np.array([0, 0, dz]) for u in (-3.5, 3.5) for dz in (-5, 5)])
-    holes = [cyl_axis(c + d * 1 + np.array([0, 0, dz]), -d, M2 / 2, 8, 16)
-             for dz in (-TOF_HOLES / 2, TOF_HOLES / 2)]
-    return pad, union([win] + holes)
+    # For single-screw GY-530 modules, add shallow side rails to prevent rotation
+    is_gy = kind.startswith('gy530')
+    if is_gy:
+        pw, ph = spec['pcb']
+        rails = []
+        for s in (1, -1):
+            u0, u1 = sorted((s * (pw / 2 + 0.3), s * (w / 2)))
+            rails.append(hull([c + d * a + t * u + np.array([0, 0, dz])
+                               for a in (-0.5, 1.2) for u in (u0, u1) for dz in (-ph / 2, ph / 2)]))
+        pad = union([pad] + rails)
+    # wire window through pad and wall, M3 holes + comfortable Ø9.2 mm rear wrench/nut seat
+    win_h = 4.0 if is_gy else 5.0
+    win_u = (-3.2, 3.2) if is_gy else (-3.5, 3.5)
+    win_shift = -1.5 if kind == 'gy530' else (1.5 if kind == 'gy530_r' else 0.0)
+    win_z = (-win_h + win_shift, win_h + win_shift)
+    win = hull([c + d * 1 + t * u + np.array([0, 0, dz]) for u in win_u for dz in win_z]
+               + [c - d * 9 + t * u + np.array([0, 0, dz]) for u in win_u for dz in win_z])
+    hole_r = M3 / 2
+    seat_r = 4.6                                             # clears a 9 mm hex socket/spanner behind the pad
+    holes = [cyl_axis(c + d * 1 + t * u + np.array([0, 0, dz]), -d, hole_r, 10, 16)
+             for u, dz in spec['holes']]
+    seats = [cyl_axis(c - d * th + t * u + np.array([0, 0, dz]), -d, seat_r, 7, 24)
+             for u, dz in spec['holes']]
+    return pad, union([win] + holes + seats)
 
 
 def make_base(layout='A'):
     from layouts import base_cuts
     solid = [
         prism(outline(), DECK_Z0, DECK_Z1),
-        rplate(30, 44, -40, 40, DECK_Z0, DECK_Z1, 3),        # line sensor crossbar
+        rplate(28, 44, -40, 40, DECK_Z0, DECK_Z1, 3),        # line sensor crossbar
     ]
     walls = prism(outline(), DECK_Z1 - 0.01, WALL_TOP) - prism(outline(WALL_T), DECK_Z0, WALL_TOP + 1)
     solid.append(walls)
     cuts = []
-    for _, sx, sy, yaw in TOF:
-        pad, cut = tof_pad(sx, sy, yaw)
+    for _, sx, sy, yaw, kind in TOF:
+        pad, cut = tof_pad(sx, sy, yaw, kind)
         solid.append(pad)
         cuts.append(cut)
-    for _, sx, sy, yaw in TOF:                       # keep every module and its beam clear of the other pads
+    for _, sx, sy, yaw, kind in TOF:                 # keep every module and its beam clear of the other pads
         d, t = frame(yaw)
+        pw, ph = TOF_SPECS[kind]['pcb']
         c = np.array([sx, sy, TOF_Z]) - d * TOF_MOD_T
-        cuts.append(hull([c + d * a + t * u + np.array([0, 0, v]) for a in (0, 40) for u in (-5.6, 5.6) for v in (-12.8, 12.8)]))
+        cuts.append(hull([c + d * a + t * u + np.array([0, 0, v])
+                          for a in (0, 40) for u in (-pw / 2 - 0.25, pw / 2 + 0.25) for v in (-ph / 2 - 0.25, ph / 2 + 0.25)]))
     # lugs for the electronics deck: outside the side walls, 45 deg underside
     for lx in LUG_X:
         for s in (1, -1):
@@ -210,9 +247,10 @@ def make_base(layout='A'):
     # motor cradles and caster: countersunk from inside, nuts underneath
     for x, y in CRADLE_HOLES + CASTER_HOLES:
         cuts.append(csk(x, y, DECK_Z1))
-    # line sensor board: M3 slots in the crossbar
+    # line sensor board: M3 slots at x = 31.4 (spacing 30..45 mm, nominal 37 mm) + 11-pin wire pass-through
     for s in (1, -1):
-        cuts.append(slot(37, s * 26.5, 37, s * 36, DECK_Z0 - 1, DECK_Z1 + 1, M3 / 2))
+        cuts.append(slot(LINE_HOLE_X, s * 15.0, LINE_HOLE_X, s * 22.5, DECK_Z0 - 1, DECK_Z1 + 1, M3 / 2))
+    cuts.append(box(27.5, 30.8, -13.5, 13.5, DECK_Z0 - 1, DECK_Z1 + 1))
     # motor cables, beside the battery
     for s in (1, -1):
         y0, y1 = sorted((s * 22, s * 30))
@@ -226,15 +264,15 @@ def make_base(layout='A'):
 
 # ------------------------------------------------------------------ motor cradle
 def make_cradle():
-    """In robot coordinates for the left motor (y > 0)."""
+    """In robot coordinates for the left motor (y > 0), with generous walls around M3 nut traps."""
     y0, y1 = CRADLE_Y
     yh = (y0 + y1) / 2
     zb = AXLE_Z - MOTOR_H / 2 - 2.8
-    body = box(AXLE_X - 14, AXLE_X + 14, y0, y1, zb, DECK_Z0)
-    nuts = [nut_trap(AXLE_X + sx, yh, zb - 0.01, 2.6) for sx in (-10, 10)]
+    body = box(AXLE_X - 16, AXLE_X + 16, y0, y1, zb, DECK_Z0)
+    nuts = [nut_trap(AXLE_X + sx, yh, zb - 0.01, 2.7) for sx in (-11.2, 11.2)]
     channel = box(AXLE_X - MOTOR_W / 2 - 0.15, AXLE_X + MOTOR_W / 2 + 0.15, y0 - 1, y1 + 1,
                   AXLE_Z - MOTOR_H / 2 - 0.1, DECK_Z0 + 1)
-    holes = [cyl(AXLE_X + sx, yh, zb - 1, DECK_Z0 + 1, M3 / 2) for sx in (-10, 10)]
+    holes = [cyl(AXLE_X + sx, yh, zb - 1, DECK_Z0 + 1, M3 / 2) for sx in (-11.2, 11.2)]
     return body - union([channel] + holes + nuts)
 
 
@@ -246,7 +284,7 @@ def make_caster():
     z_bot = zc - math.sqrt(r_cav ** 2 - r_open ** 2)
     fl_z0 = DECK_Z0 - 4
     body = union([cyl(CASTER_X, 0, z_bot, DECK_Z0, 9.0),
-                  rplate(CASTER_X - 7, CASTER_X + 7, -15, 15, fl_z0, DECK_Z0, 3)])
+                  rplate(CASTER_X - 7, CASTER_X + 7, -18.5, 18.5, fl_z0, DECK_Z0, 3)])
     cuts = [M.sphere(r_cav, 64).translate([CASTER_X, 0, zc]),
             cyl(CASTER_X, 0, z_bot - 1, zc, r_open)]
     for a in (0, 90):                  # 4 flex slits so the ball snaps in
@@ -254,7 +292,7 @@ def make_caster():
         cuts.append(sl.translate([CASTER_X, 0, 0]))
     for x, y in CASTER_HOLES:
         cuts.append(cyl(x, y, fl_z0 - 1, DECK_Z0 + 1, M3 / 2))
-        cuts.append(nut_trap(x, y, fl_z0 - 0.01, 2.6))
+        cuts.append(nut_trap(x, y, fl_z0 - 0.01, 2.7))
     return body - union(cuts)
 
 
@@ -269,7 +307,7 @@ def make_deck2(layout='A'):
     from layouts import deck_cuts
     z0, z1 = WALL_TOP, WALL_TOP + TOP_T
     solid = deck_outline(z0, z1)
-    cuts = [cyl(x, y, z0 - 1, z1 + 1, M3 / 2) for x, y in CAM_TOWER_HOLES + MAST_HOLES]
+    cuts = [cyl(x, y, z0 - 1, z1 + 1, M3 / 2) for x, y in CAM_TOWER_HOLES + CAM_PIVOT_HOLES + MAST_HOLES]
     for lx in LUG_X:
         for s in (1, -1):
             cuts.append(cyl(lx, s * LUG_Y, z0 - 1, z1 + 1, M3 / 2))
@@ -280,6 +318,54 @@ def make_deck2(layout='A'):
         cuts.append(slot(0, s * 48, 8, s * 48, z0 - 1, z1 + 1, 3))
     cuts += deck_cuts(layout)
     return solid - union(cuts)
+
+
+def tof_module(sx, sy, yaw, kind='vl53v2'):
+    """Exact PCB + VL53L0X chip solid for a CJVL53L0XV2 (purple) or GY-530 (blue) module."""
+    d, t = frame(yaw)
+    c = np.array([sx, sy, TOF_Z]) - d * TOF_MOD_T
+    spec = TOF_SPECS[kind]
+    if kind == 'vl53v2':
+        # Center rectangular PCB (11.7 x 15.7) + 2 rounded mounting ears (5.0 mm wide, span 25.0 mm)
+        body = hull([c + t * u + np.array([0, 0, v]) + d * th
+                     for u in (-11.7 / 2, 11.7 / 2) for v in (-15.7 / 2, 15.7 / 2) for th in (0, 1.6)])
+        ears = []
+        for s in (1, -1):
+            ears.append(M.batch_hull([
+                cyl_axis(c + np.array([0, 0, s * 9.85]), d, 2.5, 1.6, 20),
+                hull([c + t * u + np.array([0, 0, v]) + d * th
+                      for u in (-2.5, 2.5) for v in (s * 7.5, s * 9.85) for th in (0, 1.6)]),
+            ]))
+        pcb = union([body] + ears)
+        # VL53L0X laser sensor chip on front face (offset 1.5 mm toward +u from center)
+        chip = hull([c + t * u + np.array([0, 0, v]) + d * th
+                     for u in (1.5 - 1.2, 1.5 + 1.2) for v in (-2.2, 2.2) for th in (1.6, 2.6)])
+    else:
+        # Compact GY-530 blue PCB (10.5 x 13.3 x 1.6 mm), single 3.0 mm hole
+        pcb = hull([c + t * u + np.array([0, 0, v]) + d * th
+                    for u in (-10.5 / 2, 10.5 / 2) for v in (-13.3 / 2, 13.3 / 2) for th in (0, 1.6)])
+        # VL53L0X optical package is shifted slightly away from the corner mounting hole
+        vz = (-3.2, 1.2) if kind == 'gy530' else (-1.2, 3.2)
+        chip = hull([c + t * u + np.array([0, 0, v]) + d * th
+                     for u in (-1.2, 1.2) for v in vz for th in (1.6, 2.6)])
+    holes = [cyl_axis(c - d * 0.5 + t * u + np.array([0, 0, dz]), d, 1.6, 2.6, 16)
+             for u, dz in spec['holes']]
+    return (pcb - union(holes)), chip
+
+
+def line_sensor_module():
+    """Exact 8-bit red line hunting sensor (Tronic.lk MD0167, 66 x 16 mm, 2 x M3 holes at 37 mm)."""
+    pcb = box(LINE_X0, LINE_X1, -LINE_HALF_Y, LINE_HALF_Y, LINE_Z0, LINE_Z0 + LINE_T)
+    holes = [cyl(LINE_HOLE_X, s * LINE_HOLE_Y, LINE_Z0 - 1, LINE_Z0 + LINE_T + 1, 1.6, 16) for s in (1, -1)]
+    pcb = pcb - union(holes)
+    # 8 IR emitter/phototransistor pairs along front underside (x = 41.3, 8.0 mm pitch, z = 6.5..9.0)
+    sensors = [box(39.5, 43.0, y - 2.2, y + 2.2, LINE_Z0 - 2.5, LINE_Z0)
+               for y in np.linspace(-28.0, 28.0, 8)]
+    # 11-pin header along rear top edge (x = 29.3, 2.54 mm pitch)
+    hdr = box(28.0, 30.6, -13.97, 13.97, LINE_Z0 + LINE_T, LINE_Z0 + LINE_T + 2.5)
+    pins = [box(29.0, 29.64, y - 0.32, y + 0.32, LINE_Z0 + LINE_T, LINE_Z0 + LINE_T + 8.5)
+            for y in np.linspace(-12.7, 12.7, 11)]
+    return pcb, union(sensors + [hdr]), union(pins)
 
 
 # ------------------------------------------------------------------ bought parts (preview / fit checks)
@@ -293,12 +379,11 @@ def bought_parts():
         parts.append((f'motor {side}', box(AXLE_X - MOTOR_W / 2, AXLE_X + MOTOR_W / 2, y0, y1,
                                             AXLE_Z - MOTOR_H / 2, AXLE_Z + MOTOR_H / 2)))
     parts.append(('caster ball', M.sphere(BALL_D / 2, 32).translate([CASTER_X, 0, BALL_D / 2])))
-    for name, sx, sy, yaw in TOF:                   # module boards, 10.7 x 25 mm, standing up
-        d, t = frame(yaw)
-        c = np.array([sx, sy, TOF_Z]) - d * TOF_MOD_T
-        parts.append((f'ToF {name}', hull([c + t * u + np.array([0, 0, v]) + d * th
-                                           for u in (-5.35, 5.35) for v in (-12.5, 12.5) for th in (0, 1.6)])))
-    parts.append(('line sensor board', box(30, 44, -37.5, 37.5, 9, 10.6)))
+    for name, sx, sy, yaw, kind in TOF:
+        pcb, chip = tof_module(sx, sy, yaw, kind)
+        parts.append((f'ToF {name}', union([pcb, chip])))
+    l_pcb, l_sens, l_pins = line_sensor_module()
+    parts.append(('line sensor board', union([l_pcb, l_sens, l_pins])))
     return parts
 
 

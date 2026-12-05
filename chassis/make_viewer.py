@@ -17,10 +17,12 @@ import numpy as np
 
 import make_camera as cam
 import make_claw as claw
-from fasteners import Kit, screw, nut, standoff
+from fasteners import Kit, screw, nut, standoff, washer
 from layouts import LAYOUTS, ITEMS, layout_parts, layout_fasteners
 from make_chassis import (OUT, make_base, make_deck2, make_cradle, make_caster, bought_parts, frame,
-                          WALL_TOP, TOP_T, TOF, TOF_Z, TOF_MOD_T, TOF_PAD, TOF_HOLES, DECK_Z0, DECK_Z1,
+                          tof_module, line_sensor_module,
+                          WALL_TOP, TOP_T, TOF, TOF_SPECS, TOF_Z, TOF_MOD_T, DECK_Z0, DECK_Z1,
+                          LINE_HOLE_X, LINE_HOLE_Y, LINE_Z0, LINE_T,
                           LUG_X, LUG_Y, CRADLE_HOLES, CASTER_HOLES, MAST_HOLES, AXLE_Z, MOTOR_H)
 
 ROOT = OUT.parent
@@ -40,6 +42,8 @@ def arena():
     """Every Box / Cylinder Solid of the official arena, obstacles and pieces (mm)."""
     out = []
     for f in ARENA_FILES:
+        if not f.exists():
+            continue
         for chunk in f.read_text(encoding='utf-8').split('Solid {')[1:]:
             chunk = chunk.split('boundingObject')[0]
             t = re.search(r'translation\s+' + r'\s+'.join([NUM] * 3), chunk)
@@ -58,6 +62,12 @@ def arena():
             else:
                 continue
             out.append(item)
+    if not out:
+        existing = OUT / 'robot_assembly.html'
+        if existing.exists():
+            m = re.search(r'const ARENA = (\[.*?\]);', existing.read_text(encoding='utf-8'))
+            if m:
+                out = json.loads(m.group(1))
     return out
 
 
@@ -77,7 +87,7 @@ def explode(name):
         'motor cradle': (0, 35 * side, -35), 'motor': (0, 35 * side, -35), 'wheel': (0, 80 * side, -35),
         'caster': (0, 0, -45), 'caster ball': (0, 0, -75), 'line sensor board': (45, 0, -30),
         'lift mast': (25, 40 * side, DECK_UP), 'lift spacer': (25, 55 * side, DECK_UP + 15), 'lift servo (MG90S)': (25, 80, DECK_UP),
-        'camera tower': (40, -25, DECK_UP), 'camera tilt servo (SG90)': (40, -60, DECK_UP),
+        'camera tower': (40, -25, DECK_UP), 'camera pivot': (40, 25, DECK_UP), 'camera tilt servo (SG90)': (40, -60, DECK_UP),
         'camera': (95, 0, DECK_UP + 10),
         'claw carriage': (90, 0, DECK_UP + 30), 'finger': (120, 40 * side, DECK_UP + 30),
         'finger servo': (90, 25 * side, DECK_UP + 75), 'lift link': (55, 75 * side, DECK_UP + 15),
@@ -128,18 +138,26 @@ def chassis_fasteners(kit):
     xc = claw.PIV_X - claw.SV_SHAFT + claw.SV_L / 2
     for d in (-claw.SV_TAB_HOLES / 2, claw.SV_TAB_HOLES / 2):
         kit.add('lift servo (MG90S)', 'M2 x 8 mm self-tapping screw (servo bag)', screw((xc + d, claw.MAST_Y[0], claw.PIV_Z), (0, 1, 0), 'M2', 8))
-    # VL53L0X modules: 2 x M2 through the module into the pad, nut behind
-    for name, sx, sy, yaw in TOF:
+    # VL53L0X modules: all M3 from tronic.lk (M3x8 for CJVL53L0XV2; M3x10 + 1 mm nylon washer for GY-530)
+    for name, sx, sy, yaw, kind in TOF:
         d, t = frame(yaw)
+        spec = TOF_SPECS[kind]
+        th = spec['pad'][2]
+        sz = spec['screw']
+        slen = spec['length']
+        wt = spec['washer']
         c = np.array([sx, sy, TOF_Z]) - d * TOF_MOD_T
-        for dz in (-TOF_HOLES / 2, TOF_HOLES / 2):
-            kit.add(f'ToF {name}', 'M2 x 8 mm screw', screw(c + d * 1.6 + np.array([0, 0, dz]), -d, 'M2', 8))
-            kit.add(f'ToF {name}', 'M2 nut', nut(c - d * TOF_PAD[2] + np.array([0, 0, dz]), -d, 'M2'))
-    # line sensor board on 2 standoffs under the crossbar
+        for u, dz in spec['holes']:
+            p = c + t * u + np.array([0, 0, dz])
+            if wt > 0:
+                kit.add(f'ToF {name}', 'M3 nylon flat washer (1 mm)', washer(p + d * 1.6, d, 'M3', wt, od=4.8))
+            kit.add(f'ToF {name}', f'{sz} x {slen} mm screw', screw(p + d * (1.6 + wt), -d, sz, slen))
+            kit.add(f'ToF {name}', f'{sz} nut', nut(p - d * th, -d, sz))
+    # 8-bit red line sensor board on 2 x M3x15 standoffs (tronic.lk) at (31.4, +-18.5) under crossbar
     for s in (1, -1):
-        kit.add('line sensor board', 'M3 x 14 mm standoff (female-female)', standoff(37, s * 31, 10.6, DECK_Z0))
-        kit.add('line sensor board', 'M3 x 6 mm screw', screw((37, s * 31, 9.0), (0, 0, 1), 'M3', 6))
-        kit.add('line sensor board', 'M3 x 6 mm screw', screw((37, s * 31, DECK_Z1), (0, 0, -1), 'M3', 6))
+        kit.add('line sensor board', 'M3 x 15 mm standoff (female-female)', standoff(LINE_HOLE_X, s * LINE_HOLE_Y, LINE_Z0 + LINE_T, DECK_Z0))
+        kit.add('line sensor board', 'M3 x 6 mm screw', screw((LINE_HOLE_X, s * LINE_HOLE_Y, LINE_Z0), (0, 0, 1), 'M3', 6))
+        kit.add('line sensor board', 'M3 x 6 mm screw', screw((LINE_HOLE_X, s * LINE_HOLE_Y, DECK_Z1), (0, 0, -1), 'M3', 6))
 
 
 def carriage_fasteners():
@@ -153,13 +171,14 @@ def carriage_fasteners():
             out.append(('M2 x 8 mm self-tapping screw (servo bag)', screw((hx, s * (tab_y + d), pz), (0, 0, -1), 'M2', 8)))
         for dz in (0, claw.LINK_H):
             p = (claw.C_OFF[0], s * claw.LINK_Y[1], claw.C_OFF[1] + dz)
-            out.append(('M3 x 10 mm screw', screw(p, (0, -s, 0), 'M3', 10)))
+            out.append(('M3 x 12 mm screw', screw(p, (0, -s, 0), 'M3', 12)))
             out.append(('M3 nyloc nut', nut((claw.C_OFF[0], s * claw.FRAME_Y[0], claw.C_OFF[1] + dz), (0, -s, 0), nyloc=True)))
     return out
 
 
 BOUGHT_COMMON = [('N20 6 V gear motor with encoder', 2), ('40 mm wheel', 2), ('1/2" steel ball (caster)', 1),
-                 ('VL53L0X ToF module', 8), ('8-channel IR line sensor board', 1), ('MG90S servo (claw lift)', 1),
+                 ('GY-VL53L0XV2 ToF module (purple)', 5), ('GY-530 VL53L0X ToF module (blue)', 3),
+                 ('8-bit IR line hunting sensor (red)', 1), ('MG90S servo (claw lift)', 1),
                  ('SG90 servo (fingers)', 2), ('SG90 servo, standard 180 deg (camera tilt)', 1),
                  ('ESP32-CAM with OV3660', 1), ('2 x 18650 cells', 1), ('power switch + DC jack', 1)]
 
@@ -173,14 +192,27 @@ def main():
     cradle = make_cradle()
     spacer = claw.make_spacer()
     for n, m in (('motor cradle L', cradle), ('motor cradle R', cradle.mirror([0, 1, 0])), ('caster', make_caster()),
-                 ('lift mast L', claw.make_mast(1)), ('lift mast R', claw.make_mast(-1)), ('camera tower', cam.make_tower())):
+                 ('lift mast L', claw.make_mast(1)), ('lift mast R', claw.make_mast(-1)),
+                 ('camera tower', cam.make_tower()), ('camera pivot', cam.make_pivot())):
         parts.append(part(n, m, PRINTED, kind='printed'))
     for s, dz in ((1, claw.LINK_H), (-1, claw.LINK_H), (-1, 0.0)):        # spacers on the 3 bolted mast pivots
         sp = spacer.rotate([-90 if s > 0 else 90, 0, 0]).translate([claw.PIV_X, s * claw.MAST_Y[1], claw.PIV_Z + dz])
         parts.append(part(f'lift spacer {"L" if s > 0 else "R"}', sp, PRINTED, kind='printed'))
 
     for n, m in bought_parts():
-        parts.append(part(n, m, '#222222' if n.startswith('wheel') else '#2e7d4f' if 'board' in n or 'ToF' in n else BOUGHT))
+        if n.startswith('ToF ') or n == 'line sensor board':
+            continue
+        parts.append(part(n, m, '#222222' if n.startswith('wheel') else BOUGHT))
+    for name, sx, sy, yaw, kind in TOF:
+        pcb, chip = tof_module(sx, sy, yaw, kind)
+        col = '#6a2c70' if kind == 'vl53v2' else '#1b6ca8'
+        label = 'CJVL53L0XV2' if kind == 'vl53v2' else 'GY-530'
+        parts.append(part(f'ToF {name} ({label})', pcb, col, ex=explode(f'ToF {name}')))
+        parts.append(part(f'ToF {name} (chip)', chip, '#1a1a1a', ex=explode(f'ToF {name}')))
+    l_pcb, l_sens, l_pins = line_sensor_module()
+    parts.append(part('line sensor board (red PCB)', l_pcb, '#c02820', ex=explode('line sensor board')))
+    parts.append(part('line sensor board (IR + header)', l_sens, '#1c1c1c', ex=explode('line sensor board')))
+    parts.append(part('line sensor board (pins)', l_pins, '#d9b44a', ex=explode('line sensor board')))
     parts.append(part('lift servo (MG90S)', claw.lift_servo(), '#3a3a3a'))
     parts.append(part('camera tilt servo (SG90)', cam.tilt_servo(), '#3a3f48'))
 
@@ -240,7 +272,7 @@ def main():
             printed=[f'base_{L}.stl', f'electronics_deck_{L}.stl', 'motor_cradle.stl × 2', 'caster.stl',
                      'lift_mast_left.stl, lift_mast_right.stl', 'lift_link.stl × 3, lift_link_servo.stl',
                      'lift_spacer.stl × 3', 'claw_carriage.stl', 'claw_finger_left.stl, claw_finger_right.stl',
-                     'camera_tower.stl', 'camera_pocket.stl', 'camera_cover.stl'],
+                     'camera_tower.stl', 'camera_pivot.stl', 'camera_pocket.stl', 'camera_cover.stl'],
             electronics=[f'{n} × {q}' if q > 1 else n for n, q in BOUGHT_COMMON]
                         + [name for name, *_ in ITEMS[L]],
             fasteners=[f'{label} × {n}' for label, n in sorted(counts.items())],

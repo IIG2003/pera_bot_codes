@@ -24,7 +24,7 @@ import numpy as np
 
 from make_chassis import (M, OUT, box, cyl, cyl_axis, hull, union, stl, nut_trap, to_bed,
                           WALL_TOP, TOP_T, M3, M2_TAP, CAM_AXIS_X as AX, CAM_AXIS_Z as AZ, CAM_Y,
-                          CAM_TOWER_HOLES)
+                          CAM_TOWER_HOLES, CAM_PIVOT_HOLES)
 from make_claw import SV_L, SV_W, SV_H, SV_SHAFT, SV_TAB_HOLES, SV_TAB_TOP
 
 # ------------------------------------------------------------------ dimensions
@@ -46,10 +46,12 @@ ROWS_Z = (-22.86 / 2, 22.86 / 2)   # header rows
 PIN_Y = [CAM_Y + ESP_L / 2 - (2.77 + k * 2.54) for k in range(8)]
 
 GAP = 0.3                          # board to pocket
-END_T = 4.0                        # end walls: M2 cover-screw bosses; the right one is the horn plate
+END_T = 4.0                        # right end wall (horn plate + M2 cover screw)
+END_T_L = 3.2                      # left end wall (M2 cover screw + coaxial pivot pin)
 SIDE_T = 2.0
 Y_IN = (CAM_Y - ESP_L / 2 - GAP, CAM_Y + ESP_L / 2 + GAP)
-Y_OUT = (Y_IN[0] - END_T, Y_IN[1] + END_T)
+Y_OUT = (Y_IN[0] - END_T, Y_IN[1] + END_T_L)
+COVER_SCREW_Y = (Y_IN[0] - END_T / 2, Y_IN[1] + END_T_L / 2)
 Z_IN = ESP_W / 2 + GAP
 Z_OUT = Z_IN + SIDE_T
 BACK_X = (-6.0, -4.0)              # back plate, behind the ESP32-S shield only
@@ -63,7 +65,12 @@ MOUNT_T = 3.5                      # tower plate
 TAB_Y1 = SHAFT_Y - SV_TAB_TOP
 MOUNT_Y = (TAB_Y1 - TAB_T - MOUNT_T, TAB_Y1 - TAB_T)
 SV_Z = (AZ - SV_SHAFT, AZ - SV_SHAFT + SV_L)    # servo body standing up, shaft at its lower end
-FOOT = (20.0, 43.0, MOUNT_Y[0], -19.0, 5.0)     # x0, x1, y0, y1, thickness
+FOOT = (15.0, 43.5, MOUNT_Y[0], -20.0, 5.0)     # x0, x1, y0, y1, thickness (wide for comfy M3 nut traps)
+PIVOT_GAP = 0.45                                # running clearance between pocket left face and pivot support
+PIVOT_T = 2.8                                   # left pivot support upright plate thickness
+PIVOT_Y = (Y_OUT[1] + PIVOT_GAP, Y_OUT[1] + PIVOT_GAP + PIVOT_T)
+PIVOT_PIN_R, PIVOT_BORE_R = 3.0, 3.25           # 6.0 mm printed trunnion pin in 6.5 mm bore
+PIVOT_FOOT = (15.0, 43.5, PIVOT_Y[0], 40.7, 5.0)
 
 
 # ------------------------------------------------------------------ ESP32-CAM model (cradle frame)
@@ -101,13 +108,16 @@ def make_pocket():
              box(BACK_X[0], COVER_X[0], Y_IN[0], Y_IN[1], -Z_OUT, -Z_IN) for s in (1, -1)]
     ends = [box(BACK_X[0], COVER_X[0], Y_OUT[0], Y_IN[0], -Z_OUT, Z_OUT),        # right end: horn plate
             box(-3.0, COVER_X[0], Y_IN[1], Y_OUT[1], -Z_OUT, Z_OUT)]             # left end
-    back = box(BACK_X[0], BACK_X[1], Y_IN[0], PIN_Y[0] - 3.0, -Z_IN, Z_IN)       # behind the ESP32-S shield
+    back = box(BACK_X[0], BACK_X[1], Y_IN[0], min(PIN_Y) - 3.0, -Z_IN, Z_IN)     # behind the ESP32-S shield, clear of pins
     ledge = box(-2.0, -ESP_T / 2, PIN_Y[0] + 1.5, Y_IN[1], -9, 9)                # holds the board's left end
     lug = M.batch_hull([cyl_axis([0, Y_OUT[0], 0], [0, 1, 0], 5.5, END_T),
                         cyl_axis([-HORN_ARM, Y_OUT[0], 0], [0, 1, 0], 3.5, END_T)])
+    lug = lug - box(COVER_X[0], 10, Y_OUT[0] - 1, Y_IN[0] + 1, -Z_OUT, Z_OUT)    # flush with front cover face
+    pivot_pin = cyl_axis([0, Y_OUT[1], 0], [0, 1, 0], PIVOT_PIN_R, PIVOT_Y[1] - Y_OUT[1], 32)
+    pivot_collar = cyl_axis([0, Y_OUT[1], 0], [0, 1, 0], 4.2, PIVOT_GAP - 0.05, 32)
     cuts = [cyl_axis([-r, Y_OUT[0] - 1, 0], [0, 1, 0], 0.75, END_T + 2, 12) for r in (7, 10, 13)]   # horn screws
-    cuts += [cyl_axis([COVER_X[0] + 1, y, 0], [-1, 0, 0], M2_TAP / 2, 9, 16) for y in (Y_IN[0] - END_T / 2, Y_IN[1] + END_T / 2)]
-    return union(sides + ends + [back, ledge, lug]) - union(cuts)
+    cuts += [cyl_axis([COVER_X[0] + 1, y, 0], [-1, 0, 0], M2_TAP / 2, 9, 16) for y in COVER_SCREW_Y]
+    return union(sides + ends + [back, ledge, lug, pivot_pin, pivot_collar]) - union(cuts)
 
 
 def make_cover():
@@ -116,7 +126,7 @@ def make_cover():
     ribs = [box(ESP_T / 2, COVER_X[0], y0 + GAP, y0 + 1.4, -12, 12),          # clamp the antenna-end strip
             box(ESP_T / 2, COVER_X[0], y1 - 1.4, y1 - GAP, -9, 9)]            # and the flash-end strip
     window = box(COVER_X[0] - 1, COVER_X[1] + 1, y0 + 1.8, y1 - 1.8, -12, 12)
-    holes = [cyl_axis([COVER_X[1] + 1, y, 0], [-1, 0, 0], 1.15, 4, 16) for y in (Y_IN[0] - END_T / 2, Y_IN[1] + END_T / 2)]
+    holes = [cyl_axis([COVER_X[1] + 1, y, 0], [-1, 0, 0], 1.15, 4, 16) for y in COVER_SCREW_Y]
     return union([plate] + ribs) - union([window] + holes)
 
 
@@ -136,6 +146,28 @@ def make_tower():
     cuts += [cyl_axis([AX, y0 - 1, zc + dz], [0, 1, 0], 0.9, MOUNT_T + 2, 16)
              for dz in (-SV_TAB_HOLES / 2, SV_TAB_HOLES / 2)]
     for x, y in CAM_TOWER_HOLES:
+        cuts.append(cyl(x, y, z0 - 1, z0 + ft + 1, M3 / 2))
+        cuts.append(nut_trap(x, y, z0 + ft - 2.6, 3))             # nut on top, bolt from under the deck
+    return union([plate, foot] + gussets) - union(cuts)
+
+
+def make_pivot():
+    """Left-side coaxial pivot support in robot coordinates: bolts to deck, captures pocket pin."""
+    z0 = WALL_TOP + TOP_T
+    y0, y1 = PIVOT_Y
+    fx0, fx1, fy0, fy1, ft = PIVOT_FOOT
+    plate = M.batch_hull([
+        box(AX - 9.5, AX + 9.5, y0, y1, z0, z0 + ft),
+        cyl_axis([AX, y0, AZ], [0, 1, 0], 6.2, y1 - y0, 32),
+    ])
+    # Stepped foot: y = 29.2..37.7 behind x=29 (clears mast L rear flange at 38.0),
+    # and y = 29.2..40.7 ahead of x=29 (fits into mast L front notch at 41.0 for comfy nut clearance)
+    foot = union([box(fx0, 29.2, fy0, 37.7, z0, z0 + ft),
+                  box(29.0, fx1, fy0, fy1, z0, z0 + ft)])
+    gussets = [hull([(x, y, z) for x in (gx, gx + 3) for y, z in ((y1, z0 + ft), (y1, z0 + 12), (gy, z0 + ft))])
+               for gx, gy in ((AX - 9.5, 37.2), (AX + 6.5, fy1 - 0.5))]
+    cuts = [cyl_axis([AX, y0 - 1, AZ], [0, 1, 0], PIVOT_BORE_R, y1 - y0 + 2, 32)]
+    for x, y in CAM_PIVOT_HOLES:
         cuts.append(cyl(x, y, z0 - 1, z0 + ft + 1, M3 / 2))
         cuts.append(nut_trap(x, y, z0 + ft - 2.6, 3))             # nut on top, bolt from under the deck
     return union([plate, foot] + gussets) - union(cuts)
@@ -183,12 +215,15 @@ def camera_swept():
 
 
 def camera_fasteners(kit):
-    """Tower bolts and servo tab screws (static)."""
+    """Tower bolts, left pivot support bolts and servo tab screws (static)."""
     from fasteners import screw, nut
     z0 = WALL_TOP + TOP_T
     for x, y in CAM_TOWER_HOLES:
         kit.add('camera tower', 'M3 x 10 mm screw', screw((x, y, WALL_TOP), (0, 0, 1), 'M3', 10))
         kit.add('camera tower', 'M3 nut', nut((x, y, z0 + FOOT[4] - 2.4), (0, 0, 1)))
+    for x, y in CAM_PIVOT_HOLES:
+        kit.add('camera pivot', 'M3 x 10 mm screw', screw((x, y, WALL_TOP), (0, 0, 1), 'M3', 10))
+        kit.add('camera pivot', 'M3 nut', nut((x, y, z0 + PIVOT_FOOT[4] - 2.4), (0, 0, 1)))
     zc = sum(SV_Z) / 2
     for dz in (-SV_TAB_HOLES / 2, SV_TAB_HOLES / 2):
         kit.add('camera tilt servo', 'M2 x 8 mm self-tapping screw (servo bag)', screw((AX, TAB_Y1, zc + dz), (0, -1, 0), 'M2', 8))
@@ -197,9 +232,9 @@ def camera_fasteners(kit):
 def tilt_fasteners():
     """Screws that turn with the camera, cradle frame: [(label, solid)]."""
     from fasteners import screw
-    out = [('M2 x 8 mm screw (camera cover)', screw((COVER_X[1], y, 0), (-1, 0, 0), 'M2', 8))
-           for y in (Y_IN[0] - END_T / 2, Y_IN[1] + END_T / 2)]
-    out += [('M2 x 6 mm self-tapping screw (horn)', screw((-r, Y_OUT[0] + END_T, 0), (0, -1, 0), 'M2', 6)) for r in (7, 13)]
+    out = [('M2 x 8 mm self-tapping screw (servo bag)', screw((COVER_X[1], y, 0), (-1, 0, 0), 'M2', 8))
+           for y in COVER_SCREW_Y]
+    out += [('M2 x 6 mm self-tapping screw (servo bag / horn)', screw((-r, Y_OUT[0] - 1.6, 0), (0, 1, 0), 'M2', 6)) for r in (7, 13)]
     return out
 
 
@@ -269,14 +304,23 @@ def view_report(tilt, obstacles, n=(9, 7)):
 def check(layout='A'):
     from make_claw import static_scene, moving_scene, THETA_D, THETA_U, FINGER_OPEN, FINGER_CLOSED
     scene = [(n, m) for n, m in static_scene(layout) if not n.startswith('camera')]
-    tower, servo = make_tower(), tilt_servo()
+    tower, pivot, servo = make_tower(), make_pivot(), tilt_servo()
     probs = []
+    # internal fit check inside the cradle (pocket/cover vs each other and ESP32-CAM + cables)
+    cam_local = [(n, m) for n, m, _ in tilt_parts()] + [('ESP32-CAM cables', esp_cables())]
+    for i, (an, am) in enumerate(cam_local):
+        for bn, bm in cam_local[i + 1:]:
+            if an.startswith('ESP32-CAM') and bn.startswith('ESP32-CAM'):
+                continue
+            v = (am ^ bm).volume()
+            if v > 0.5:
+                probs.append(f'{an} hits {bn}: {v:.1f} mm3')
     for sn, sm in scene:
-        for pn, pm in (('camera tower', tower), ('tilt servo', servo)):
+        for pn, pm in (('camera tower', tower), ('camera pivot', pivot), ('tilt servo', servo)):
             v = (pm ^ sm).volume()
             if v > 0.5:
                 probs.append(f'{pn} hits {sn}: {v:.1f} mm3')
-    others = scene + [('camera tower', tower), ('tilt servo', servo)]
+    others = scene + [('camera tower', tower), ('camera pivot', pivot), ('tilt servo', servo)]
     for t in np.arange(TILT_MIN, TILT_MAX + 0.1, 5.0):
         cam = camera_at(t, cables=True)
         cb = np.array(union([m for _, m in cam]).bounding_box())
@@ -291,7 +335,7 @@ def check(layout='A'):
                 if v > 0.5:
                     probs.append(f'{cn} at {t:.0f} deg hits {sn}: {v:.1f} mm3')
     # the claw moving past the camera, the camera at any tilt
-    fixed = union([tower, servo, camera_swept()])
+    fixed = union([tower, pivot, servo, camera_swept()])
     fb = np.array(fixed.bounding_box())
     worst = {}
     for theta in np.arange(THETA_D, THETA_U + 0.1, 5.0):
@@ -306,13 +350,13 @@ def check(layout='A'):
     probs += [f'claw {mn} hits the camera mount: {v:.1f} mm3 at lift {th:+.0f} deg' for mn, (v, th) in worst.items()]
     print(f'camera fit check, layout {layout} (tilt {TILT_MIN:g}..{TILT_MAX:g} deg with cables, lift -45..+45 deg):',
           'OK' if not probs else '\n  ' + '\n  '.join(probs))
-    return scene, tower, servo
+    return scene, tower, pivot, servo
 
 
-def view_check(scene, tower, servo):
+def view_check(scene, tower, pivot, servo):
     from make_claw import moving_scene, THETA_D, THETA_U
     obst = [m for n, m in scene if 'ToF' in n or n in ('base', 'electronics deck', 'mast L', 'mast R', 'lift servo',
-                                                         'line sensor board', 'wheel L', 'wheel R')] + [tower, servo]
+                                                         'line sensor board', 'wheel L', 'wheel R')] + [tower, pivot, servo]
     for claw, theta in (('raised', THETA_U), ('lowered', THETA_D)):
         obs = obst + [m for _, m in moving_scene(theta)]
         for name, tilt in (('far', TILT_FAR), ('line', TILT_LINE), ('down', 80.0)):
@@ -327,7 +371,8 @@ def view_check(scene, tower, servo):
 def main():
     parts = {'camera_pocket': make_pocket().rotate([90, 0, 0]),     # horn wall on the bed
              'camera_cover': make_cover().rotate([0, -90, 0]),      # front face on the bed
-             'camera_tower': make_tower().rotate([90, 0, 0])}       # servo plate on the bed
+             'camera_tower': make_tower().rotate([90, 0, 0]),       # servo plate on the bed
+             'camera_pivot': make_pivot().rotate([90, 0, 0])}       # pivot plate on the bed
     for k, m in parts.items():
         assert m.status().name == 'NoError' and not m.is_empty(), k
         m = to_bed(m)
@@ -369,7 +414,7 @@ def render():
     printed = {'base', 'electronics deck', 'mast L', 'mast R'}
     robot = [(m, blue if n in printed else grey) for n, m in stat]
     robot += [(m, orange if 'servo' not in n else grey) for n, m in moving_scene(THETA_U)]
-    robot += [(make_tower(), blue), (tilt_servo(), grey)]
+    robot += [(make_tower(), blue), (make_pivot(), blue), (tilt_servo(), grey)]
 
     def cam_items(t):
         return [(m, orange if n.startswith('camera') else (0.15, 0.15, 0.15)) for n, m in camera_at(t)]
@@ -390,7 +435,7 @@ def render():
 
     ax = fig.add_subplot(1, 3, 2, projection='3d')
     clip = box(0, 70, -50, 30, 55, 125)
-    near = [(m ^ clip, col) for m, col in robot[:len(stat)] + robot[-2:]]
+    near = [(m ^ clip, col) for m, col in robot[:len(stat)] + robot[-3:]]
     near = [(m, col) for m, col in near if not m.is_empty()]
     p, c = tris(near + cam_items(TILT_FAR))
     ax.add_collection3d(Poly3DCollection(p, facecolors=c, edgecolor='none'))
