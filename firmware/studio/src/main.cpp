@@ -11,6 +11,7 @@ import perabots.serial_link;
 import perabots.stm32_link;
 import perabots.jpeg;
 import perabots.ui;
+import perabots.diag_monitor;
 
 struct CmdEntry {
     const char *cmd;
@@ -37,6 +38,7 @@ static constexpr CmdEntry kCommands[] = {
     {"mode auto",  "Auto-detect ESP-NOW dongle or wired CAM USB"},
     {"mode espnow","Force wireless ESP-NOW dongle mode (921600 baud)"},
     {"mode usb",   "Force wired ESP32-CAM USB mode (115200 baud)"},
+    {"diag",       "Toggle link diagnostics overlay (also key D)"},
     {"clear",      "Clear console output"},
 };
 
@@ -86,6 +88,12 @@ int main(int argc, char **argv) {
     };
     log_line("PeraBots Studio Console ready - click bar or press '/' to search commands (type 'help').");
 
+    // Link monitor: CSV + 0-FPS drop events with likely cause (overlay: key D / 'diag')
+    perabots::LinkMonitor monitor;
+    monitor.start_logs();
+    bool show_diag = false;
+    log_line("[DIAG] Link log -> " + monitor.log_dir() + "  (press D for diagnostics)");
+
     // Helper: route ESP32 commands directly over ESP-NOW/USB when streaming, else STM32 PD5 -> IO14
     auto send_esp = [&](char c) {
         if (link.streaming() || !stm32.snapshot().connected) link.send_command(c);
@@ -101,6 +109,8 @@ int main(int argc, char **argv) {
 
         if (c == "help") {
             log_line("Commands: tof | tof scan | qtr | ir on/off/toggle | cal | wb | flash [off/low/high] | res 160/240/320 | mode auto/espnow/usb | clear");
+        } else if (c == "diag") {
+            show_diag = !show_diag;
         } else if (c == "clear") {
             console_lines.clear();
         } else if (c == "ir on") {
@@ -211,6 +221,7 @@ int main(int argc, char **argv) {
             }
         } else {
             if (IsKeyPressed(KEY_SLASH)) { console_focused = true; input_buf.clear(); }
+            if (IsKeyPressed(KEY_D)) show_diag = !show_diag;
             if (IsKeyPressed(KEY_F)) { send_esp('F'); log_line("[STM32->ESP32] Flash cycle"); }
             if (IsKeyPressed(KEY_W)) { send_esp('W'); log_line("[STM32->ESP32] WB Calibrate"); }
             if (IsKeyPressed(KEY_I)) {
@@ -223,7 +234,9 @@ int main(int argc, char **argv) {
             if (IsKeyPressed(KEY_THREE)) send_esp('3');
         }
 
+        bool new_packet = false;
         if (auto pkt = link.take_latest_if_newer(last_seq)) {
+            new_packet = true;
             last_seq = pkt->seq;
             meta = pkt->meta;
             if (!pkt->jpeg.empty()) {
@@ -244,6 +257,8 @@ int main(int argc, char **argv) {
                 }
             }
         }
+
+        monitor.update(link, meta, new_packet, log_line);
 
         const bool cam_live = link.streaming();
         const auto ltype    = link.link_type();
@@ -279,6 +294,11 @@ int main(int argc, char **argv) {
             return hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
         };
 
+        const int link_idx  = static_cast<int>(link.mode());
+        const int res_idx   = std::clamp(meta.res_mode, 0, 2);
+        const int flash_idx = std::clamp(meta.flash_level, 0, 2);
+
+        if (!show_diag) {
         // ===== Top-Left Card: Live ESP32-CAM Vision =====
         perabots::ui::draw_card({16, 16, 668, 540});
 
@@ -314,7 +334,6 @@ int main(int argc, char **argv) {
         }
 
         // Link mode dropdown (replaces click-to-lock on the pills)
-        const int link_idx = static_cast<int>(cur_mode);
         perabots::ui::dropdown_header(theme, dd_link, {450, 24, 128, 28}, perabots::ui::icons::kBroadcast,
                                       kLinkShort[link_idx], 13.0f);
 
@@ -389,8 +408,6 @@ int main(int argc, char **argv) {
         DrawRectangleLinesEx(cam_rect, 1.2f, perabots::ui::kBorder);
 
         // Bottom row: Resolution + Flash dropdowns (open upward over the video) + WB calibrate
-        const int res_idx   = std::clamp(meta.res_mode, 0, 2);
-        const int flash_idx = std::clamp(meta.flash_level, 0, 2);
         perabots::ui::dropdown_header(theme, dd_res,   {34, 502, 202, 38}, perabots::ui::icons::kAperture, kResShort[res_idx]);
         perabots::ui::dropdown_header(theme, dd_flash, {249, 502, 202, 38}, perabots::ui::icons::kBolt, kFlashShort[flash_idx]);
         if (perabots::ui::draw_button(theme, {464, 502, 202, 38}, perabots::ui::icons::kPalette,
@@ -525,6 +542,9 @@ int main(int argc, char **argv) {
         perabots::ui::draw_text(theme.mono, vs1, 778, 488, 12.5f, perabots::ui::kText);
         perabots::ui::draw_text(theme.mono, vs2, 778, 510, 12.5f, {250, 204, 21, 255});
 
+        } // !show_diag
+        if (show_diag) monitor.draw(theme, {16, 16, 1148, 540});
+
         // ===== Bottom Full-Width Card: Searchable Interactive Console =====
         perabots::ui::draw_card({16, 570, 1148, 164});
         perabots::ui::draw_icon(theme, perabots::ui::icons::kTerminal, 32, 582, 16, {56, 189, 248, 255});
@@ -588,6 +608,7 @@ int main(int argc, char **argv) {
         }
 
         // Open dropdown lists last so they paint over everything else
+        if (!show_diag) {
         if (const int pick = perabots::ui::dropdown_list(theme, dd_link, kLinkItems, 3, link_idx); pick >= 0) {
             link.set_mode(static_cast<perabots::LinkMode>(pick));
             log_line(std::string("[LINK] Mode -> ") + kLinkItems[pick]);
@@ -599,6 +620,7 @@ int main(int argc, char **argv) {
         if (const int pick = perabots::ui::dropdown_list(theme, dd_flash, kFlashItems, 3, flash_idx); pick >= 0) {
             send_esp(static_cast<char>('4' + pick));
             log_line(std::string("[ESP32] ") + kFlashShort[pick]);
+        }
         }
 
         EndDrawing();

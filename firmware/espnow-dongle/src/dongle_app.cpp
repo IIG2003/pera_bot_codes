@@ -20,6 +20,20 @@ volatile uint32_t g_last_rx_ms      = 0;
 volatile uint32_t g_rx_total        = 0;
 volatile uint32_t g_pair_acks       = 0;
 
+// Diagnostics: printed once per second as "@D{json}\n" between frames (Studio parses it)
+volatile uint32_t g_dg_chunks       = 0; // Video chunks received from the paired cam
+volatile uint32_t g_dg_frames_ok    = 0; // Frames fully reassembled
+volatile uint32_t g_dg_incomplete   = 0; // Frames abandoned with chunks missing (RF loss)
+volatile uint32_t g_dg_busy_drop    = 0; // Complete frames dropped: USB still writing the last one
+volatile uint32_t g_dg_foreign      = 0; // Packets from an unpaired / other MAC
+volatile int      g_dg_rssi         = 0; // dBm of the last packet from the cam
+uint32_t          g_dg_usb_frames   = 0; // Frames written to USB
+uint32_t          g_dg_usb_bytes    = 0;
+uint32_t          g_dg_usb_us_max   = 0; // Longest Serial.write of a frame in the last second
+uint32_t          g_dg_pairs        = 0;
+uint32_t          g_dg_beacons      = 0;
+uint32_t          g_dg_last_ms      = 0;
+
 uint8_t           g_ota_ack_buf[6]  = {};
 volatile bool     g_ota_ack_ready   = false;
 
@@ -57,6 +71,9 @@ void on_espnow_recv(const uint8_t *src_mac, const uint8_t *data, int len) {
 #endif
     if (!data || len < 4 || data[0] != P::kMagic0 || data[1] != P::kMagic1) return;
     g_rx_total++;
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
+    if (info && info->rx_ctrl) g_dg_rssi = info->rx_ctrl->rssi;
+#endif
 
     if (data[2] == P::kPktPairAck && len >= 11 && src_mac) {
         g_pair_acks++;
@@ -69,7 +86,10 @@ void on_espnow_recv(const uint8_t *src_mac, const uint8_t *data, int len) {
         return;
     }
 
-    if (!g_cam_paired || !src_mac || memcmp(g_cam_mac, src_mac, 6) != 0) return;
+    if (!g_cam_paired || !src_mac || memcmp(g_cam_mac, src_mac, 6) != 0) {
+        g_dg_foreign = g_dg_foreign + 1;
+        return;
+    }
     g_last_rx_ms = millis();
 
     if (data[2] == P::kPktOtaAck && len >= 6) {
@@ -93,7 +113,9 @@ void on_espnow_recv(const uint8_t *src_mac, const uint8_t *data, int len) {
     const size_t offset = static_cast<size_t>(idx) * P::kChunkPayload;
     if (offset + plen > P::kMaxFrameBytes) return;
 
+    g_dg_chunks = g_dg_chunks + 1;
     if (!g_cur_active || fid != g_cur_fid || total != g_cur_total) {
+        if (g_cur_active && g_got_count < g_cur_total) g_dg_incomplete = g_dg_incomplete + 1;
         g_cur_active  = true;
         g_cur_fid     = fid;
         g_cur_total   = total;
@@ -112,10 +134,13 @@ void on_espnow_recv(const uint8_t *src_mac, const uint8_t *data, int len) {
 
     if (g_got_count == g_cur_total && g_cur_max_end > 10U) {
         portENTER_CRITICAL_ISR(&g_mux);
+        g_dg_frames_ok = g_dg_frames_ok + 1;
         if (!g_frame_ready) {
             memcpy(g_tx_buf, g_rx_buf, g_cur_max_end);
             g_ready_len   = g_cur_max_end;
             g_frame_ready = true;
+        } else {
+            g_dg_busy_drop = g_dg_busy_drop + 1;
         }
         portEXIT_CRITICAL_ISR(&g_mux);
         g_cur_active = false;
@@ -153,6 +178,7 @@ void loop() {
         memcpy(g_cam_mac, g_pending_mac, 6);
         g_cam_paired = (register_peer(g_cam_mac, true) == ESP_OK);
         g_last_rx_ms = millis();
+        ++g_dg_pairs;
     }
 
     // Beacon only while unpaired/idle so broadcasts never collide with incoming video
@@ -162,6 +188,7 @@ void loop() {
         uint8_t beacon[11] = {P::kMagic0, P::kMagic1, P::kPktBeacon};
         memcpy(beacon + 3, P::kPairToken, 8);
         const esp_err_t rc = esp_now_send(P::kBroadcastMac, beacon, sizeof(beacon));
+        ++g_dg_beacons;
         if (!g_cam_paired) {
             Serial.printf("[DONGLE] beacon rc=%d paired=%d acks=%lu rx=%lu\n",
                           static_cast<int>(rc), g_cam_paired ? 1 : 0,
@@ -229,6 +256,24 @@ void loop() {
         }
     }
 
+    // 1 Hz diagnostics line. Written between frames (same loop), so it never splits a frame.
+    if (now - g_dg_last_ms >= 1000U) {
+        g_dg_last_ms = now;
+        Serial.printf("@D{\"up\":%lu,\"paired\":%d,\"rxage\":%lu,\"rssi\":%d,\"rx\":%lu,\"chunks\":%lu,"
+                      "\"fok\":%lu,\"finc\":%lu,\"fbusy\":%lu,\"foreign\":%lu,\"usbf\":%lu,\"usbb\":%lu,"
+                      "\"usbmax\":%lu,\"pairs\":%lu,\"bcn\":%lu,\"packs\":%lu,\"heap\":%u}\n",
+                      static_cast<unsigned long>(now / 1000U), g_cam_paired ? 1 : 0,
+                      static_cast<unsigned long>(now - g_last_rx_ms), g_dg_rssi,
+                      static_cast<unsigned long>(g_rx_total), static_cast<unsigned long>(g_dg_chunks),
+                      static_cast<unsigned long>(g_dg_frames_ok), static_cast<unsigned long>(g_dg_incomplete),
+                      static_cast<unsigned long>(g_dg_busy_drop), static_cast<unsigned long>(g_dg_foreign),
+                      static_cast<unsigned long>(g_dg_usb_frames), static_cast<unsigned long>(g_dg_usb_bytes),
+                      static_cast<unsigned long>(g_dg_usb_us_max), static_cast<unsigned long>(g_dg_pairs),
+                      static_cast<unsigned long>(g_dg_beacons), static_cast<unsigned long>(g_pair_acks),
+                      static_cast<unsigned>(ESP.getFreeHeap()));
+        g_dg_usb_us_max = 0;
+    }
+
     if (g_ota_ack_ready) {
         uint8_t ack[6];
         portENTER_CRITICAL(&g_mux);
@@ -244,7 +289,14 @@ void loop() {
         n = g_ready_len;
         portEXIT_CRITICAL(&g_mux);
 
-        if (n > 0) Serial.write(g_tx_buf, n);
+        if (n > 0) {
+            const uint32_t t0 = micros();
+            Serial.write(g_tx_buf, n);
+            const uint32_t dt = micros() - t0;
+            if (dt > g_dg_usb_us_max) g_dg_usb_us_max = dt;
+            ++g_dg_usb_frames;
+            g_dg_usb_bytes += n;
+        }
 
         portENTER_CRITICAL(&g_mux);
         g_frame_ready = false;

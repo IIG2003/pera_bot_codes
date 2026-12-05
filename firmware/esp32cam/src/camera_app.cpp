@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include "esp_camera.h"
 #include "img_converters.h"
+#include "esp_system.h"
 
 #include "vision_cv.hpp"
 #include "espnow_ota.hpp"
@@ -77,6 +78,34 @@ static constexpr uint32_t kUsbHoldMs = 4000;
 volatile uint32_t g_usb_hold_until = 0;
 volatile bool     g_usb_hold       = false;
 
+// ---- Diagnostics (sent in every frame's metadata; Studio overlay + CSV log) ----
+volatile uint32_t g_dg_fb_null    = 0; // esp_camera_fb_get() returned NULL (sensor/DMA stall)
+volatile uint32_t g_dg_cam_reinit = 0; // Camera re-inits (stall self-heal + resolution changes)
+volatile uint32_t g_dg_cam_fail   = 0; // esp_camera_init() failures
+volatile uint32_t g_dg_captured   = 0; // Frames captured by the vision task (Core 0)
+volatile uint32_t g_dg_cv_us      = 0; // Last classical-CV time
+uint32_t          g_dg_jpg_us     = 0; // Last JPEG encode time
+uint32_t          g_dg_send_us    = 0; // Previous frame's send time (USB write or ESP-NOW)
+uint32_t          g_dg_jpg_fail   = 0;
+uint32_t          g_dg_frame_seq  = 0; // Frames handed to the output (gaps at Studio = lost)
+const char       *g_dg_rst        = "?";
+
+const char *reset_reason_str() {
+    switch (esp_reset_reason()) {
+        case ESP_RST_POWERON:   return "POWERON";
+        case ESP_RST_EXT:       return "EXT";
+        case ESP_RST_SW:        return "SW";
+        case ESP_RST_PANIC:     return "PANIC";
+        case ESP_RST_INT_WDT:   return "INT_WDT";
+        case ESP_RST_TASK_WDT:  return "TASK_WDT";
+        case ESP_RST_WDT:       return "WDT";
+        case ESP_RST_DEEPSLEEP: return "DEEPSLEEP";
+        case ESP_RST_BROWNOUT:  return "BROWNOUT";
+        case ESP_RST_SDIO:      return "SDIO";
+        default:                return "UNKNOWN";
+    }
+}
+
 bool usb_output_held() {
     return g_usb_hold && static_cast<int32_t>(g_usb_hold_until - millis()) > 0;
 }
@@ -132,7 +161,9 @@ bool init_camera_for_mode(int mode) {
     config.fb_location  = psramFound() ? CAMERA_FB_IN_PSRAM : CAMERA_FB_IN_DRAM;
     config.grab_mode    = (config.fb_count > 1) ? CAMERA_GRAB_LATEST : CAMERA_GRAB_WHEN_EMPTY;
 
+    g_dg_cam_reinit = g_dg_cam_reinit + 1;
     if (esp_camera_init(&config) != ESP_OK) {
+        g_dg_cam_fail = g_dg_cam_fail + 1;
         set_msg("Camera init FAILED!");
         return false;
     }
@@ -154,7 +185,43 @@ bool init_camera_for_mode(int mode) {
 
 void send_studio_frame(const perabots::vision::Result &m,
                        const uint8_t *jpg, size_t jpg_len, const char *msg) {
-    char meta[768];
+    // Diagnostics block (appended to the JSON)
+    char diag[640];
+    {
+        const bool via_espnow =
+#if ENABLE_ESPNOW
+            !usb_output_held() && perabots::wireless::is_paired();
+        const auto ws = perabots::wireless::stats();
+#else
+            false;
+        const perabots::wireless::Stats ws{};
+#endif
+        snprintf(diag, sizeof(diag),
+                 "\"d_up\":%lu,\"d_rst\":\"%s\",\"d_heap\":%u,\"d_heapmin\":%u,\"d_psram\":%u,"
+                 "\"d_fs\":%lu,\"d_cap\":%lu,\"d_fbnull\":%lu,\"d_reinit\":%lu,\"d_camfail\":%lu,"
+                 "\"d_cvus\":%lu,\"d_jpgus\":%lu,\"d_jpgb\":%u,\"d_sendus\":%lu,\"d_jpgfail\":%lu,"
+                 "\"d_out\":\"%s\",\"d_hold\":%s,\"d_paired\":%s,\"d_rssi\":%d,\"d_linkage\":%lu,"
+                 "\"d_fok\":%lu,\"d_ffail\":%lu,\"d_retry\":%lu,\"d_tmo\":%lu,\"d_streak\":%u,"
+                 "\"d_pairs\":%lu,\"d_bcn\":%lu,\"d_cmds\":%lu,\"d_irage\":%lu,\"d_tofage\":%lu",
+                 static_cast<unsigned long>(millis() / 1000UL), g_dg_rst,
+                 static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMinFreeHeap()),
+                 static_cast<unsigned>(ESP.getFreePsram()),
+                 static_cast<unsigned long>(g_dg_frame_seq), static_cast<unsigned long>(g_dg_captured),
+                 static_cast<unsigned long>(g_dg_fb_null), static_cast<unsigned long>(g_dg_cam_reinit),
+                 static_cast<unsigned long>(g_dg_cam_fail), static_cast<unsigned long>(g_dg_cv_us),
+                 static_cast<unsigned long>(g_dg_jpg_us), static_cast<unsigned>(jpg_len),
+                 static_cast<unsigned long>(g_dg_send_us), static_cast<unsigned long>(g_dg_jpg_fail),
+                 via_espnow ? "ESPNOW" : "USB", usb_output_held() ? "true" : "false",
+                 ws.paired ? "true" : "false", ws.rssi, static_cast<unsigned long>(ws.link_age_ms),
+                 static_cast<unsigned long>(ws.frames_ok), static_cast<unsigned long>(ws.frames_fail),
+                 static_cast<unsigned long>(ws.chunk_retries), static_cast<unsigned long>(ws.chunk_timeouts),
+                 static_cast<unsigned>(ws.fail_streak), static_cast<unsigned long>(ws.pair_events),
+                 static_cast<unsigned long>(ws.beacons_rx), static_cast<unsigned long>(ws.cmds_rx),
+                 static_cast<unsigned long>(g_ir_live ? millis() - g_ir_ms : 999999UL),
+                 static_cast<unsigned long>(g_tof_live ? millis() - g_tof_ms : 999999UL));
+    }
+
+    char meta[1408];
     int meta_len = snprintf(
         meta, sizeof(meta),
         "{\"ms\":%lu,\"w\":%d,\"h\":%d,\"rmode\":%d,\"r\":%u,\"g\":%u,\"b\":%u,"
@@ -165,7 +232,7 @@ void send_studio_frame(const perabots::vision::Result &m,
         "\"lerr\":%d,\"lang\":%d,\"pstate\":\"%s\","
         "\"iron\":%d,\"irlive\":%s,\"irpos\":%d,\"ir\":\"%d,%d,%d,%d,%d,%d,%d,%d\","
         "\"toflive\":%s,\"tofmask\":%u,\"tof\":\"%d,%d,%d,%d,%d,%d,%d,%d\","
-        "\"stage\":\"%s\",\"sd\":false,\"flash\":%d,\"dir\":\"\",\"msg\":\"%s\"}",
+        "\"stage\":\"%s\",\"sd\":false,\"flash\":%d,\"dir\":\"\",\"msg\":\"%s\",%s}",
         static_cast<unsigned long>(m.ms), static_cast<int>(m.width), static_cast<int>(m.height),
         g_res_mode, m.avg_r, m.avg_g, m.avg_b, m.avg_h, m.avg_s, m.avg_v,
         m.pct_green, m.pct_yellow, m.pct_red, m.pct_blue,
@@ -182,8 +249,9 @@ void send_studio_frame(const perabots::vision::Result &m,
         (g_tof_live && (millis() - g_tof_ms) < kTelemStaleMs) ? "true" : "false", static_cast<unsigned>(g_tof_mask),
         g_tof_mm[0], g_tof_mm[1], g_tof_mm[2], g_tof_mm[3],
         g_tof_mm[4], g_tof_mm[5], g_tof_mm[6], g_tof_mm[7],
-        m.stage, g_flash_lvl, msg);
+        m.stage, g_flash_lvl, msg, diag);
     if (meta_len < 0) meta_len = 0;
+    if (meta_len >= static_cast<int>(sizeof(meta))) meta_len = static_cast<int>(sizeof(meta)) - 1;
 
     const uint8_t magic[4] = {0xAA, 0x55, 0xFE, 0xED};
     uint8_t hdr[6] = {
@@ -228,6 +296,7 @@ void vision_task_core0(void *) {
 
         camera_fb_t *fb = esp_camera_fb_get();
         if (!fb) {
+            g_dg_fb_null = g_dg_fb_null + 1;
             // Flight-safe camera self-heal: recover automatically if OV3660 DMA stalls!
             if (++null_streak >= 15) {
                 null_streak = 0;
@@ -237,10 +306,13 @@ void vision_task_core0(void *) {
             continue;
         }
         null_streak = 0;
+        g_dg_captured = g_dg_captured + 1;
 
         bool did_wb = false;
+        const uint32_t t_cv = micros();
         const auto r = perabots::vision::run_classical_cv(
             fb->buf, fb->width, fb->height, millis(), g_wb, g_req_wb_cal, did_wb);
+        g_dg_cv_us = micros() - t_cv;
         if (did_wb) set_msg("WB Calibrated!");
 
         // Real-time vision packet to STM32H743 over Serial2 (paused during OTA!)
@@ -319,6 +391,7 @@ void setup() {
     ledcAttach(kFlashPin, 5000, 8);
     apply_flash_level(0);
     set_msg("Classical CV | C++ Ready");
+    g_dg_rst = reset_reason_str();
 
     xTaskCreatePinnedToCore(vision_task_core0, "vision_c0", 8192, nullptr, 2, nullptr, 0);
 }
@@ -401,10 +474,16 @@ void loop() {
     uint8_t *jpg_buf = nullptr;
     size_t   jpg_len = 0;
     const int quality = (res.width >= 320) ? 40 : 48;
+    const uint32_t t_jpg = micros();
     if (!fmt2jpg(g_c1_rgb565, len, res.width, res.height, PIXFORMAT_RGB565, quality, &jpg_buf, &jpg_len)) {
+        ++g_dg_jpg_fail;
         return;
     }
+    g_dg_jpg_us = micros() - t_jpg;
 
+    ++g_dg_frame_seq;
+    const uint32_t t_send = micros();
     send_studio_frame(res, jpg_buf, jpg_len, msg_copy);
+    g_dg_send_us = micros() - t_send;
     free(jpg_buf);
 }

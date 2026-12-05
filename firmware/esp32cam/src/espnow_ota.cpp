@@ -34,6 +34,12 @@ volatile bool         g_tx_ok_ring[8]  = {};
 uint8_t               g_frame_fail_streak = 0; // Whole frames lost in a row (link really down)
 static constexpr uint8_t kMaxFrameFails = 4;
 
+// Diagnostics counters (see Stats in the header)
+uint32_t          g_st_frames_ok = 0, g_st_frames_fail = 0, g_st_retries = 0, g_st_timeouts = 0;
+uint32_t          g_st_pairs = 0;
+volatile uint32_t g_st_beacons = 0, g_st_cmds = 0;
+volatile int      g_st_rssi = 0;
+
 volatile bool     g_ota_active     = false;
 uint32_t          g_ota_last_ms    = 0;
 uint8_t           g_ota_target     = 0;
@@ -84,6 +90,9 @@ void on_recv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
 void on_recv(const uint8_t *src_mac, const uint8_t *data, int len) {
 #endif
     if (!data || len < 4 || data[0] != P::kMagic0 || data[1] != P::kMagic1) return;
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
+    if (info && info->rx_ctrl) g_st_rssi = info->rx_ctrl->rssi;
+#endif
 
     if (data[2] == P::kPktBeacon && len >= 11 && src_mac) {
         if (memcmp(data + 3, P::kPairToken, 8) != 0) return;
@@ -93,11 +102,13 @@ void on_recv(const uint8_t *src_mac, const uint8_t *data, int len) {
         }
         g_send_pair_ack = true;
         g_last_link_ms  = millis();
-        g_frame_fail_streak = 0; // Dongle is alive & asking: try ESP-NOW video again
+        g_frame_fail_streak = 0;
+        g_st_beacons = g_st_beacons + 1; // Dongle is alive & asking: try ESP-NOW video again
     } else if (data[2] == P::kPktCmd) {
         if (!g_paired || !src_mac || memcmp(g_dongle_mac, src_mac, 6) != 0) return;
         g_pending_cmd  = data[3];
         g_last_link_ms = millis();
+        g_st_cmds = g_st_cmds + 1;
     } else if (data[2] == P::kPktOtaReq && len <= static_cast<int>(sizeof(g_ota_rx_buf))) {
         if (!g_paired || !src_mac || memcmp(g_dongle_mac, src_mac, 6) != 0) return;
         g_last_link_ms = millis();
@@ -272,6 +283,22 @@ bool is_paired() {
            (millis() - g_last_link_ms) < 5000U;
 }
 
+Stats stats() {
+    Stats s;
+    s.frames_ok      = g_st_frames_ok;
+    s.frames_fail    = g_st_frames_fail;
+    s.chunk_retries  = g_st_retries;
+    s.chunk_timeouts = g_st_timeouts;
+    s.pair_events    = g_st_pairs;
+    s.beacons_rx     = g_st_beacons;
+    s.cmds_rx        = g_st_cmds;
+    s.rssi           = g_st_rssi;
+    s.link_age_ms    = millis() - g_last_link_ms;
+    s.fail_streak    = g_frame_fail_streak;
+    s.paired         = g_paired;
+    return s;
+}
+
 bool ota_active() {
     return g_ota_active;
 }
@@ -282,6 +309,7 @@ char poll() {
         memcpy(g_dongle_mac, g_pending_mac, 6);
         register_peer(g_dongle_mac, true);
         g_paired = true;
+        ++g_st_pairs;
     }
     if (g_send_pair_ack) {
         g_send_pair_ack = false;
@@ -348,6 +376,7 @@ bool send_frame(const uint8_t *magic, const uint8_t *hdr,
 
         bool sent = false;
         for (int retry = 0; retry < 3 && !sent; ++retry) {
+            if (retry > 0) ++g_st_retries;
             const uint32_t my_seq = tx(g_dongle_mac, pkt, 8 + plen);
             if (my_seq == 0) {
                 delay(1);
@@ -359,18 +388,21 @@ bool send_frame(const uint8_t *magic, const uint8_t *hdr,
                    (micros() - t0) < 8000U) {
                 delayMicroseconds(50);
             }
+            if (!done) ++g_st_timeouts;
             if (done && g_tx_ok_ring[my_seq & 7U]) sent = true;
         }
         if (!sent) {
             // is_paired() turns false after a few lost frames, so camera_app falls back to USB
             // instead of silently dropping every frame for 5 s; a dongle beacon re-arms ESP-NOW.
             if (g_frame_fail_streak < 255) ++g_frame_fail_streak;
+            ++g_st_frames_fail;
             return false;
         }
     }
 
     g_frame_fail_streak = 0;
     g_last_link_ms = millis();
+    ++g_st_frames_ok;
     return true;
 }
 

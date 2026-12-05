@@ -11,6 +11,50 @@ export namespace perabots {
 
 inline constexpr std::array<uint8_t, 4> kFrameMagic{0xAA, 0x55, 0xFE, 0xED};
 
+// ESP32-CAM self-diagnostics (the "d_*" fields of every frame's metadata)
+struct CamDiag {
+    bool     valid = false;
+    uint32_t up_s = 0;            // Uptime; going DOWN between frames = the camera rebooted
+    std::string reset_reason;     // POWERON / BROWNOUT / PANIC / TASK_WDT ...
+    uint32_t heap = 0, heap_min = 0, psram = 0;
+    uint32_t frame_seq = 0;       // Frames handed to the output (gaps = frames lost on the way)
+    uint32_t captured = 0;        // Frames captured by the sensor task
+    uint32_t fb_null = 0;         // Sensor returned no frame (OV3660 DMA stall)
+    uint32_t cam_reinit = 0, cam_fail = 0;
+    uint32_t cv_us = 0, jpg_us = 0, jpg_bytes = 0, send_us = 0, jpg_fail = 0;
+    std::string out;              // "ESPNOW" / "USB"
+    bool     usb_hold = false, paired = false;
+    int      rssi = 0;            // dBm of the last packet the cam heard from the dongle
+    uint32_t link_age_ms = 0;
+    uint32_t frames_ok = 0, frames_fail = 0, chunk_retries = 0, chunk_timeouts = 0;
+    uint32_t fail_streak = 0, pair_events = 0, beacons_rx = 0, cmds_rx = 0;
+    uint32_t ir_age_ms = 0, tof_age_ms = 0;
+};
+
+// ESP32U dongle 1 Hz status line ("@D{...}")
+struct DongleDiag {
+    bool     valid = false;
+    uint32_t up_s = 0;
+    bool     paired = false;
+    uint32_t rx_age_ms = 0;       // Since the last packet from the paired cam
+    int      rssi = 0;
+    uint32_t rx = 0, chunks = 0, frames_ok = 0, frames_incomplete = 0, frames_busy = 0, foreign = 0;
+    uint32_t usb_frames = 0, usb_bytes = 0, usb_write_max_us = 0;
+    uint32_t pairs = 0, beacons = 0, pair_acks = 0, heap = 0;
+};
+
+// Host-side (Studio) link statistics
+struct HostDiag {
+    uint64_t bytes_rx = 0;        // Raw bytes read from the serial port
+    uint64_t frames = 0;          // Frames parsed
+    uint64_t resync_bytes = 0;    // Bytes discarded while hunting for a frame header
+    uint64_t bad_headers = 0;     // Headers with impossible lengths
+    uint64_t reconnects = 0;      // Port (re)opens
+    double   last_frame_age_s = 0;
+    double   dongle_diag_age_s = 1e9;
+    double   max_gap_s = 0;       // Longest gap between frames in the last second
+};
+
 struct MaturityMeta {
     uint64_t ms = 0;
     int width = 0;
@@ -46,6 +90,7 @@ struct MaturityMeta {
     std::string stage = "WAITING";
     std::string sd_dir;
     std::string msg = "Waiting for ESP32-CAM on USB...";
+    CamDiag diag;
 };
 
 struct CameraPacket {

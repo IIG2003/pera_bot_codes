@@ -105,6 +105,20 @@ public:
     bool usb_error() const { return usb_error_.load(std::memory_order_relaxed); }
     LinkType link_type() const { return static_cast<LinkType>(link_type_.load(std::memory_order_relaxed)); }
 
+    DongleDiag dongle_diag() const {
+        std::scoped_lock lk(mtx_);
+        return dongle_;
+    }
+
+    HostDiag host_diag() const {
+        std::scoped_lock lk(mtx_);
+        HostDiag h = host_;
+        const auto now = std::chrono::steady_clock::now();
+        h.last_frame_age_s  = host_has_frame_ ? std::chrono::duration<double>(now - host_last_frame_).count() : 1e9;
+        h.dongle_diag_age_s = dongle_.valid ? std::chrono::duration<double>(now - dongle_time_).count() : 1e9;
+        return h;
+    }
+
     std::string status_text() const {
         std::scoped_lock lk(mtx_);
         return status_;
@@ -287,7 +301,73 @@ private:
         m.sd_dir     = detail::json_get_string(j, "dir");
         m.msg        = detail::json_get_string(j, "msg");
         if (m.stage.empty()) m.stage = "NEUTRAL";
+
+        // ESP32-CAM self-diagnostics ("d_*" fields; absent on older camera firmware)
+        auto u = [&](const char *k) { return static_cast<uint32_t>(detail::json_get_number(j, k)); };
+        CamDiag &d = m.diag;
+        d.valid = j.find("\"d_up\":") != std::string::npos;
+        if (d.valid) {
+            d.up_s = u("d_up");           d.reset_reason = detail::json_get_string(j, "d_rst");
+            d.heap = u("d_heap");         d.heap_min = u("d_heapmin");   d.psram = u("d_psram");
+            d.frame_seq = u("d_fs");      d.captured = u("d_cap");       d.fb_null = u("d_fbnull");
+            d.cam_reinit = u("d_reinit"); d.cam_fail = u("d_camfail");
+            d.cv_us = u("d_cvus");        d.jpg_us = u("d_jpgus");       d.jpg_bytes = u("d_jpgb");
+            d.send_us = u("d_sendus");    d.jpg_fail = u("d_jpgfail");
+            d.out = detail::json_get_string(j, "d_out");
+            d.usb_hold = detail::json_get_bool(j, "d_hold");
+            d.paired = detail::json_get_bool(j, "d_paired");
+            d.rssi = static_cast<int>(detail::json_get_number(j, "d_rssi"));
+            d.link_age_ms = u("d_linkage");
+            d.frames_ok = u("d_fok");     d.frames_fail = u("d_ffail");
+            d.chunk_retries = u("d_retry"); d.chunk_timeouts = u("d_tmo");
+            d.fail_streak = u("d_streak"); d.pair_events = u("d_pairs");
+            d.beacons_rx = u("d_bcn");    d.cmds_rx = u("d_cmds");
+            d.ir_age_ms = u("d_irage");   d.tof_age_ms = u("d_tofage");
+        }
         return m;
+    }
+
+    static DongleDiag parse_dongle_json(const std::string &j) {
+        auto u = [&](const char *k) { return static_cast<uint32_t>(detail::json_get_number(j, k)); };
+        DongleDiag d;
+        d.valid = true;
+        d.up_s = u("up");             d.paired = u("paired") != 0;  d.rx_age_ms = u("rxage");
+        d.rssi = static_cast<int>(detail::json_get_number(j, "rssi"));
+        d.rx = u("rx");               d.chunks = u("chunks");       d.frames_ok = u("fok");
+        d.frames_incomplete = u("finc"); d.frames_busy = u("fbusy"); d.foreign = u("foreign");
+        d.usb_frames = u("usbf");     d.usb_bytes = u("usbb");      d.usb_write_max_us = u("usbmax");
+        d.pairs = u("pairs");         d.beacons = u("bcn");         d.pair_acks = u("packs");
+        d.heap = u("heap");
+        return d;
+    }
+
+    // Extracts complete "@D{...}\n" dongle status lines from non-frame bytes [b, e).
+    // Returns the offset of an incomplete trailing "@D{" (to keep for the next read) or npos.
+    size_t consume_text(const uint8_t *b, const uint8_t *e) {
+        static constexpr char kTag[] = "@D{";
+        const uint8_t *p = b;
+        while (true) {
+            const uint8_t *t = std::search(p, e, kTag, kTag + 3);
+            if (t == e) return std::string::npos;
+            const uint8_t *nl = std::find(t, e, static_cast<uint8_t>('\n'));
+            if (nl == e) return (e - t) < 1024 ? static_cast<size_t>(t - b) : std::string::npos;
+            const std::string js(reinterpret_cast<const char *>(t + 2), static_cast<size_t>(nl - t - 2));
+            {
+                std::scoped_lock lk(mtx_);
+                dongle_ = parse_dongle_json(js);
+                dongle_time_ = std::chrono::steady_clock::now();
+            }
+            parsed_text_bytes_ += static_cast<uint64_t>(nl - t + 1);
+            p = nl + 1;
+        }
+    }
+
+    void note_discard(size_t n) {
+        // Bytes thrown away while hunting for a frame header, minus dongle status lines
+        const uint64_t text = std::min<uint64_t>(parsed_text_bytes_, n);
+        parsed_text_bytes_ -= text;
+        std::scoped_lock lk(mtx_);
+        host_.resync_bytes += n - text;
     }
 
     void worker(std::stop_token st) {
@@ -367,6 +447,10 @@ private:
                 status_ = "Connected: " + port + " @ " + std::to_string(active_baud) + " baud";
             }
             buf.clear();
+            {
+                std::scoped_lock lk(mtx_);
+                host_.reconnects++;
+            }
             auto t_open = std::chrono::steady_clock::now();
             auto t_baud_try = t_open;
             auto t_last_frame = t_open;
@@ -440,15 +524,24 @@ private:
                     ssize_t n = ::read(fd, tmp, sizeof(tmp));
                     if (n <= 0) break;
                     buf.insert(buf.end(), tmp, tmp + n);
+                    std::scoped_lock lk(mtx_);
+                    host_.bytes_rx += static_cast<uint64_t>(n);
                 }
 
                 while (true) {
                     auto it = std::search(buf.begin(), buf.end(), kFrameMagic.begin(), kFrameMagic.end());
+                    // Non-frame bytes before the next header: dongle "@D{...}" status lines live here
+                    const size_t partial = consume_text(buf.data(), buf.data() + (it - buf.begin()));
                     if (it == buf.end()) {
-                        if (buf.size() > 4) buf.erase(buf.begin(), buf.end() - 4);
+                        size_t cut = (buf.size() > 4) ? buf.size() - 4 : 0;
+                        if (partial != std::string::npos) cut = std::min(cut, partial);
+                        if (cut > 0) { note_discard(cut); buf.erase(buf.begin(), buf.begin() + static_cast<long>(cut)); }
                         break;
                     }
-                    if (it != buf.begin()) buf.erase(buf.begin(), it);
+                    if (it != buf.begin()) {
+                        note_discard(static_cast<size_t>(it - buf.begin()));
+                        buf.erase(buf.begin(), it);
+                    }
                     if (buf.size() < 10) break;
 
                     const uint16_t meta_len = static_cast<uint16_t>(buf[4]) |
@@ -459,6 +552,11 @@ private:
                                               (static_cast<uint32_t>(buf[9]) << 24);
 
                     if (meta_len > 2048 || jpg_len > 250000) {
+                        {
+                            std::scoped_lock lk(mtx_);
+                            host_.bad_headers++;
+                        }
+                        note_discard(4);
                         buf.erase(buf.begin(), buf.begin() + 4);
                         continue;
                     }
@@ -478,6 +576,19 @@ private:
                         t_fps = now;
                     }
 
+                    {
+                        std::scoped_lock lk(mtx_);
+                        const double gap = host_has_frame_ ? std::chrono::duration<double>(now - host_last_frame_).count() : 0.0;
+                        if (gap > host_gap_acc_) host_gap_acc_ = gap;
+                        if (std::chrono::duration<double>(now - host_gap_win_).count() >= 1.0) {
+                            host_.max_gap_s = host_gap_acc_;
+                            host_gap_acc_ = 0.0;
+                            host_gap_win_ = now;
+                        }
+                        host_last_frame_ = now;
+                        host_has_frame_ = true;
+                        host_.frames++;
+                    }
                     got_any_frame = true;
                     t_last_frame = now;
                     streaming_.store(true);
@@ -506,6 +617,16 @@ private:
     CameraPacket latest_;
     std::queue<char> cmd_queue_;
     std::string status_ = "Disconnected";
+
+    // Diagnostics (guarded by mtx_, except parsed_text_bytes_ which only the worker touches)
+    DongleDiag dongle_{};
+    std::chrono::steady_clock::time_point dongle_time_{};
+    HostDiag host_{};
+    std::chrono::steady_clock::time_point host_last_frame_{};
+    std::chrono::steady_clock::time_point host_gap_win_{};
+    double host_gap_acc_ = 0.0;
+    bool host_has_frame_ = false;
+    uint64_t parsed_text_bytes_ = 0;
 
     std::atomic<bool> connected_{false};
     std::atomic<bool> streaming_{false};
