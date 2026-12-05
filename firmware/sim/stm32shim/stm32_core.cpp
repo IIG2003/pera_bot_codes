@@ -1,0 +1,819 @@
+// PeraBots SIL: STM32H743 hardware model running the REAL app firmware (app_main + modules) on macOS.
+//
+//   USART2  : 1-byte RDR, RXNE/ORE (bytes arriving while RDR is full are LOST, as on silicon),
+//             RXNE interrupt delivered at register-access points, TX paced at 115200 baud.
+//             Link to cam_sim over UDP (SIM_UART_PORT / SIM_UART_PEER).
+//   GPIO    : QTR-8RC RC discharge (line under the sensors, IR LED on PE6), XSHUT power of 8
+//             VL53L0X, K1 button (PE3), LED (PA1), PB8 SCL clocks during I2C bus recovery.
+//   I2C1    : 100 kHz transaction timing; 8 VL53L0X register-map models (paging, address change,
+//             SPAD NVM, ref-cal, continuous ranging every 33 ms, range status, distances).
+//   IWDG1   : real timeout from PR/RLR; expiry resets the board (exit 80).
+//   FLASH   : 2 MB file-backed (SIM_FLASH_FILE, survives resets); sector erase takes ~1.1 s.
+//   SCB     : AIRCR SYSRESETREQ resets (exit 81). DWT CYCCNT at 480 MHz.
+//   SD card : FAT32 image file (SIM_SD_IMAGE), formatted on first use; removal / write errors /
+//             slow-card faults.
+//   CPU     : firmware CPU time dilated SIM_CPU_SLOWDOWN x (default 4: Cortex-M7 @480 MHz vs M1).
+//   Control : UDP SIM_CTRL_PORT: fault commands in, 1 Hz JSON status out.
+
+#include "stm32h7xx_hal.h"
+#include "i2c.h"
+#include "pb_platform.h"
+#include "app_main.h"
+#include "sd/sd_disk.h"
+
+extern "C" {
+#include "ff.h"
+#include "diskio.h"
+}
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <pthread.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
+
+extern "C" void USART2_IRQHandler(void);
+extern "C" volatile uint32_t g_vision_rx_count;
+extern "C" volatile uint8_t  g_tof_mask;
+extern "C" volatile uint16_t g_tof_mm[8];
+extern "C" volatile uint8_t  g_sd_state;
+extern "C" volatile uint32_t g_sd_file, g_sd_bytes, g_sd_errors, g_sd_dropped, g_sd_max_write_us;
+extern "C" volatile uint8_t  g_reset_cause;
+
+uint32_t SystemCoreClock = 480000000U;
+
+namespace {
+
+// ============================================================================================ basics
+using clk = std::chrono::steady_clock;
+const clk::time_point t_start = clk::now();
+uint64_t wall_us() { return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(clk::now() - t_start).count()); }
+
+// ---- Virtual MCU clock ------------------------------------------------------------------------
+// The MCU's time advances only by modelled costs (bus transfers, card/flash busy, HAL_Delay,
+// firmware CPU time x SIM_CPU_SLOWDOWN) and is paced to wall time so the other boards (real-time
+// processes) stay in step. If macOS stalls this process, the clock catches up in a "host lag"
+// jump that is NOT counted against the firmware, so loop times / watchdog are deterministic.
+std::atomic<uint64_t> g_vt{0};
+uint64_t g_lag_in_loop = 0, g_lag_total = 0;
+uint64_t now_us() { return g_vt.load(std::memory_order_relaxed); }
+void vt_pace() {
+    const uint64_t v = g_vt.load(), w = wall_us();
+    if (v > w + 300) {                 // Ahead of real time: wait (spin short, sleep long)
+        const auto until = t_start + std::chrono::microseconds(v - 300);
+        if (v - w > 3000) std::this_thread::sleep_until(until - std::chrono::microseconds(1500));
+        while (clk::now() < until) std::this_thread::yield();
+    } else if (w > v + 20000) {        // Host stalled us: catch up, book it as host lag
+        const uint64_t j = w - v - 20000;
+        g_vt.fetch_add(j);
+        g_lag_in_loop += j;
+        g_lag_total += j;
+    }
+}
+void vt_advance(uint64_t us) { g_vt.fetch_add(us); vt_pace(); }
+
+std::string env(const char *k, const char *d = "") { const char *v = std::getenv(k); return v ? v : d; }
+double env_d(const char *k, double d) { const char *v = std::getenv(k); return v ? std::atof(v) : d; }
+
+void log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void log(const char *fmt, ...) {
+    std::fprintf(stderr, "[%8.3f stm32] ", static_cast<double>(now_us()) / 1e6);
+    va_list ap;
+    va_start(ap, fmt);
+    std::vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    std::fputc('\n', stderr);
+}
+
+uint8_t *g_flash = nullptr; // 2 MB @ 0x08000000
+// Per-loop time attribution (diagnose slow loop passes)
+uint64_t acc_sd_wait = 0, acc_sd_io = 0, acc_i2c = 0, acc_delay = 0;
+struct AccTimer { uint64_t &acc; uint64_t t0; explicit AccTimer(uint64_t &a); ~AccTimer(); };
+constexpr uint32_t kFlashBase = 0x08000000U, kFlashSize = 2U * 1024U * 1024U;
+
+[[noreturn]] void board_reset(int code, const char *why) {
+    log("RESET: %s (exit %d)", why, code);
+    if (g_flash) msync(g_flash, kFlashSize, MS_SYNC);
+    std::fflush(stderr);
+    _exit(code);
+}
+
+// ============================================================================================ CPU dilation
+const double cpu_slowdown = env_d("SIM_CPU_SLOWDOWN", 4.0);
+thread_local int64_t tl_mark = -1, tl_owed = 0;
+int64_t thread_cpu_ns() { timespec ts{}; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts); return ts.tv_sec * 1000000000LL + ts.tv_nsec; }
+pthread_t g_main_thread;
+bool on_main() { return pthread_equal(pthread_self(), g_main_thread); }
+void cpu_enter() { // Firmware ran since the last shim exit: its CPU time x slowdown is MCU time
+    if (!on_main()) return;
+    const int64_t n = thread_cpu_ns();
+    if (tl_mark >= 0) tl_owed += static_cast<int64_t>(static_cast<double>(n - tl_mark) * cpu_slowdown);
+    if (tl_owed >= 1000) {
+        vt_advance(static_cast<uint64_t>(tl_owed / 1000));
+        tl_owed %= 1000;
+    }
+}
+void cpu_leave() { if (on_main()) tl_mark = thread_cpu_ns(); }
+
+// ============================================================================================ control/status
+int ctrl_fd = -1;
+sockaddr_in ctrl_peer{};
+bool ctrl_have_peer = false;
+std::mutex fault_m;
+struct Faults {
+    std::array<bool, 8> tof_dead{}, tof_stall{};
+    std::array<int, 8> tof_mm_override{-1, -1, -1, -1, -1, -1, -1, -1};
+    bool i2c_stuck = false;
+    bool sd_present = true;
+    int  sd_fail_writes = 0;
+    int  sd_slow_ms = 0;
+    bool button = false;
+} F;
+
+// ============================================================================================ IWDG
+struct Iwdg { bool started = false; uint32_t pr = 0, rlr = 0xFFF; uint64_t last_reload = 0; double min_margin_ms = 1e9; } wd;
+std::mutex wd_m;
+double iwdg_timeout_ms() { return (wd.rlr + 1.0) * static_cast<double>(4U << wd.pr) / 32.0; } // LSI 32 kHz
+void iwdg_reload() {
+    std::lock_guard<std::mutex> lk(wd_m);
+    const uint64_t n = now_us();
+    if (wd.started) wd.min_margin_ms = std::min(wd.min_margin_ms, iwdg_timeout_ms() - (n - wd.last_reload) / 1000.0);
+    wd.last_reload = n;
+}
+void iwdg_check() {
+    std::lock_guard<std::mutex> lk(wd_m);
+    if (wd.started && (now_us() - wd.last_reload) / 1000.0 > iwdg_timeout_ms())
+        board_reset(80, "IWDG1 timeout (loop starved the watchdog)");
+}
+
+// ============================================================================================ USART2
+int uart_fd = -1;
+sockaddr_in uart_peer{};
+std::mutex uart_m;
+std::deque<std::pair<uint64_t, uint8_t>> rx_pending; // due time, byte
+uint64_t rx_last_due = 0;
+struct Usart {
+    uint32_t cr1 = 0;
+    uint8_t rdr = 0;
+    bool rxne = false, ore = false;
+    std::deque<uint8_t> tx;
+    uint64_t tx_next = 0;
+    uint64_t ore_count = 0, rx_count = 0, tx_count = 0, irq_count = 0;
+} us2;
+bool irq_global = true, in_irq = false;
+constexpr uint64_t kByteUs = 87; // 10 bits @ 115200
+
+bool rx_irq_enabled() {
+    return irq_global && (us2.cr1 & USART_CR1_RXNEIE_RXFNEIE) && (pbsim_NVIC.ISER[USART2_IRQn >> 5] & (1U << (USART2_IRQn & 31)));
+}
+
+void uart_rx_thread() {
+    pthread_setname_np("usart2_rx");
+    uint8_t b[2048];
+    for (;;) {
+        const ssize_t n = ::recv(uart_fd, b, sizeof(b), 0);
+        if (n <= 0) continue;
+        std::lock_guard<std::mutex> lk(uart_m);
+        uint64_t t = std::max(now_us(), rx_last_due);
+        for (ssize_t i = 0; i < n; ++i) { t += kByteUs; rx_pending.emplace_back(t, b[i]); }
+        rx_last_due = t;
+    }
+}
+
+void uart_poll() {
+    const uint64_t n = now_us();
+    // TX: bytes leave the shift register at 115200 baud
+    uint8_t out[512];
+    size_t k = 0;
+    if (!us2.tx.empty() && us2.tx_next + kByteUs < n && us2.tx_next < n - 10 * kByteUs) us2.tx_next = n - kByteUs;
+    while (!us2.tx.empty() && us2.tx_next <= n && k < sizeof(out)) {
+        out[k++] = us2.tx.front();
+        us2.tx.pop_front();
+        us2.tx_next += kByteUs;
+    }
+    if (k && uart_fd >= 0) { ::sendto(uart_fd, out, k, 0, reinterpret_cast<sockaddr *>(&uart_peer), sizeof(uart_peer)); us2.tx_count += k; }
+    // RX: one byte at a time into the 1-byte RDR; RXNE interrupt runs per byte
+    if (in_irq) return;
+    for (;;) {
+        uint8_t b;
+        {
+            std::lock_guard<std::mutex> lk(uart_m);
+            if (rx_pending.empty() || rx_pending.front().first > n) break;
+            b = rx_pending.front().second;
+            rx_pending.pop_front();
+        }
+        if (!(us2.cr1 & USART_CR1_RE)) continue;
+        if (us2.rxne) { us2.ore = true; ++us2.ore_count; continue; } // Lost: RDR still full (overrun)
+        us2.rdr = b;
+        us2.rxne = true;
+        ++us2.rx_count;
+        if (rx_irq_enabled()) {
+            in_irq = true;
+            ++us2.irq_count;
+            USART2_IRQHandler();
+            in_irq = false;
+        }
+    }
+}
+
+// ============================================================================================ GPIO + sensors
+struct Port { uint32_t moder = 0, otyper = 0, pupdr = 0, odr = 0; };
+Port ports[5]; // A..E
+std::mt19937 rng(11);
+
+// QTR-8RC: D1=PC0 D2=PC2 D3=PA0 D4=PA2 D5=PA4 D6=PA6 D7=PC4 D8=PB0
+const int kQtrPort[8] = {2, 2, 0, 0, 0, 0, 2, 1};
+const int kQtrPin[8]  = {0, 2, 0, 2, 4, 6, 4, 0};
+uint64_t qtr_discharge_start[8] = {};
+// XSHUT: PB2 PE8 PE10 PE12 PE14 PB10 PB12 PB14
+const int kXsPort[8] = {1, 4, 4, 4, 4, 1, 1, 1};
+const int kXsPin[8]  = {2, 8, 10, 12, 14, 10, 12, 14};
+uint64_t led_toggles = 0;
+int scl_edges = 0;
+
+double qtr_decay_us(int i) {
+    const bool ir = ports[4].odr & (1U << 6);
+    if (!ir) return 2700.0; // No IR emitted: nothing reflects -> every channel times out
+    const double t = now_us() / 1e6;
+    const double c = 3.5 + 2.6 * std::sin(0.5 * t);
+    const double black = std::exp(-0.5 * std::pow((i - c) / 0.8, 2.0));
+    return 180.0 + black * 1700.0 + std::uniform_real_distribution<double>(-25, 25)(rng);
+}
+
+uint32_t gpio_idr(int p) {
+    const Port &P = ports[p];
+    uint32_t v = P.odr;
+    for (int pin = 0; pin < 16; ++pin) {
+        const uint32_t mode = (P.moder >> (pin * 2)) & 3U;
+        if (mode != 0) continue;
+        const uint32_t pull = (P.pupdr >> (pin * 2)) & 3U;
+        bool level = (pull == 1);
+        for (int i = 0; i < 8; ++i)
+            if (kQtrPort[i] == p && kQtrPin[i] == pin)
+                level = (now_us() - qtr_discharge_start[i]) < qtr_decay_us(i);
+        if (p == 4 && pin == 3) level = !F.button; // K1: pull-up, pressed = low
+        v = level ? (v | (1U << pin)) : (v & ~(1U << pin));
+    }
+    return v;
+}
+
+// ---- VL53L0X model ----------------------------------------------------------------------------
+struct Vl53 {
+    bool powered = false;
+    uint64_t boot_ready = 0;
+    uint8_t addr = 0x29;
+    std::map<uint8_t, std::array<uint8_t, 256>> pages;
+    bool ranging = false, single = false;
+    uint64_t next_sample = 0;
+    uint8_t int_status = 0;
+    uint8_t res[12] = {};
+    void reset() {
+        pages.clear();
+        auto &p0 = pages[0];
+        p0.fill(0);
+        p0[0xC0] = 0xEE; p0[0xC1] = 0xAA; p0[0xC2] = 0x10; p0[0x84] = 0x01; p0[0x01] = 0xFF;
+        p0[0x50] = 6; p0[0x70] = 4; p0[0x46] = 0x2A; p0[0x51] = 0x01; p0[0x52] = 0x0A; p0[0x71] = 0x02; p0[0x72] = 0x20;
+        for (int k = 0xB0; k <= 0xB5; ++k) p0[k] = 0xFF;
+        pages[1].fill(0);
+        pages[1][0x91] = 0x3C;          // stop_variable
+        pages[7].fill(0);
+        pages[7][0x92] = 0x85;          // SPAD NVM: aperture, count 5
+        pages[6].fill(0);
+        addr = 0x29; ranging = single = false; int_status = 0;
+    }
+    uint8_t page() { return pages[0][0xFF]; }
+};
+std::array<Vl53, 8> tof;
+
+bool xshut_high(int i) {
+    const Port &P = ports[kXsPort[i]];
+    const uint32_t mode = (P.moder >> (kXsPin[i] * 2)) & 3U;
+    if (mode == 0) return true;                       // Released input: module pull-up
+    return (P.odr >> kXsPin[i]) & 1U;                 // Open-drain: 1 = released
+}
+void tof_update_power() {
+    for (int i = 0; i < 8; ++i) {
+        const bool on = xshut_high(i);
+        if (on && !tof[i].powered) { tof[i].reset(); tof[i].boot_ready = now_us() + 1200; }
+        tof[i].powered = on;
+    }
+}
+int tof_distance(int i) {
+    std::lock_guard<std::mutex> lk(fault_m);
+    if (F.tof_mm_override[i] >= 0) return F.tof_mm_override[i];
+    static const int base[8] = {120, 300, 450, 2400, 800, 260, 15, 2600}; // T7: object almost touching
+    const double t = now_us() / 1e6;
+    return std::max(1, base[i] + static_cast<int>(40 * std::sin(0.3 * t + i)) + std::uniform_int_distribution<int>(-3, 3)(rng));
+}
+void tof_tick(int i) {
+    Vl53 &d = tof[i];
+    const uint64_t n = now_us();
+    bool stalled;
+    { std::lock_guard<std::mutex> lk(fault_m); stalled = F.tof_stall[i]; }
+    if (d.single && n >= d.next_sample) { d.int_status = 0x04; d.single = false; }
+    if (d.ranging && !stalled && n >= d.next_sample) {
+        const int mm = tof_distance(i);
+        const bool valid = mm <= 2000;
+        d.res[0] = static_cast<uint8_t>((valid ? 11 : 6) << 3);
+        const int out = valid ? mm : 8190;
+        d.res[10] = static_cast<uint8_t>(out >> 8);
+        d.res[11] = static_cast<uint8_t>(out & 0xFF);
+        d.int_status = 0x04;
+        d.next_sample = std::max(d.next_sample + 33000, n);
+    }
+}
+uint8_t tof_read(int i, uint8_t reg) {
+    Vl53 &d = tof[i];
+    tof_tick(i);
+    const uint8_t pg = d.page();
+    if (reg == 0xFF) return pg;
+    if (pg == 0) {
+        if (reg == 0x13) return d.int_status;
+        if (reg >= 0x14 && reg <= 0x1F) return d.res[reg - 0x14];
+    }
+    if (pg == 7 && reg == 0x83) return 0x10; // NVM read ready
+    return d.pages[pg][reg];
+}
+void tof_write(int i, uint8_t reg, uint8_t v) {
+    Vl53 &d = tof[i];
+    if (reg == 0xFF) { d.pages[0][0xFF] = v; d.pages[v]; return; }
+    const uint8_t pg = d.page();
+    d.pages[pg][reg] = v;
+    if (pg != 0) return;
+    if (reg == 0x8A) d.addr = v & 0x7F;
+    if (reg == 0x0B && (v & 1)) d.int_status = 0;
+    if (reg == 0x00) {
+        if (v == 0x02) { d.ranging = true; d.next_sample = now_us() + 33000; }
+        else if (v & 0x01) { d.single = true; d.next_sample = now_us() + 2000; }
+        else d.ranging = false;
+    }
+}
+
+// ============================================================================================ flash
+void flash_open() {
+    const std::string f = env("SIM_FLASH_FILE", "/tmp/perabots_sim_flash.bin");
+    const int fd = ::open(f.c_str(), O_RDWR | O_CREAT, 0644);
+    struct stat st{};
+    fstat(fd, &st);
+    const bool fresh = st.st_size != static_cast<off_t>(kFlashSize);
+    if (fresh) ftruncate(fd, kFlashSize);
+    g_flash = static_cast<uint8_t *>(mmap(nullptr, kFlashSize, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0));
+    if (fresh) std::memset(g_flash, 0xFF, kFlashSize);
+    ::close(fd);
+}
+void busy_wait_us(uint64_t us);
+
+// ============================================================================================ register file
+std::map<uint32_t, uint32_t> regs;
+uint32_t rcc_rsr = 0;
+uint32_t flash_cr1 = FLASH_CR_LOCK;
+
+void poll();
+
+int port_of(uint32_t a) { return static_cast<int>((a - 0x58020000U) >> 10); }
+
+} // namespace
+
+// ---------------------------------------------------------------- peripheral instances (real addresses)
+#define U(o) PbReg{0x40004400U + (o)}
+USART_TypeDef pbsim_USART2{U(0x00), U(0x04), U(0x08), U(0x0C), U(0x10), U(0x14), U(0x18), U(0x1C), U(0x20), U(0x24), U(0x28), U(0x2C)};
+#undef U
+#define G(b) GPIO_TypeDef{PbReg{b}, PbReg{b + 4}, PbReg{b + 8}, PbReg{b + 0xC}, PbReg{b + 0x10}, PbReg{b + 0x14}, PbReg{b + 0x18}, PbReg{b + 0x1C}, {PbReg{b + 0x20}, PbReg{b + 0x24}}}
+GPIO_TypeDef pbsim_GPIOA = G(0x58020000U), pbsim_GPIOB = G(0x58020400U), pbsim_GPIOC = G(0x58020800U),
+             pbsim_GPIOD = G(0x58020C00U), pbsim_GPIOE = G(0x58021000U);
+#undef G
+RCC_TypeDef    pbsim_RCC{PbReg{0x580244D0U}, PbReg{0x580244E0U}, PbReg{0x580244E8U}};
+IWDG_TypeDef   pbsim_IWDG1{PbReg{0x58004800U}, PbReg{0x58004804U}, PbReg{0x58004808U}, PbReg{0x5800480CU}, PbReg{0x58004810U}};
+FLASH_TypeDef  pbsim_FLASH{PbReg{0x52002004U}, PbReg{0x5200200CU}, PbReg{0x52002010U}, PbReg{0x52002014U}};
+SCB_Type       pbsim_SCB{PbReg{0xE000ED0CU}, PbReg{0xE000ED14U}, PbReg{0xE000EF5CU}};
+DWT_Type       pbsim_DWT{PbReg{0xE0001000U}, PbReg{0xE0001004U}, PbReg{0xE0001FB0U}};
+CoreDebug_Type pbsim_CoreDebug{PbReg{0xE000EDFCU}};
+NVIC_Type      pbsim_NVIC{};
+I2C_HandleTypeDef hi2c1{};
+
+extern "C" uint32_t pbsim_reg_read(uint32_t a) {
+    cpu_enter();
+    poll();
+    uint32_t v = 0;
+    if (a >= 0x40004400U && a < 0x40004430U) {
+        switch (a & 0xFF) {
+            case 0x00: v = us2.cr1; break;
+            case 0x1C: v = (us2.rxne ? USART_ISR_RXNE_RXFNE : 0) | (us2.ore ? USART_ISR_ORE : 0) |
+                           (us2.tx.size() < 2 ? USART_ISR_TXE_TXFNF : 0) | (us2.tx.empty() ? USART_ISR_TC : 0); break;
+            case 0x24: v = us2.rdr; us2.rxne = false; break;
+            default:   v = regs[a];
+        }
+    } else if (a >= 0x58020000U && a < 0x58021400U) {
+        const int p = port_of(a);
+        switch (a & 0x3FF) {
+            case 0x00: v = ports[p].moder; break;
+            case 0x04: v = ports[p].otyper; break;
+            case 0x0C: v = ports[p].pupdr; break;
+            case 0x10: v = gpio_idr(p); break;
+            case 0x14: v = ports[p].odr; break;
+            default:   v = regs[a];
+        }
+    } else if (a == 0x580244D0U) v = rcc_rsr;
+    else if (a == 0x5800480CU) v = 0;                                       // IWDG SR: updates done
+    else if (a == 0x5200200CU) v = flash_cr1;
+    else if (a == 0x52002010U) v = 0;                                       // FLASH SR1: not busy
+    else if (a == 0xE0001004U) v = static_cast<uint32_t>(now_us() * 480ULL); // DWT CYCCNT @ 480 MHz
+    else if (a == 0xE000ED14U) v = 0;                                       // SCB CCR: D-cache off (sim)
+    else v = regs[a];
+    cpu_leave();
+    return v;
+}
+
+extern "C" void pbsim_reg_write(uint32_t a, uint32_t v) {
+    cpu_enter();
+    poll();
+    if (a >= 0x40004400U && a < 0x40004430U) {
+        switch (a & 0xFF) {
+            case 0x00: us2.cr1 = v; break;
+            case 0x20: if (v & USART_ICR_ORECF) us2.ore = false; break;
+            case 0x28:
+                if (us2.tx.empty()) us2.tx_next = std::max(now_us(), us2.tx_next) + kByteUs;
+                us2.tx.push_back(static_cast<uint8_t>(v));
+                break;
+            default: regs[a] = v;
+        }
+    } else if (a >= 0x58020000U && a < 0x58021400U) {
+        const int p = port_of(a);
+        Port &P = ports[p];
+        switch (a & 0x3FF) {
+            case 0x00: {
+                for (int i = 0; i < 8; ++i) {   // QTR pin output -> input: capacitor starts discharging
+                    if (kQtrPort[i] != p) continue;
+                    const uint32_t was = (P.moder >> (kQtrPin[i] * 2)) & 3U, now = (v >> (kQtrPin[i] * 2)) & 3U;
+                    if (was == 1 && now == 0) qtr_discharge_start[i] = now_us();
+                }
+                P.moder = v;
+                break;
+            }
+            case 0x04: P.otyper = v; break;
+            case 0x0C: P.pupdr = v; break;
+            case 0x14: {
+                if (p == 0 && ((P.odr ^ v) & 2U)) ++led_toggles;
+                P.odr = v;
+                break;
+            }
+            case 0x18: {
+                const uint32_t old = P.odr;
+                P.odr = (P.odr | (v & 0xFFFFU)) & ~(v >> 16);
+                if (p == 0 && ((old ^ P.odr) & 2U)) ++led_toggles;
+                if (p == 1 && (old & 0x100U) && !(P.odr & 0x100U)) ++scl_edges; // PB8 falling edge
+                break;
+            }
+            default: regs[a] = v;
+        }
+        tof_update_power();
+    } else if (a == 0x580244D0U) { if (v & RCC_RSR_RMVF) rcc_rsr = 0; }
+    else if (a == 0x58004800U) {
+        if (v == 0xCCCCU) { std::lock_guard<std::mutex> lk(wd_m); wd.started = true; wd.last_reload = now_us(); }
+        else if (v == 0xAAAAU) iwdg_reload();
+    } else if (a == 0x58004804U) { std::lock_guard<std::mutex> lk(wd_m); wd.pr = v & 7U; }
+    else if (a == 0x58004808U) { std::lock_guard<std::mutex> lk(wd_m); wd.rlr = v & 0xFFFU; }
+    else if (a == 0x5200200CU) {
+        flash_cr1 = v;
+        if ((v & FLASH_CR_START) && (v & FLASH_CR_SER)) { // Bank 1 sector erase (OTA RAM copy)
+            const uint32_t s = (v >> FLASH_CR_SNB_Pos) & 7U;
+            busy_wait_us(1100000);
+            std::memset(g_flash + s * 128U * 1024U, 0xFF, 128U * 1024U);
+            flash_cr1 &= ~FLASH_CR_START;
+        }
+    } else if (a == 0xE000ED0CU) {
+        if ((v >> 16) == 0x5FAU && (v & SCB_AIRCR_SYSRESETREQ_Msk)) board_reset(81, "SYSRESETREQ");
+    } else regs[a] = v;
+    cpu_leave();
+}
+
+extern "C" void pbsim_irq_enable(int en) { irq_global = en != 0; }
+extern "C" volatile uint8_t *pbsim_flash_ptr(uint32_t addr) {
+    if (addr < kFlashBase || addr >= kFlashBase + kFlashSize) { log("flash_ptr(0x%08X) out of range", addr); board_reset(82, "bus fault"); }
+    return g_flash + (addr - kFlashBase);
+}
+
+// ============================================================================================ HAL
+extern "C" uint32_t HAL_GetTick(void) {
+    // Firmware often spins on HAL_GetTick() alone (e.g. waiting for an IRQ-filled ring buffer):
+    // MCU time must keep running and interrupts must keep arriving, as on real hardware.
+    cpu_enter();
+    poll();
+    cpu_leave();
+    static const uint64_t off = static_cast<uint64_t>(env_d("SIM_MILLIS_OFFSET", 0));
+    return static_cast<uint32_t>(off + now_us() / 1000ULL);
+}
+extern "C" void HAL_IncTick(void) {}
+namespace { void busy_wait_us(uint64_t us) {
+    // Advance MCU time in 50 us steps, servicing UART / watchdog / control in between
+    const uint64_t end = now_us() + us;
+    while (now_us() < end) {
+        poll();
+        vt_advance(std::min<uint64_t>(50, end - now_us()));
+    }
+} }
+extern "C" void HAL_Delay(uint32_t ms) { cpu_enter(); AccTimer at(acc_delay); busy_wait_us(static_cast<uint64_t>(ms) * 1000ULL + 1000ULL); cpu_leave(); }
+
+extern "C" void HAL_GPIO_Init(GPIO_TypeDef *port, GPIO_InitTypeDef *init) {
+    const int p = port_of(port->MODER.addr);
+    for (int pin = 0; pin < 16; ++pin) {
+        if (!(init->Pin & (1U << pin))) continue;
+        const uint32_t mode = (init->Mode & 0x3U);
+        ports[p].moder = (ports[p].moder & ~(3U << (pin * 2))) | (mode << (pin * 2));
+        if (init->Mode & 0x10U) ports[p].otyper |= (1U << pin); else ports[p].otyper &= ~(1U << pin);
+        ports[p].pupdr = (ports[p].pupdr & ~(3U << (pin * 2))) | ((init->Pull & 3U) << (pin * 2));
+    }
+    tof_update_power();
+}
+extern "C" void HAL_GPIO_WritePin(GPIO_TypeDef *port, uint16_t pin, GPIO_PinState s) {
+    port->BSRR = (s == GPIO_PIN_SET) ? pin : (static_cast<uint32_t>(pin) << 16);
+}
+extern "C" void HAL_GPIO_TogglePin(GPIO_TypeDef *port, uint16_t pin) { port->ODR = static_cast<uint32_t>(port->ODR) ^ pin; }
+
+namespace {
+// I2C1 @ 100 kHz: ~90 us per byte incl. ACK; address + register byte + data
+HAL_StatusTypeDef i2c_xfer(uint16_t dev8, uint8_t reg, uint8_t *data, uint16_t n, bool rd, uint32_t timeout) {
+    cpu_enter();
+    AccTimer at(acc_i2c);
+    bool stuck;
+    { std::lock_guard<std::mutex> lk(fault_m); stuck = F.i2c_stuck; }
+    if (stuck) {                                   // SDA held low: BUSY flag never clears
+        busy_wait_us(std::min<uint32_t>(timeout, 25) * 1000ULL);
+        cpu_leave();
+        return HAL_BUSY;
+    }
+    tof_update_power();
+    const uint8_t a7 = static_cast<uint8_t>(dev8 >> 1);
+    int dev = -1;
+    for (int i = 0; i < 8; ++i) {
+        bool dead;
+        { std::lock_guard<std::mutex> lk(fault_m); dead = F.tof_dead[i]; }
+        if (tof[i].powered && !dead && now_us() >= tof[i].boot_ready && tof[i].addr == a7) { dev = i; break; }
+    }
+    if (dev < 0) { busy_wait_us(90); cpu_leave(); return HAL_ERROR; } // Address NACK
+    busy_wait_us(90ULL * (3U + n));
+    for (uint16_t k = 0; k < n; ++k) {
+        const uint8_t r = static_cast<uint8_t>(reg + k);
+        if (rd) data[k] = tof_read(dev, r); else tof_write(dev, r, data[k]);
+    }
+    cpu_leave();
+    return HAL_OK;
+}
+}
+extern "C" HAL_StatusTypeDef HAL_I2C_Mem_Write(I2C_HandleTypeDef *, uint16_t dev, uint16_t reg, uint16_t, uint8_t *d, uint16_t n, uint32_t to) { return i2c_xfer(dev, static_cast<uint8_t>(reg), d, n, false, to); }
+extern "C" HAL_StatusTypeDef HAL_I2C_Mem_Read(I2C_HandleTypeDef *, uint16_t dev, uint16_t reg, uint16_t, uint8_t *d, uint16_t n, uint32_t to) { return i2c_xfer(dev, static_cast<uint8_t>(reg), d, n, true, to); }
+extern "C" HAL_StatusTypeDef HAL_I2C_DeInit(I2C_HandleTypeDef *) { scl_edges = 0; return HAL_OK; }
+extern "C" void MX_I2C1_Init(void) {
+    // Bus recovery done? 9 SCL clocks + STOP release a slave holding SDA
+    std::lock_guard<std::mutex> lk(fault_m);
+    if (F.i2c_stuck && scl_edges >= 9) { F.i2c_stuck = false; log("I2C bus released by recovery (%d SCL clocks)", scl_edges); }
+}
+
+extern "C" HAL_StatusTypeDef HAL_FLASH_Unlock(void) { return HAL_OK; }
+extern "C" HAL_StatusTypeDef HAL_FLASH_Lock(void) { return HAL_OK; }
+extern "C" HAL_StatusTypeDef HAL_FLASH_Program(uint32_t, uint32_t addr, uintptr_t data) {
+    cpu_enter();
+    std::memcpy(const_cast<uint8_t *>(pbsim_flash_ptr(addr)), reinterpret_cast<const void *>(data), 32);
+    busy_wait_us(12);
+    cpu_leave();
+    return HAL_OK;
+}
+extern "C" HAL_StatusTypeDef HAL_FLASHEx_Erase(FLASH_EraseInitTypeDef *e, uint32_t *err) {
+    cpu_enter();
+    AccTimer at(acc_delay);  // Reported as "delay" (flash erase)
+    const uint32_t base = (e->Banks == FLASH_BANK_2) ? 0x00100000U : 0U;
+    for (uint32_t s = e->Sector; s < e->Sector + e->NbSectors; ++s) {
+        busy_wait_us(1100000);                       // 128 KB sector erase ~1.1 s (datasheet typ.)
+        std::memset(g_flash + base + s * 128U * 1024U, 0xFF, 128U * 1024U);
+    }
+    if (err) *err = 0xFFFFFFFFU;
+    cpu_leave();
+    return HAL_OK;
+}
+
+// ============================================================================================ SD card (image file)
+namespace {
+int sd_fd = -1;
+bool sd_ready = false;
+uint64_t sd_busy_until = 0; // Card programming after a write (CMD13 says PROGRAMMING until then)
+bool sd_wait_ready() {      // Like the driver's wait_ready(750)
+    AccTimer at(acc_sd_wait);
+    while (now_us() < sd_busy_until) { if (sd_busy_until - now_us() > 750000) return false; busy_wait_us(std::min<uint64_t>(sd_busy_until - now_us(), 500)); }
+    return true;
+}
+uint32_t sd_sectors = 0;
+bool sd_card_present() { std::lock_guard<std::mutex> lk(fault_m); return F.sd_present; }
+void sd_open_image() {
+    const std::string f = env("SIM_SD_IMAGE");
+    if (f.empty() || f == "none") return;
+    sd_fd = ::open(f.c_str(), O_RDWR | O_CREAT, 0644);
+    struct stat st{};
+    fstat(sd_fd, &st);
+    // 2 GB sparse image (almost no real disk use): FAT32 with 32 KB clusters needs >= 65525
+    // clusters, like a real 4 GB card formatted out of the box
+    constexpr long long kImg = 2048LL * 1024 * 1024;
+    if (st.st_size < kImg) {
+        ftruncate(sd_fd, kImg);
+        sd_ready = true;
+        sd_sectors = static_cast<uint32_t>(kImg / 512);
+        static uint8_t work[4096];
+        const FRESULT fr = f_mkfs("", FM_FAT32, 32768, work, sizeof(work)); // 32 KB clusters, like a 4 GB card
+        log("virtual SD formatted FAT32: %d", static_cast<int>(fr));
+        sd_ready = false;
+    }
+    sd_sectors = static_cast<uint32_t>(kImg / 512);
+}
+}
+extern "C" int sd_disk_init(void) {
+    if (sd_fd < 0 || !sd_card_present()) { busy_wait_us(3000); sd_ready = false; return 0; }
+    busy_wait_us(25000); // CMD0/CMD8/ACMD41/CMD2/CMD3/... at 400 kHz then 12.5 MHz
+    sd_ready = true;
+    return 1;
+}
+extern "C" void    sd_disk_deinit(void) { sd_ready = false; }
+extern "C" int     sd_disk_ready(void) { return sd_ready; }
+extern "C" uint8_t sd_disk_bus_width(void) { return sd_ready ? 4 : 0; }
+extern "C" int     sd_disk_last_error(void) { return 0; }
+extern "C" int     sd_disk_busy(void) { busy_wait_us(50); return sd_ready && now_us() < sd_busy_until; }
+
+extern "C" DSTATUS disk_status(BYTE pdrv) { return (pdrv == 0 && sd_ready) ? 0 : STA_NOINIT; }
+extern "C" DSTATUS disk_initialize(BYTE pdrv) { return (pdrv == 0 && (sd_ready || sd_disk_init())) ? 0 : STA_NOINIT; }
+extern "C" DRESULT disk_read(BYTE pdrv, BYTE *buff, DWORD sector, UINT count) {
+    if (pdrv != 0 || !sd_ready || !sd_card_present()) return RES_NOTRDY;
+    if (!sd_wait_ready()) return RES_ERROR;
+    AccTimer at(acc_sd_io);
+    busy_wait_us(100ULL * count);
+    return pread(sd_fd, buff, count * 512U, static_cast<off_t>(sector) * 512) == static_cast<ssize_t>(count * 512U) ? RES_OK : RES_ERROR;
+}
+extern "C" DRESULT disk_write(BYTE pdrv, const BYTE *buff, DWORD sector, UINT count) {
+    if (pdrv != 0 || !sd_ready || !sd_card_present()) return RES_NOTRDY;
+    int slow;
+    {
+        std::lock_guard<std::mutex> lk(fault_m);
+        if (F.sd_fail_writes > 0) { --F.sd_fail_writes; return RES_ERROR; }
+        slow = F.sd_slow_ms;
+    }
+    if (!sd_wait_ready()) return RES_ERROR;
+    AccTimer at(acc_sd_io);
+    // Transfer ~0.15 ms/sector at 12.5 MHz 4-bit; then the card programs on its own:
+    // ~0.3 ms normally, 1 % of writes hit flash garbage collection (~80 ms)
+    busy_wait_us(150ULL * count);
+    uint64_t busy = (std::uniform_int_distribution<int>(0, 99)(rng) == 0 ? 80000 : 300);
+    busy += static_cast<uint64_t>(slow) * 1000ULL;
+    sd_busy_until = now_us() + busy;
+    return pwrite(sd_fd, buff, count * 512U, static_cast<off_t>(sector) * 512) == static_cast<ssize_t>(count * 512U) ? RES_OK : RES_ERROR;
+}
+extern "C" DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff) {
+    if (pdrv != 0 || (!sd_ready && cmd != GET_SECTOR_COUNT)) return RES_NOTRDY;
+    switch (cmd) {
+        case CTRL_SYNC:        return sd_wait_ready() ? RES_OK : RES_ERROR;
+        case GET_SECTOR_COUNT: *static_cast<DWORD *>(buff) = sd_sectors; return RES_OK;
+        case GET_SECTOR_SIZE:  *static_cast<WORD *>(buff) = 512; return RES_OK;
+        case GET_BLOCK_SIZE:   *static_cast<DWORD *>(buff) = 8; return RES_OK;
+        default:               return RES_PARERR;
+    }
+}
+
+// ============================================================================================ poll + status
+namespace {
+uint64_t loops = 0, loop_us_sum = 0, loop_us_max = 0, loops_window = 0;
+uint64_t last_status_us = 0;
+
+void handle_ctrl(const std::string &c) {
+    int i = 0, v = 0;
+    std::lock_guard<std::mutex> lk(fault_m);
+    if (c == "hello") return;
+    log("CTRL: %s", c.c_str());
+    if (std::sscanf(c.c_str(), "tof_dead %d %d", &i, &v) == 2 && i >= 0 && i < 8) F.tof_dead[i] = v;
+    else if (std::sscanf(c.c_str(), "tof_stall %d %d", &i, &v) == 2 && i >= 0 && i < 8) F.tof_stall[i] = v;
+    else if (std::sscanf(c.c_str(), "tof_mm %d %d", &i, &v) == 2 && i >= 0 && i < 8) F.tof_mm_override[i] = v;
+    else if (std::sscanf(c.c_str(), "i2c_stuck %d", &v) == 1) F.i2c_stuck = v;
+    else if (std::sscanf(c.c_str(), "sd_present %d", &v) == 1) F.sd_present = v;
+    else if (std::sscanf(c.c_str(), "sd_fail %d", &v) == 1) F.sd_fail_writes = v;
+    else if (std::sscanf(c.c_str(), "sd_slow %d", &v) == 1) F.sd_slow_ms = v;
+    else if (std::sscanf(c.c_str(), "button %d", &v) == 1) F.button = v;
+}
+
+void send_status() {
+    if (!ctrl_have_peer) return;
+    char b[700];
+    double margin;
+    { std::lock_guard<std::mutex> lk(wd_m); margin = wd.min_margin_ms; wd.min_margin_ms = 1e9; }
+    const int n = std::snprintf(b, sizeof(b),
+        "{\"up_ms\":%llu,\"loops\":%llu,\"loop_avg_us\":%llu,\"loop_max_us\":%llu,\"wdt_margin_ms\":%.0f,"
+        "\"ore\":%llu,\"uart_rx\":%llu,\"uart_tx\":%llu,\"irq\":%llu,\"pb_rx\":%u,\"tof_mask\":%u,"
+        "\"tof\":[%u,%u,%u,%u,%u,%u,%u,%u],\"sd_state\":%u,\"sd_file\":%u,\"sd_bytes\":%u,\"sd_err\":%u,"
+        "\"sd_drop\":%u,\"sd_max_us\":%u,\"led\":%llu,\"reset\":%u,\"i2c_stuck\":%d,\"host_lag_ms\":%llu}",
+        static_cast<unsigned long long>(now_us() / 1000), static_cast<unsigned long long>(loops),
+        static_cast<unsigned long long>(loops_window ? loop_us_sum / loops_window : 0),
+        static_cast<unsigned long long>(loop_us_max), margin > 1e8 ? -1.0 : margin,
+        static_cast<unsigned long long>(us2.ore_count), static_cast<unsigned long long>(us2.rx_count),
+        static_cast<unsigned long long>(us2.tx_count), static_cast<unsigned long long>(us2.irq_count),
+        g_vision_rx_count, g_tof_mask, g_tof_mm[0], g_tof_mm[1], g_tof_mm[2], g_tof_mm[3], g_tof_mm[4],
+        g_tof_mm[5], g_tof_mm[6], g_tof_mm[7], g_sd_state, g_sd_file, g_sd_bytes, g_sd_errors, g_sd_dropped,
+        g_sd_max_write_us, static_cast<unsigned long long>(led_toggles), g_reset_cause, F.i2c_stuck ? 1 : 0,
+        static_cast<unsigned long long>(g_lag_total / 1000));
+    ::sendto(ctrl_fd, b, static_cast<size_t>(n), 0, reinterpret_cast<sockaddr *>(&ctrl_peer), sizeof(ctrl_peer));
+    loop_us_sum = loop_us_max = loops_window = 0;
+}
+
+void poll() {
+    uart_poll();
+    iwdg_check();
+    if (ctrl_fd >= 0) {
+        char b[256];
+        sockaddr_in from{};
+        socklen_t fl = sizeof(from);
+        const ssize_t n = ::recvfrom(ctrl_fd, b, sizeof(b) - 1, MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&from), &fl);
+        if (n > 0) { b[n] = 0; ctrl_peer = from; ctrl_have_peer = true; handle_ctrl(b); }
+    }
+    if (now_us() - last_status_us >= 1000000 && on_main() && !in_irq) { last_status_us = now_us(); send_status(); }
+}
+
+int udp_bind(int port) {
+    const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(static_cast<uint16_t>(port));
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (::bind(fd, reinterpret_cast<sockaddr *>(&a), sizeof(a)) != 0) { log("bind %d failed", port); return -1; }
+    return fd;
+}
+
+void wdt_thread() {
+    // Backstop for firmware that spins without touching any register (MCU time would freeze):
+    // keep the virtual clock moving with wall time so the watchdog still fires.
+    pthread_setname_np("iwdg");
+    for (;;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        const uint64_t v = g_vt.load(), w = wall_us();
+        if (w > v + 500000) g_vt.store(w - 500000);
+        iwdg_check();
+    }
+}
+} // namespace
+
+namespace { AccTimer::AccTimer(uint64_t &a) : acc(a), t0(now_us()) {} AccTimer::~AccTimer() { acc += now_us() - t0; } }
+
+int main() {
+    std::setvbuf(stderr, nullptr, _IOLBF, 0);
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0); // Real-time-ish: no timer coalescing
+    g_main_thread = pthread_self();
+    const std::string why = env("SIM_RESET_REASON", "POWERON");
+    rcc_rsr = (why == "IWDG") ? (RCC_RSR_IWDG1RSTF | RCC_RSR_PINRSTF) :
+              (why == "SW") ? (RCC_RSR_SFTRSTF | RCC_RSR_PINRSTF) :
+              (why == "BROWNOUT") ? (RCC_RSR_BORRSTF | RCC_RSR_PINRSTF) :
+              (why == "NRST") ? RCC_RSR_PINRSTF : (RCC_RSR_PORRSTF | RCC_RSR_BORRSTF | RCC_RSR_PINRSTF);
+    flash_open();
+    uart_fd = udp_bind(static_cast<int>(env_d("SIM_UART_PORT", 47011)));
+    uart_peer.sin_family = AF_INET;
+    uart_peer.sin_port = htons(static_cast<uint16_t>(env_d("SIM_UART_PEER", 47010)));
+    uart_peer.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ctrl_fd = udp_bind(static_cast<int>(env_d("SIM_CTRL_PORT", 47012)));
+    if (uart_fd >= 0) std::thread(uart_rx_thread).detach();
+    std::thread(wdt_thread).detach();
+    sd_open_image();
+    for (auto &d : tof) d.reset();
+    log("boot: reset=%s cpu_slowdown=%.0fx", why.c_str(), cpu_slowdown);
+    cpu_leave();
+    app_init();
+    for (;;) {
+        const uint64_t t0 = now_us();
+        acc_sd_wait = acc_sd_io = acc_i2c = acc_delay = 0;
+        g_lag_in_loop = 0;
+        app_loop();
+        const uint64_t dt = now_us() - t0 - std::min(g_lag_in_loop, now_us() - t0); // Host lag excluded
+        if (dt > 60000) {
+            const uint64_t known = acc_sd_wait + acc_sd_io + acc_i2c + acc_delay;
+            log("SLOW LOOP %.1f ms: sd_wait %.1f, sd_io %.1f, i2c %.1f, delay %.1f, other %.1f (fw cpu / register polling)",
+                dt / 1000.0, acc_sd_wait / 1000.0, acc_sd_io / 1000.0, acc_i2c / 1000.0, acc_delay / 1000.0,
+                (dt > known ? dt - known : 0) / 1000.0);
+        }
+        ++loops; ++loops_window;
+        loop_us_sum += dt;
+        loop_us_max = std::max(loop_us_max, dt);
+        cpu_enter();
+        poll();
+        cpu_leave();
+    }
+}

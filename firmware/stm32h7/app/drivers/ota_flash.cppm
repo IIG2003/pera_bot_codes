@@ -3,6 +3,7 @@ module;
 #include <cstdint>
 #include <cstring>
 #include "stm32h7xx_hal.h"
+#include "pb_platform.h"
 
 export module ota_flash;
 
@@ -74,7 +75,7 @@ void dcache_invalidate(uint32_t addr, uint32_t size) {
 // Stretch IWDG1 to its maximum (~32 s) for the final Bank 1 erase/copy. A 128 KB sector erase
 // can take > 2 s (datasheet max), and a watchdog reset half-way through erasing Bank 1 leaves
 // no bootable firmware (recoverable only with an ST-Link). Runs from RAM, IRQs off.
-__attribute__((section(".data.ota_ram"), noinline))
+PB_RAMFUNC
 void iwdg_stretch_max() {
     IWDG1->KR  = 0x5555U;
     IWDG1->PR  = 6U;       // /256 -> 125 Hz
@@ -85,7 +86,7 @@ void iwdg_stretch_max() {
 
 // Executes 100% from DTCMRAM (0x20000000) with interrupts disabled -> ZERO Flash fetches!
 // Erases required Bank 1 sectors, copies Bank 2 -> Bank 1 (32-byte flash words), and resets MCU.
-__attribute__((section(".data.ota_ram"), noinline, noreturn))
+PB_RAMFUNC __attribute__((noreturn))
 void ram_copy_bank2_to_bank1_and_reset(uint32_t size_bytes) {
     __disable_irq();
     __DSB();
@@ -117,8 +118,8 @@ void ram_copy_bank2_to_bank1_and_reset(uint32_t size_bytes) {
     FLASH->CR1 = FLASH_CR_PG | (3U << FLASH_CR_PSIZE_Pos);
     __DSB();
 
-    const volatile uint32_t *src = reinterpret_cast<const volatile uint32_t *>(kBank2Base);
-    volatile uint32_t       *dst = reinterpret_cast<volatile uint32_t *>(kBank1Base);
+    const volatile uint32_t *src = reinterpret_cast<const volatile uint32_t *>(pb::flash_ptr(kBank2Base));
+    volatile uint32_t       *dst = reinterpret_cast<volatile uint32_t *>(pb::flash_ptr(kBank1Base));
 
     for (uint32_t off = 0; off < aligned_size; off += 32U) {
         if ((off & 0x3FFU) == 0U) IWDG1->KR = 0xAAAAU; // Feed hardware watchdog during RAM copy
@@ -162,7 +163,7 @@ inline bool flush_flash_word(Session &s) {
     const uint32_t addr = kBank2Base + s.written;
     const HAL_StatusTypeDef st = HAL_FLASH_Program(
         FLASH_TYPEPROGRAM_FLASHWORD, addr,
-        reinterpret_cast<uint32_t>(s.word_buf));
+        pb::data_addr(s.word_buf));
     s.word_fill = 0U;
     if (st != HAL_OK) return false;
     s.written += 32U;
@@ -288,7 +289,7 @@ inline void handle_uart2_frame() {
         // Verify full CRC-32 directly over staged image in Bank 2 (0x08100000).
         // Invalidate first so the CPU reads what was programmed, not stale cached lines.
         detail::dcache_invalidate(kBank2Base, s.total_size);
-        const uint8_t *b2 = reinterpret_cast<const uint8_t *>(kBank2Base);
+        const uint8_t *b2 = const_cast<const uint8_t *>(pb::flash_ptr(kBank2Base));
         const uint32_t actual_crc = detail::crc32_update(0U, b2, s.total_size);
         if (actual_crc != s.expected_crc) {
             detail::send_ack(kAckCrc, 0U);

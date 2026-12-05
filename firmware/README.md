@@ -194,29 +194,30 @@ Competition rules require **100% autonomous operation with zero wireless communi
 
 ## Software-in-the-Loop Simulator (`sim/`)
 
-Runs the **real, unmodified** ESP32-CAM and ESP32U dongle firmware as macOS processes, wired through
-virtual links, under the boards' real constraints, with fault injection and automatic checks.
+Runs the **real, unmodified firmware of all three boards** — ESP32-CAM, ESP32U dongle and the STM32H743 app
+(C++23 modules) — as macOS processes wired through virtual links, under the boards' real constraints, with fault
+injection and automatic checks. PeraBots Studio can attach to it like to the real robot.
 
 ```fish
-xmake sim                                   # build + 4-min fault soak (antenna fitted, -60 dBm)
+xmake sim                                   # build + fault soak (all 3 boards, antenna fitted, -60 dBm)
+xmake sim -- --scenario ota                 # stage 3: OTA (camera + STM32), lossy OTA, aborted OTA, weak-supply brownout
 xmake sim -- --duration 3600                # 1-hour soak
 xmake sim -- --rssi -83                     # today's real link (no dongle antenna)
 xmake sim -- --studio --scenario clean      # watch the simulated robot live in PeraBots Studio
-xmake sim -- --millis-offset 4294900000     # cross the 49.7-day millis() wrap
+python3 sim/suite.py                        # full test suite (~21 min)
 ```
 
-| Constraint | Model |
+| Board model | Constraints |
 | :--- | :--- |
-| CPU | ESP32 @ 240 MHz ≈ 20× slower than M1 (per-thread CPU-time dilation); JPEG encode charged at ~1.2 µs/pixel |
-| Memory / stacks | 160 KB heap, 4 MB PSRAM budgets (allocations fail beyond); real task stack sizes |
-| UART | Byte-paced at baud; 4 KB TX buffer blocks writers; 256 B RX buffer drops on overflow |
-| ESP-NOW | Airtime at the PHY rate, MAC retries/ACK, 8-deep TX queue, bursty fading calibrated to the real robot (~10 % incomplete frames at −83 dBm) |
-| Watchdog / resets | Core-0 task WDT (5 s); brownout / restart / panic restart the board with the right reset reason; RTC RAM persists |
+| ESP32-CAM / dongle (`sim/shim`) | ESP32 CPU ≈ 20× slower than M1; 160 KB heap / 4 MB PSRAM budgets; real stack sizes; UARTs byte-paced at baud with real TX/RX buffers; ESP-NOW airtime, MAC retries, 8-deep TX queue, bursty fading calibrated to the robot; core-0 task WDT; brownout / restart / panic resets with RTC RAM; weak-supply brownout model |
+| STM32H743 (`sim/stm32shim`) | Register-level model at real addresses: USART2 1-byte RDR with overrun + RXNE IRQ, QTR-8RC RC discharge, XSHUT power, 8 VL53L0X register maps (paging, SPAD NVM, ref-cal, 33 ms ranging, range status), I2C @ 100 kHz, IWDG1, DWT, file-backed dual-bank flash with real erase times, SYSRESETREQ, FAT32 SD card image with card-busy / GC timing; **virtual MCU clock** (host stalls are excluded from timing) |
 
-Faults injected: RF blackouts (8 s / 30 s), marginal link, camera brownouts (×2), sensor DMA stall, camera crash,
-dongle USB replug. Checks: every freeze explained and recovered within budget, no crashes / WDT resets, commands
-confirmed, telemetry alive while video is stalled, brownout guard steps TX power down, **0 memory leaks**
-(`leaks`) and flat RSS. Reports and per-second timelines go to `sim/out/<run>/`.
+Faults: RF blackouts (8 s / 30 s), marginal link, camera brownouts, sensor DMA stall, camera crash, dongle replug,
+ToF sensor dead / stalled, stuck I2C bus, SD card removed, SD write errors, OTA under loss, OTA aborted mid-way,
+flash FULL on a weak supply. Checks: every video freeze explained and recovered in budget; no crashes / watchdog
+resets; STM32 loop time with per-pass attribution; watchdog margin; zero UART overruns; vision packets and
+telemetry flowing; ToF / I2C / SD recovery times; SD log content (read back with FatFs); OTA images byte-identical;
+0 memory leaks; flat RSS. Reports, timelines and the SD image go to `sim/out/<run>/`.
 
 ---
 

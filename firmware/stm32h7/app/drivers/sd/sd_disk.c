@@ -104,6 +104,11 @@ int     sd_disk_ready(void)      { return s_ready; }
 uint8_t sd_disk_bus_width(void)  { return s_bus_width; }
 int     sd_disk_last_error(void) { return s_last_error; }
 
+/* One CMD13 (~50 us): is the card still programming the last write? */
+int sd_disk_busy(void) {
+    return s_ready && HAL_SD_GetCardState(&hsd1) != HAL_SD_CARD_TRANSFER;
+}
+
 /* Card back in TRANSFER state (programming finished), bounded */
 static int wait_ready(uint32_t timeout_ms) {
     const uint32_t t0 = HAL_GetTick();
@@ -126,6 +131,7 @@ DSTATUS disk_initialize(BYTE pdrv) {
 
 DRESULT disk_read(BYTE pdrv, BYTE *buff, DWORD sector, UINT count) {
     if (pdrv != 0 || !s_ready) return RES_NOTRDY;
+    if (!wait_ready(750U)) return RES_ERROR;          /* Previous write still programming */
     feed_iwdg();
     if (HAL_SD_ReadBlocks(&hsd1, buff, sector, count, 500U) != HAL_OK) {
         s_last_error = (int)hsd1.ErrorCode;
@@ -136,13 +142,16 @@ DRESULT disk_read(BYTE pdrv, BYTE *buff, DWORD sector, UINT count) {
 
 DRESULT disk_write(BYTE pdrv, const BYTE *buff, DWORD sector, UINT count) {
     if (pdrv != 0 || !s_ready) return RES_NOTRDY;
+    /* Wait for the PREVIOUS write's programming here, not after this one: the card's busy time
+       (usually < 5 ms, flash garbage collection 80-250 ms) then overlaps the robot loop, and
+       sdlog only starts a write when sd_disk_busy() says the card is idle. */
+    if (!wait_ready(750U)) return RES_ERROR;
     feed_iwdg();
     if (HAL_SD_WriteBlocks(&hsd1, (uint8_t *)buff, sector, count, 500U) != HAL_OK) {
         s_last_error = (int)hsd1.ErrorCode;
         return RES_ERROR;
     }
-    /* Card busy while it programs flash (usually < 5 ms, garbage collection up to ~250 ms) */
-    return wait_ready(750U) ? RES_OK : RES_ERROR;
+    return RES_OK;
 }
 
 DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff) {

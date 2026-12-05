@@ -37,7 +37,7 @@ inline bool ir_state = true;
 inline void enable_dwt_cycle_counter() {
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
     // Cortex-M7 (STM32H7) requires unlocking DWT LAR before enabling CYCCNT!
-    *reinterpret_cast<volatile uint32_t *>(0xE0001FB0U) = 0xC5ACCE55U;
+    DWT->LAR = 0xC5ACCE55U;
     DWT->CYCCNT = 0U;
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 }

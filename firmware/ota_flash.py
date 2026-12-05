@@ -79,15 +79,23 @@ def open_serial(port: str, baud: int = 921600) -> int:
     termios.tcsetattr(fd, termios.TCSANOW, attrs)
     if sys.platform == "darwin":
         buf = array.array("I", [baud])
-        fcntl.ioctl(fd, IOSSIOSPEED, buf)
-    # Drain stale camera frames
+        try:
+            fcntl.ioctl(fd, IOSSIOSPEED, buf)
+        except OSError:
+            if os.path.realpath(port).startswith("/dev/cu."):
+                raise   # A real USB adapter refusing the baud is an error
+            # Pseudo-terminal (SIL simulator's virtual dongle): no baud rate to set
+    # Drain stale camera frames. Time-bounded: with the camera streaming, the port is almost never
+    # quiet for 20 ms, and the old "until quiet" loop could stall the start of an OTA for minutes.
+    # (wait_ack() scans for the ACK pattern, so leftover video bytes are harmless.)
     time.sleep(0.1)
-    while True:
+    t_end = time.monotonic() + 0.3
+    while time.monotonic() < t_end:
         r, _, _ = select.select([fd], [], [], 0.02)
         if not r:
             break
         try:
-            os.read(fd, 8192)
+            os.read(fd, 65536)
         except BlockingIOError:
             break
     return fd
@@ -105,7 +113,10 @@ def send_ota_pkt(fd: int, sub: int, payload: bytes) -> None:
         sent += n
 
 
-def wait_ack(fd: int, timeout_s: float) -> tuple[int, int] | None:
+def wait_ack(fd: int, timeout_s: float, accept) -> tuple[int, int] | None:
+    """Wait for an ACK that `accept(status, seq)` wants. Other ACKs (late duplicates of an earlier
+    retry, still in flight on the radio) are consumed and ignored: taking the first ACK seen made
+    OTA_END fail with "unexpected status 0" when a stale DATA ACK arrived after END was sent."""
     deadline = time.monotonic() + timeout_s
     buf = bytearray()
     while time.monotonic() < deadline:
@@ -119,27 +130,40 @@ def wait_ack(fd: int, timeout_s: float) -> tuple[int, int] | None:
             except BlockingIOError:
                 pass
         # Scan for 'P','B',0x06,<status>,<seq_lo>,<seq_hi>
-        idx = buf.find(b"PB\x06")
-        if idx >= 0 and len(buf) >= idx + 6:
+        while True:
+            idx = buf.find(b"PB\x06")
+            if idx < 0 or len(buf) < idx + 6:
+                break
             status = buf[idx + 3]
             seq = struct.unpack("<H", buf[idx + 4 : idx + 6])[0]
-            return status, seq
+            del buf[: idx + 6]
+            if accept(status, seq):
+                return status, seq
         if len(buf) > 16384:
             del buf[:-64]
     return None
 
 
 def send_with_retry(fd: int, sub: int, payload: bytes, expect_seq: int | None,
-                    timeout_s: float = 0.5, retries: int = 8) -> tuple[int, int]:
+                    timeout_s: float = 0.5, retries: int = 8, final: bool = False) -> tuple[int, int]:
+    """final=True (OTA_END): only DONE / CRC / FLASH answers count; plain OK ACKs are stale."""
+    def accept(status, seq):
+        if status in (ACK_FLASH, ACK_DONE):
+            return True
+        if final:
+            return status == ACK_CRC
+        return status == ACK_OK and (expect_seq is None or seq == expect_seq)
+
     for attempt in range(1, retries + 1):
         send_ota_pkt(fd, sub, payload)
-        res = wait_ack(fd, timeout_s)
+        res = wait_ack(fd, timeout_s, accept)
         if res is not None:
             status, seq = res
-            if status in (ACK_OK, ACK_DONE) and (expect_seq is None or seq == expect_seq):
-                return status, seq
             if status == ACK_FLASH:
                 sys.exit(f"\nERROR: Target reported Flash write error at seq={seq}!")
+            if status == ACK_CRC and final:
+                sys.exit("\nERROR: Target reported CRC-32 mismatch over the received image.")
+            return status, seq
         if attempt < retries:
             time.sleep(0.03)
     sys.exit("\nERROR: Wireless OTA timed out waiting for ACK. Check robot power & ESP-NOW link.")
@@ -212,7 +236,7 @@ def main() -> None:
         # 3) OTA_END -> verify CRC-32 + swap + reboot!
         print("\n      Verifying CRC-32 & rebooting target...")
         end_payload = struct.pack("<BI", target_id, crc)
-        status, _ = send_with_retry(fd, SUB_END, end_payload, expect_seq=None, timeout_s=4.5, retries=3)
+        status, _ = send_with_retry(fd, SUB_END, end_payload, expect_seq=None, timeout_s=4.5, retries=3, final=True)
         dt = time.monotonic() - t0
         if status == ACK_DONE:
             print(f"SUCCESS! {label} updated wirelessly in {dt:.1f} s and is rebooting now.")

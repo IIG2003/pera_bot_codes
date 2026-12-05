@@ -5,7 +5,11 @@
 #define _FS_MINIMIZE   0
 #define _USE_STRFUNC   0
 #define _USE_FIND      0
+#ifdef PB_SIM
+#define _USE_MKFS      1     /* SIL simulator formats its virtual card image */
+#else
 #define _USE_MKFS      0
+#endif
 #define _USE_FASTSEEK  0
 #define _USE_EXPAND    0
 #define _USE_CHMOD     0

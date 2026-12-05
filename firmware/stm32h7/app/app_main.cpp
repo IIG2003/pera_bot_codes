@@ -231,8 +231,14 @@ extern "C" void app_loop(void) {
             g_logged_ota = true;
             sdlog::event("ota begin");
             sdlog::close();
+            publish_sd_stats();        // Status shows PAUSED during the OTA (was stale "logging")
         }
     } else {
+        if (g_logged_ota) {            // OTA ended without the reset (aborted / timed out): log again
+            g_logged_ota = false;
+            sdlog::resume();
+            sdlog::event("ota aborted, logging resumed");
+        }
         if (g_tof.online_mask != g_logged_tof_mask) {
             sdlog::event("tof online 0x%02X -> 0x%02X", static_cast<unsigned>(g_logged_tof_mask),
                          static_cast<unsigned>(g_tof.online_mask));
@@ -243,7 +249,9 @@ extern "C" void app_loop(void) {
             g_logged_uart_drops = vision::g_tx_dropped;
         }
         if ((now - g_last_log_ms) >= 100U) {
-            g_last_log_ms = now;
+            // Fixed 10 Hz cadence (g_last_log_ms = now drifted to ~8.5 Hz with loop jitter);
+            // resync after a long stall instead of bursting catch-up rows
+            g_last_log_ms = ((now - g_last_log_ms) > 1000U) ? now : g_last_log_ms + 100U;
             sdlog::line("%lu,%u,%d,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%lu,%u,%d,%d,%u,%d,%d,%lu,%lu",
                         static_cast<unsigned long>(now), g_ir.ir_on ? 1U : 0U, static_cast<int>(g_ir.position),
                         g_ir.norm[0], g_ir.norm[1], g_ir.norm[2], g_ir.norm[3],

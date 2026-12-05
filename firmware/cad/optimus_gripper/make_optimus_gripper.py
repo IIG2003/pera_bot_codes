@@ -48,52 +48,53 @@ R_M2_CLEAR = 2.25 / 2.0          # Ø2.25 mm — M2 clearance (servo spline cent
 OUT_DIR = HERE / 'optimus_gripper'
 PERM_DIR = Path('/Users/kenura/projects/perabots/cad/optimus_gripper')
 
-# ------------------------------------------------------------------ gear & 4-bar parameters
-MOD = 1.25                   # gear module (mm) — crisp & strong on 0.4 mm nozzle
+# ------------------------------------------------------------------ gear & 4-bar parameters (COMPACT <= 200 mm box!)
+MOD = 1.00                   # gear module (mm) — compact & crisp on 0.4 mm nozzle
 PA_DEG = 20.0                # standard 20 deg involute pressure angle
-BACKLASH = 0.14              # total tooth thinning for smooth FDM PLA meshing (mm)
-Z_PIN = 12                   # servo pinion teeth (R_p = 7.50 mm)
-Z_MAS = 20                   # master gear teeth  (R_m = 12.50 mm)
-R_PIN = 0.5 * MOD * Z_PIN    # 7.50 mm
-R_MAS = 0.5 * MOD * Z_MAS    # 12.50 mm
+BACKLASH = 0.12              # total tooth thinning for smooth FDM PLA meshing (mm)
+Z_PIN = 12                   # servo pinion teeth (R_p = 6.00 mm)
+Z_MAS = 20                   # master gear teeth  (R_m = 10.00 mm)
+R_PIN = 0.5 * MOD * Z_PIN    # 6.00 mm
+R_MAS = 0.5 * MOD * Z_MAS    # 10.00 mm
 
 # Pivot centers in carriage frame (x forward, y left)
-X_MAS, Y_MAS = 29.0, R_MAS                           # (29.0, ±12.50) — exact 25.0 mm mesh
-# Pinion meshes with Left Master (s=+1) at exact center distance R_PIN + R_MAS = 20.00 mm
-PIN_ANG = math.radians(11.5)                         # slight inward offset behind Left Master
-X_PIN = X_MAS - (R_PIN + R_MAS) * math.cos(PIN_ANG)  # 9.40 mm (completely clear of base!)
-Y_PIN = Y_MAS - (R_PIN + R_MAS) * math.sin(PIN_ANG)  # 8.51 mm
+# Side-mounted pinion at (12.0, +25.87): exact 16.00 mm mesh, clears BOTH OV3660 camera AND Jaw L!
+X_MAS, Y_MAS = 14.0, R_MAS                           # (14.0, ±10.00) — exact 20.0 mm mesh
+X_PIN = X_MAS - 2.0                                  # 12.00 mm (clear in front of OV3660 camera!)
+Y_PIN = Y_MAS + math.sqrt((R_PIN + R_MAS) ** 2 - 2.0 ** 2)  # +25.874 mm (exact 16.00 mm mesh)
 
 # 4-bar parallelogram geometry (identical on L & R)
-# Placed at x=46.5 so distance to Master center (29, 12.5) is 18.85 mm > R_tip(13.65) + boss(3.8) = 17.45 mm!
-X_IDL, Y_IDL = 46.5, 5.5                             # front idler pivots on base nose
-DX_PI = X_IDL - X_MAS                                # +17.5 mm
-DY_PI = Y_IDL - Y_MAS                                # -7.0 mm (inward)
-L_ARM = 32.0                                         # drive crank & idler link length
+# Distance Master(14,10) -> Idler(29.5, 4.5) = 16.45 mm > R_tip(10.92) + boss(3.6) = 14.52 mm!
+X_IDL, Y_IDL = 30.5, 4.5                             # front idler pivots on base nose
+DX_PI = X_IDL - X_MAS                                # +15.5 mm
+DY_PI = Y_IDL - Y_MAS                                # -5.5 mm (inward)
+L_ARM = 26.0                                         # compact drive crank & idler link length
 
 # Opening angle alpha (angle of drive arm from +x outward):
-#   alpha = 16 deg -> inner jaw gap ~ 34 mm (tightly closed)
-#   alpha = 32 deg -> inner jaw gap = 50.0 mm (nominal 50 mm Cube / Cylinder grip!)
-#   alpha = 70 deg -> inner jaw gap ~ 77 mm (+27 mm clearance for easy approach!)
-ALPHA_CLOSED = 16.0
-ALPHA_GRIP = 32.0
-ALPHA_OPEN = 70.0
+#   alpha =  5 deg -> inner jaw gap ~ 17.1 mm (tightly closed, 187.7 mm total length)
+#   alpha = 46 deg -> inner jaw gap = 50.0 mm (nominal 50 mm Cube / Cylinder grip, 179.9 mm)
+#   alpha = 72 deg -> inner jaw gap ~ 62.1 mm (open/stowed, 169.8 mm — 30 mm inside 200 mm box!)
+ALPHA_CLOSED = 5.0
+ALPHA_GRIP = 46.0
+ALPHA_OPEN = 72.0
 
-# Z-stack (in carriage frame; carriage lowered has BAR_LOW z = 21 mm above floor)
-# Placed at z = 14..30 mm so the underside MG90S clears the QTR-8RC line sensor cleanly!
-Z_BASE_BOT = 14.0            # bottom of lower base plate (35 mm above floor when lowered)
-Z_BASE_T = 3.2               # lower base plate thickness -> top at z = 17.2
-Z_GEAR_Z0 = 17.5             # gear layer bottom (0.3 mm washer clearance)
-Z_GEAR_T = 5.0               # gear & drive arm thickness -> top at z = 22.5
-Z_IDL_Z0 = 23.0              # idler link layer bottom -> top at z = 26.2
-Z_IDL_T = 3.2
-Z_TOP_Z0 = 26.8              # upper bridge plate (sandwiches shafts for zero wobble)
-Z_TOP_T = 3.0                # top at z = 29.8
+# Z-stack (in carriage frame; carriage lowered has BAR_LOW z = 21 mm above floor).
+# Top of a 50 mm competition Cube/Cylinder sits at z_car = 50 - 21 = 29.0 mm!
+# So the ENTIRE gear deck & servo sit ABOVE z_car = 31.5 mm (z_world = 52.5 mm, 2.5 mm clear over block!)
+# and ONLY the two parallel jaw blades drop down on the left/right sides to grip the 50 mm piece!
+Z_BASE_BOT = 31.5            # flat roof hovering 2.5 mm ABOVE the 50 mm block (z_world = 52.5 mm)
+Z_BASE_T = 3.0               # lower base plate -> top at z = 34.5
+Z_GEAR_Z0 = 34.8             # gear layer bottom (0.3 mm washer clearance)
+Z_GEAR_T = 5.0               # gear & drive arm thickness -> top at z = 39.8
+Z_IDL_Z0 = 40.2              # idler link layer bottom -> top at z = 43.2
+Z_IDL_T = 3.0
+Z_TOP_Z0 = 43.6              # upper bridge plate (sandwiches shafts for zero wobble)
+Z_TOP_T = 2.8                # top at z = 46.4
 
-# Jaw vertical span (hangs cleanly down to z = -12 mm => 9 mm above floor when lowered!)
+# Jaw vertical span: drops cleanly down the sides of the 50 mm block (z_world = 9..50 mm!)
 Z_JAW_BOT = -12.0
-Z_JAW_TOP = 17.0
-JAW_PAD_INSET = 4.5          # inner gripping face sits 4.5 mm inside outer pivot line
+Z_JAW_TOP = 34.3
+JAW_PAD_INSET = 3.7          # inner gripping face sits 3.7 mm inside outer pivot line
 
 
 # ------------------------------------------------------------------ involute gear builder
@@ -154,27 +155,32 @@ def extrude_poly(pts: list[tuple[float, float]], z0: float, z1: float) -> m3d.Ma
 
 
 def make_pinion() -> m3d.Manifold:
-    """12-tooth servo pinion gear (origin at gear center, z = 0..Z_GEAR_T)."""
+    """12-tooth servo pinion gear (origin at gear center, z = 0..Z_GEAR_T).
+    Driven from ABOVE by the top-mounted MG90S servo (zero underside protrusion into 50 mm block!).
+    """
     gear = extrude_poly(_involute_gear_2d(Z_PIN), 0.0, Z_GEAR_T)
-    boss = cyl(0, 0, -1.8, Z_GEAR_T, 4.4, 32)  # hub for MG90S servo horn screw
-    # MG90S spline press-fit bore + M2 center screw hole
-    bore = cyl(0, 0, -2.5, 2.6, 2.45, 24)
-    screw_h = cyl(0, 0, -2.5, Z_GEAR_T + 1.0, R_M2_CLEAR, 20)
+    boss = cyl(0, 0, 0.0, Z_GEAR_T + 1.8, 4.4, 32)  # upward hub meets top-mounted MG90S spline
+    bore = cyl(0, 0, Z_GEAR_T - 2.6, Z_GEAR_T + 2.5, 2.45, 24)
+    screw_h = cyl(0, 0, -1.0, Z_GEAR_T + 2.5, R_M2_CLEAR, 20)
     return union([gear, boss]) - union([bore, screw_h])
 
 
 def make_master_gear(side: int = 1) -> m3d.Manifold:
-    """20-tooth master drive gear + integrated 32 mm crank arm (origin at gear center).
+    """20-tooth master drive gear + integrated 26 mm crank arm (origin at gear center).
     In local frame: crank arm points along +x; z = 0..Z_GEAR_T.
+    For Right gear (side=-1), ONLY the gear teeth are phase-shifted by 180/Z_MAS (9 deg)
+    so teeth mesh dead-center while BOTH L & R crank arms stay 100% aligned with the jaw bolts!
     """
     gear = extrude_poly(_involute_gear_2d(Z_MAS), 0.0, Z_GEAR_T)
+    if side < 0:
+        gear = gear.rotate([0, 0, 180.0 / Z_MAS])
     # Weight-saving spoke cutouts inside the gear web
     spokes = []
     for k in range(5):
         ang = math.radians(36.0 + k * 72.0)
-        if abs(((ang + math.pi) % (2 * math.pi)) - math.pi) < 0.55:
+        if abs(((ang + math.pi) % (2 * math.pi)) - math.pi) < 0.65:
             continue  # keep solid where crank arm attaches along +x
-        spokes.append(cyl(6.6 * math.cos(ang), 6.6 * math.sin(ang), -1.0, Z_GEAR_T + 1.0, 2.1, 20))
+        spokes.append(cyl(5.4 * math.cos(ang), 5.4 * math.sin(ang), -1.0, Z_GEAR_T + 1.0, 1.5, 18))
     # Integrated 32 mm drive crank arm along +x
     arm = M.batch_hull([cyl(0, 0, 0, Z_GEAR_T, 4.8, 28),
                         cyl(L_ARM, 0, 0, Z_GEAR_T, 4.4, 28)])
@@ -204,45 +210,42 @@ def make_jaw(side: int = 1) -> m3d.Manifold:
     ix, iy = DX_PI, DY_PI                    # (+14.0, -7.0) for side=+1
     pad_y = -JAW_PAD_INSET                   # -4.5 mm rel. outer pivot
 
-    # Clean CCW polygon for the jaw blade (contoured Optimus profile + shallow cylinder V-notch)
-    # Bottom edge (inner gripping face along y = pad_y, left-to-right), then top edge (right-to-left)
+    # Clean CCW polygon for the compact jaw blade (fits inside 200 mm limit box!)
     blade_pts = [
-        (ix - 2.0, iy - 3.5),                # inner pivot rear-bottom
-        (20.0, pad_y),                       # start of gripping pad
-        (28.0, pad_y),
-        (32.0, pad_y + 1.8),                 # shallow V-notch cradles Ø50 mm cylinder
-        (36.0, pad_y),
-        (44.0, pad_y),                       # pad tip bottom
-        (45.5, pad_y + 3.0),                 # rounded nose
-        (43.5, pad_y + 7.2),                 # pad tip top
-        (20.0, pad_y + 7.5),                 # jaw shoulder top
-        (ix + 1.0, iy + 4.5),                # inner pivot top
-        (-3.5, 4.0),                         # outer pivot top
-        (-3.5, -4.0),                        # outer pivot bottom
+        (ix - 2.0, iy - 3.2),                # inner pivot rear-bottom
+        (16.0, pad_y),                       # start of gripping pad
+        (21.5, pad_y),
+        (25.0, pad_y + 1.5),                 # shallow V-notch cradles Ø50 mm cylinder
+        (28.5, pad_y),
+        (33.5, pad_y),                       # pad tip bottom
+        (34.8, pad_y + 2.8),                 # rounded nose
+        (33.0, pad_y + 6.8),                 # pad tip top
+        (16.0, pad_y + 7.0),                 # jaw shoulder top
+        (ix + 1.0, iy + 4.2),                # inner pivot top
+        (-3.5, 3.8),                         # outer pivot top
+        (-3.5, -3.8),                        # outer pivot bottom
     ]
-    # Top linkage bridge connecting outer pivot -> inner pivot -> jaw shoulder (sits just under gear arm)
     top_bridge = extrude_poly(blade_pts, Z_GEAR_Z0 - 5.5, Z_GEAR_Z0 - 0.5)
-    # Lower gripping finger pad dropping down to Z_JAW_BOT (9 mm above floor when lowered!)
     pad_pts = [
-        (19.0, pad_y),
-        (28.0, pad_y),
-        (32.0, pad_y + 1.8),
-        (36.0, pad_y),
-        (44.0, pad_y),
-        (45.5, pad_y + 3.0),
-        (43.5, pad_y + 7.2),
-        (19.0, pad_y + 7.5),
+        (15.5, pad_y),
+        (21.5, pad_y),
+        (25.0, pad_y + 1.5),
+        (28.5, pad_y),
+        (33.5, pad_y),
+        (34.8, pad_y + 2.8),
+        (33.0, pad_y + 6.8),
+        (15.5, pad_y + 7.0),
     ]
     pad_drop = extrude_poly(pad_pts, Z_JAW_BOT, Z_GEAR_Z0 - 0.5)
 
     # Fine grip serrations along flat pad zones (CCW triangles)
     teeth = []
-    for x0, x1 in ((20.0, 27.0), (36.5, 43.0)):
+    for x0, x1 in ((16.5, 20.5), (29.0, 32.5)):
         x = x0
         while x <= x1:
-            t_pts = [(x, pad_y + 0.1), (x + 0.8, pad_y - 0.7), (x + 1.6, pad_y + 0.1)]
+            t_pts = [(x, pad_y + 0.1), (x + 0.7, pad_y - 0.65), (x + 1.4, pad_y + 0.1)]
             teeth.append(extrude_poly(t_pts, Z_JAW_BOT + 1.0, Z_GEAR_Z0 - 2.0))
-            x += 2.0
+            x += 1.8
 
     # Idler boss rising up cleanly to meet the idler link at Z_IDL_Z0
     idl_boss = cyl(ix, iy, Z_GEAR_Z0 - 5.5, Z_IDL_Z0 - 0.3, 4.2, 24)
@@ -260,24 +263,22 @@ def make_base_plate() -> m3d.Manifold:
     Holds the single MG90S/SG90 grip servo cleanly underneath (zero dual-servo bulk!).
     """
     z0, z1 = Z_BASE_BOT, Z_BASE_BOT + Z_BASE_T
-    # Contoured central Optimus deck (CCW, starts at x = 0.0 so it clears chassis base!)
+    # Compact contoured central Optimus deck (trimmed cleanly so Jaw L clears at alpha=72 deg!)
     deck_pts = [
-        (0.0, -24.0),
-        (31.0, -23.0),
-        (52.0, -10.0),
-        (52.0, 10.0),
-        (31.0, 23.0),
-        (0.0, 24.0),
+        (0.0, -21.0),
+        (18.0, -20.0),
+        (35.0, -9.0),
+        (35.0, 9.0),
+        (15.0, 29.0),
+        (0.0, 29.0),
     ]
     deck = extrude_poly(deck_pts, z0, z1)
 
     # Rear cross-beam bridging out to the existing lift side frames (y = ±58..61 mm)
-    # Kept flush at z0..z1 (14.0..17.2 mm) in the center so pinion/gears spin completely clear above it,
-    # with stepped stiffening ribs outside y = ±24 mm!
     rear_beam = union([
         box(-1.5, 6.0, -claw.FRAME_Y[1], claw.FRAME_Y[1], z0, z1),
-        box(-1.5, 6.0, 24.0, claw.FRAME_Y[1], z0, z1 + 4.0),
-        box(-1.5, 6.0, -claw.FRAME_Y[1], -24.0, z0, z1 + 4.0),
+        box(-1.5, 6.0, 38.0, claw.FRAME_Y[1], z0, z1 + 4.0),
+        box(-1.5, 6.0, -claw.FRAME_Y[1], -25.0, z0, z1 + 4.0),
     ])
 
     # Side ears matching make_claw.py's EXACT 4-bar lift pivot bolts (C_OFF, LINK_H)!
@@ -297,53 +298,45 @@ def make_base_plate() -> m3d.Manifold:
             cuts.append(cyl_axis([claw.C_OFF[0], s * (claw.FRAME_Y[0] - 1.5) if s > 0 else -claw.FRAME_Y[1] - 1.5,
                                   claw.C_OFF[1] + dz], [0, 1, 0], R_M3_CLEAR, 7.0, 24))
 
-    # MG90S / SG90 servo pocket underneath, shaft aligned at (X_PIN, Y_PIN)
+    # Top-mounted MG90S servo bracket (body extends OUTWARD along +y = 18..41 mm so it clears
+    # BOTH the OV3660 camera sweep AND optimus_top_bridge AND the 50 mm competition block!)
     sv_x0, sv_x1 = X_PIN - claw.SV_W / 2 - 0.25, X_PIN + claw.SV_W / 2 + 0.25
-    sv_y1 = Y_PIN + claw.SV_SHAFT + 0.25
-    sv_y0 = sv_y1 - claw.SV_L - 0.5
-    collar = box(sv_x0 - 2.5, sv_x1 + 2.5, sv_y0 - 4.5, sv_y1 + 4.5, z0 - 4.0, z1)
-    cuts.append(box(sv_x0, sv_x1, sv_y0, sv_y1, z0 - 5.0, z1 + 1.0))
+    sv_y0 = Y_PIN - claw.SV_SHAFT - 0.25
+    sv_y1 = sv_y0 + claw.SV_L + 0.5
     sv_tab_yc = 0.5 * (sv_y0 + sv_y1)
+    sv_shelf = box(sv_x0 - 2.5, sv_x1 + 2.5, sv_y0 - 4.0, sv_y1 + 4.5, Z_TOP_Z0, Z_TOP_Z0 + 3.0)
+    sv_post  = box(-1.5, 2.0, 38.0, 46.0, z0, Z_TOP_Z0 + 3.0)
+    cuts.append(box(sv_x0, sv_x1, sv_y0, sv_y1, Z_TOP_Z0 - 1.0, Z_TOP_Z0 + 4.0))
     for dy in (-claw.SV_TAB_HOLES / 2, claw.SV_TAB_HOLES / 2):
-        cuts.append(cyl(X_PIN, sv_tab_yc + dy, z0 - 5.0, z1 + 1.0, R_M2_TAP, 16))
+        cuts.append(cyl(X_PIN, sv_tab_yc + dy, Z_TOP_Z0 - 1.0, Z_TOP_Z0 + 4.0, R_M2_TAP, 16))
 
-    # Integral stepped spacer bosses on optimus_base so NO part floats in mid-air:
-    # - At Idler pivots (X_IDL, ±Y_IDL): solid pillar rises from z1 (17.2) -> Z_IDL_Z0 - 0.3 (22.7)
-    #   so both idler links rest directly on solid PLA bearing pads!
-    # - At Master pivots (X_MAS, ±Y_MAS): 0.2 mm low-friction thrust pad under each 20T gear.
+    # Integral stepped spacer bosses on optimus_base so NO part floats in mid-air
     bosses = []
     for s in (1, -1):
-        bosses.append(cyl(X_IDL, s * Y_IDL, z1, Z_IDL_Z0 - 0.3, 3.8, 24))
-        bosses.append(cyl(X_MAS, s * Y_MAS, z1, Z_GEAR_Z0 - 0.1, 4.6, 24))
+        bosses.append(cyl(X_IDL, s * Y_IDL, z1, Z_IDL_Z0 - 0.3, 3.6, 24))
+        bosses.append(cyl(X_MAS, s * Y_MAS, z1, Z_GEAR_Z0 - 0.1, 4.4, 24))
 
-    # Pinion hub clearance bore around (X_PIN, Y_PIN) so 12T pinion hub clears base deck cleanly
-    cuts.append(cyl(X_PIN, Y_PIN, z0 - 1.0, z1 + 1.0, 5.0, 24))
-    # Rear cross-beam stops at z1 (17.2) under gear sweep zone so gears & pinion have full clearance
-    # M3 clearance pivot holes for both Master gears and both Idler links
     for s in (1, -1):
         cuts.append(cyl(X_MAS, s * Y_MAS, z0 - 1.0, Z_GEAR_Z0 + 1.0, R_M3_CLEAR, 24))
         cuts.append(cyl(X_IDL, s * Y_IDL, z0 - 1.0, Z_IDL_Z0 + 1.0, R_M3_CLEAR, 24))
 
-    return union([deck, rear_beam, collar] + ears + bosses) - union(cuts)
+    return union([deck, rear_beam, sv_shelf, sv_post] + ears + bosses) - union(cuts)
 
 
 def make_top_bridge() -> m3d.Manifold:
-    """Upper sandwich plate with integral downward spacer bosses tying all 4 pivot bolts rigidly!
-    When M3x20 + nyloc nuts are tightened, the bosses clamp solid while gears/idlers spin freely.
-    """
+    """Upper sandwich plate with integral downward spacer bosses tying all 4 pivot bolts rigidly!"""
     z0, z1 = Z_TOP_Z0, Z_TOP_Z0 + Z_TOP_T
     pts = [
-        (18.0, -18.5),
-        (51.5, -10.5),
-        (51.5, 10.5),
-        (18.0, 18.5),
+        (7.5, -15.5),
+        (34.5, -9.5),
+        (34.5, 9.5),
+        (7.5, 15.5),
     ]
     plate = extrude_poly(pts, z0, z1)
-    # Downward integral spacer bosses reaching cleanly down to 0.3 mm above Master Gears & Idlers
     bosses = []
     for s in (1, -1):
-        bosses.append(cyl(X_MAS, s * Y_MAS, Z_GEAR_Z0 + Z_GEAR_T + 0.3, z0, 4.6, 24))
-        bosses.append(cyl(X_IDL, s * Y_IDL, Z_IDL_Z0 + Z_IDL_T + 0.3, z0, 4.2, 24))
+        bosses.append(cyl(X_MAS, s * Y_MAS, Z_GEAR_Z0 + Z_GEAR_T + 0.3, z0, 4.4, 24))
+        bosses.append(cyl(X_IDL, s * Y_IDL, Z_IDL_Z0 + Z_IDL_T + 0.3, z0, 3.8, 24))
     cuts = []
     for s in (1, -1):
         cuts.append(cyl(X_MAS, s * Y_MAS, Z_GEAR_Z0, z1 + 1.0, R_M3_CLEAR, 24))
@@ -352,12 +345,14 @@ def make_top_bridge() -> m3d.Manifold:
 
 
 def grip_servo_body() -> m3d.Manifold:
-    """Single MG90S/SG90 grip servo body (in carriage frame, mounted cleanly underneath base)."""
-    sv_y1 = Y_PIN + claw.SV_SHAFT
-    sv_y0 = sv_y1 - claw.SV_L
-    top_z = Z_BASE_BOT + Z_BASE_T - claw.SV_TAB_TOP
+    """Single MG90S/SG90 grip servo mounted ON TOP of the deck, body pointing OUTWARD (+y)
+    so it clears the OV3660 camera, top bridge, AND 50 mm competition cube/cylinder!
+    """
+    sv_y0 = Y_PIN - claw.SV_SHAFT
+    sv_y1 = sv_y0 + claw.SV_L
+    bot_z = Z_GEAR_Z0 + Z_GEAR_T + 1.8       # shaft face meets pinion top hub cleanly
     return box(X_PIN - claw.SV_W / 2, X_PIN + claw.SV_W / 2, sv_y0, sv_y1,
-               top_z - claw.SV_H, top_z)
+               bot_z, bot_z + claw.SV_H)
 
 
 def optimus_carriage_fasteners() -> list[tuple[str, m3d.Manifold]]:
@@ -379,13 +374,13 @@ def optimus_carriage_fasteners() -> list[tuple[str, m3d.Manifold]]:
                         (X_IDL, Y_IDL, 'idler L'), (X_IDL, -Y_IDL, 'idler R')):
         out.append((f'M3×20 pivot bolt ({tag})', screw([px, py, z_top], [0, 0, -1], 'M3', 20.0)))
         out.append((f'M3 nyloc nut ({tag})', nut([px, py, z_bot], [0, 0, -1], 'M3', nyloc=True)))
-    # 3. 2x M2x8 MG90S servo tab screws + 1x M2x6 pinion center shaft screw
-    sv_y1 = Y_PIN + claw.SV_SHAFT + 0.25
-    sv_y0 = sv_y1 - claw.SV_L - 0.5
+    # 3. 2x M2x8 MG90S servo tab screws (into top servo shelf) + 1x M2x6 pinion shaft screw (from below)
+    sv_y0 = Y_PIN - claw.SV_SHAFT - 0.25
+    sv_y1 = sv_y0 + claw.SV_L + 0.5
     sv_tab_yc = 0.5 * (sv_y0 + sv_y1)
     for dy in (-claw.SV_TAB_HOLES / 2, claw.SV_TAB_HOLES / 2):
-        out.append(('M2×8 servo tab screw', screw([X_PIN, sv_tab_yc + dy, Z_BASE_BOT + Z_BASE_T], [0, 0, -1], 'M2', 8.0)))
-    out.append(('M2×6 pinion shaft screw', screw([X_PIN, Y_PIN, Z_GEAR_Z0 + Z_GEAR_T], [0, 0, -1], 'M2', 6.0)))
+        out.append(('M2×8 servo tab screw', screw([X_PIN, sv_tab_yc + dy, Z_TOP_Z0 + 3.0], [0, 0, -1], 'M2', 8.0)))
+    out.append(('M2×6 pinion shaft screw', screw([X_PIN, Y_PIN, Z_GEAR_Z0], [0, 0, 1], 'M2', 6.0)))
     return out
 
 
@@ -422,7 +417,7 @@ def placed_parts(alpha_deg: float = ALPHA_GRIP) -> list[tuple[str, m3d.Manifold,
         ('optimus master gear L (20T)',
          make_master_gear(1).rotate([0, 0, alpha_deg]).translate([X_MAS, Y_MAS, Z_GEAR_Z0]), '#f1f5f9'),
         ('optimus master gear R (20T)',
-         make_master_gear(-1).rotate([0, 0, -alpha_deg + mas_r_phase]).translate([X_MAS, -Y_MAS, Z_GEAR_Z0]), '#f1f5f9'),
+         make_master_gear(-1).rotate([0, 0, -alpha_deg]).translate([X_MAS, -Y_MAS, Z_GEAR_Z0]), '#f1f5f9'),
         ('optimus idler L',
          make_idler_link().rotate([0, 0, alpha_deg]).translate([X_IDL, Y_IDL, Z_IDL_Z0]), '#cbd5e1'),
         ('optimus idler R',
@@ -465,12 +460,14 @@ def export_all():
         print(f'  {name:20s}  status={st.name:7s}  vol={vol:7.1f} mm3  ({vol*0.00124*0.35:4.1f} g)  '
               f'dims={dims[0]:.1f}x{dims[1]:.1f}x{dims[2]:.1f} mm')
 
-    # Kinematic & clearance check
-    for label, deg in (('CLOSED', ALPHA_CLOSED), ('GRIP 50mm', ALPHA_GRIP), ('OPEN', ALPHA_OPEN)):
+    # Kinematic, clearance & 200 mm competition-box check (rear of deck = -66 mm -> box front = +134.0 mm)
+    for label, deg in (('CLOSED', ALPHA_CLOSED), ('GRIP 50mm', ALPHA_GRIP), ('OPEN/STOW', ALPHA_OPEN)):
         a = math.radians(deg)
         gap = 2.0 * (Y_MAS + L_ARM * math.sin(a) - JAW_PAD_INSET)
-        reach = X_MAS + L_ARM * math.cos(a) + 52.0
-        print(f'  [{label:9s}] alpha={deg:4.1f} deg -> parallel jaw gap = {gap:5.1f} mm, tip reach = {reach:5.1f} mm')
+        tip_world_x = claw.BAR_LOW[0] + X_MAS + L_ARM * math.cos(a) + 34.8
+        tot_len = tip_world_x - (-66.0)
+        ok = 'PASS <= 200mm' if tot_len <= 200.0 else f'OVER by +{tot_len-200.0:.1f}mm'
+        print(f'  [{label:9s}] alpha={deg:4.1f} deg -> gap={gap:5.1f} mm, total length={tot_len:5.1f} mm ({ok})')
 
     # 1) INTERNAL SELF-COLLISION CHECK across full grip stroke (16..70 deg)
     # (Skip intentional gear-tooth contact pairs: Pinion<->MasterL and MasterL<->MasterR)
@@ -511,6 +508,17 @@ def export_all():
     print('  Lift sweep (-45..+45 deg, open & closed) vs chassis:', '0 COLLISIONS!' if not worst else f'{len(worst)} hits:')
     for (mn, sn), (v, th) in sorted(worst.items()):
         print(f'    HIT: {mn} x {sn} = {v:.1f} mm3 at theta={th:+.0f} deg')
+
+    # 2b) OFFICIAL 50x50x50 mm COMPETITION CUBE CLEARANCE TEST (lowered at theta=-45 deg, OPEN!)
+    r_low = claw.bar_pos(claw.THETA_D)
+    cube50 = box(r_low[0] + 2.0, r_low[0] + 52.0, -25.0, 25.0, 0.0, 50.0)
+    cube_hits = []
+    for mn, mm, _ in placed_parts(ALPHA_OPEN):
+        v = (claw.at(mm, r_low) ^ cube50).volume()
+        if v > 0.5:
+            cube_hits.append(f'{mn} ({v:.1f} mm3)')
+    print('  50x50x50 mm Competition Block pickup clearance (OPEN):',
+          'CLEAR (0 hits)!' if not cube_hits else 'BLOCKED BY: ' + ', '.join(cube_hits))
 
     # 3) STRUCTURAL LOAD & WEIGHT CHECK (3g shock + 150g payload + 5.0 N lateral clamp load)
     # Conservative FDM PLA allowables: sigma_y,xy = 38 MPa, sigma_z,layer = 20 MPa, E_xy = 2600 MPa

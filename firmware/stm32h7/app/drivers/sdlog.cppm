@@ -18,8 +18,8 @@ export module sdlog;
 //             rotated at 16 MB). Lines: CSV telemetry rows, "#EVT,<ms>,<text>" events.
 //   Never blocks the robot:
 //     - producers only copy into a 16 KB RAM ring (full -> line dropped and counted)
-//     - service() writes at most 2 KB per call (one bounded f_write), f_sync every 2 s
-//       (power loss costs <= ~2 s of data), all SD waits are bounded and feed IWDG1
+//     - service() writes at most 2 KB per call (one bounded f_write), f_sync every 5 s
+//       (power loss costs <= ~5 s of data), all SD waits are bounded and feed IWDG1
 //     - no card / card error -> logging pauses, remount attempted every 5 s (fast fail)
 // =============================================================================================
 
@@ -45,7 +45,7 @@ inline constexpr uint32_t kRingSize    = 16384U;  // Power of two
 inline constexpr uint32_t kChunk       = 2048U;
 inline constexpr uint32_t kRotateBytes = 16UL * 1024UL * 1024UL;
 inline constexpr uint32_t kRetryMs     = 5000U;
-inline constexpr uint32_t kSyncMs      = 2000U;
+inline constexpr uint32_t kSyncMs      = 5000U;  // Power loss costs <= ~5 s; fewer GC-prone dir updates
 
 inline FATFS    fs{};
 inline FIL      file{};
@@ -190,9 +190,25 @@ inline void service(uint32_t now) {
         if (static_cast<int32_t>(now - next_retry_ms) >= 0) try_mount(now);
         return;
     }
+    // Decide the work first; only then ask the card (CMD13 ~50 us) whether it's still busy, so
+    // the busy check doesn't run on every one of the ~30k loop passes per second.
     const uint32_t u = used();
-    if (u >= 512U || (u > 0U && now - last_write_ms >= 1000U)) {
-        uint32_t n = u < kChunk ? u : kChunk;
+    const uint32_t fsz = static_cast<uint32_t>(f_size(&file));
+    const uint32_t to_boundary = 512U - (fsz % 512U);
+    uint32_t n = 0U;
+    if (u >= to_boundary) {
+        // Whole sectors only: FatFs then never holds a half-written sector, so a sync is a single
+        // directory-entry write that never has to wait for a data write's programming / GC.
+        const uint32_t room = (u < kChunk ? u : kChunk);
+        n = (room >= to_boundary) ? to_boundary + ((room - to_boundary) / 512U) * 512U : 0U;
+    } else if (u > 0U && now - last_write_ms >= kSyncMs) {
+        n = u;   // Quiet period: flush the partial tail so at most ~kSyncMs of data is at risk
+    }
+    const bool want_sync = (now - last_sync_ms >= kSyncMs);
+    if (n == 0U && !want_sync) return;
+    if (sd_disk_busy()) return;   // Card programming (GC 80-250 ms): never wait, try next pass
+
+    if (n > 0U) {
         const uint32_t contiguous = kRingSize - tail;
         if (n > contiguous) n = contiguous;
         const uint32_t t0 = us_now();
@@ -205,10 +221,14 @@ inline void service(uint32_t now) {
         st.file_bytes += n;
         st.total_bytes += n;
         last_write_ms = now;
+        return; // One SD operation per pass: a sync now would wait for this write's programming
     }
-    if (now - last_sync_ms >= kSyncMs) {
+    if (want_sync) {                              // Only on a pass where the card is idle
         last_sync_ms = now;
+        const uint32_t t0 = us_now();
         const FRESULT fr = f_sync(&file);
+        const uint32_t dt = us_now() - t0;
+        if (dt > st.max_write_us) st.max_write_us = dt;
         if (fr != FR_OK) { fail(fr, now); return; }
     }
     if (st.file_bytes >= kRotateBytes) {
@@ -231,6 +251,15 @@ inline void close() {
         (void)f_mount(nullptr, "", 0);
     }
     st.state = State::Paused;
+}
+
+// Resume after close() when the planned reset didn't happen (aborted / expired OTA): remount and
+// continue in a new file on the next service() pass.
+inline void resume() {
+    using namespace detail;
+    if (st.state != State::Paused) return;
+    st.state = State::NoCard;
+    next_retry_ms = HAL_GetTick();
 }
 
 inline Stats stats() { return detail::st; }

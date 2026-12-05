@@ -46,6 +46,8 @@
 #include <thread>
 #include <vector>
 
+static uint32_t g_flash_duty = 0;
+
 // ============================================================================================
 namespace sim {
 
@@ -150,7 +152,7 @@ struct Uart {
     std::condition_variable cv;
     std::deque<uint8_t> tx, rx;
     size_t tx_cap = 128, rx_cap = 256;
-    double baud = 115200, tx_credit = 0;
+    double baud = 115200, tx_credit = 0, rx_credit = 0;
     int pty_master = -1;
     bool sink_only = false; // No host: bytes leave the pins and vanish
     uint64_t rx_dropped = 0, tx_dropped = 0;
@@ -196,6 +198,34 @@ struct FakeStm32 {
     }
 } fake_stm32;
 const bool fake_stm32_on = env("SIM_STM32", "fake") == "fake";
+// SIM_STM32=udp: Serial2 <-> the simulated STM32 (stm32_sim) over UDP, byte-paced both ways
+const bool udp_stm32_on = env("SIM_STM32", "fake") == "udp";
+int uart2_fd = -1;
+sockaddr_in uart2_peer{};
+std::mutex uart2_in_m;
+std::deque<uint8_t> uart2_in; // Arrived on the wire, not yet clocked into the RX buffer
+void uart2_udp_thread() {
+    pthread_setname_np("uart2_udp");
+    uint8_t b[2048];
+    for (;;) {
+        const ssize_t n = ::recv(uart2_fd, b, sizeof(b), 0);
+        if (n <= 0) continue;
+        std::lock_guard<std::mutex> lk(uart2_in_m);
+        uart2_in.insert(uart2_in.end(), b, b + n);
+    }
+}
+void uart2_udp_open() {
+    uart2_fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+    sockaddr_in me{};
+    me.sin_family = AF_INET;
+    me.sin_port = htons(static_cast<uint16_t>(env_d("SIM_UART2_PORT", 47010)));
+    me.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (::bind(uart2_fd, reinterpret_cast<sockaddr *>(&me), sizeof(me)) != 0) log("uart2 bind failed");
+    uart2_peer.sin_family = AF_INET;
+    uart2_peer.sin_port = htons(static_cast<uint16_t>(env_d("SIM_UART2_PEER", 47011)));
+    uart2_peer.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    std::thread(uart2_udp_thread).detach();
+}
 
 void uart_pump() {
     pthread_setname_np("uart_pump");
@@ -220,11 +250,24 @@ void uart_pump() {
             if (n > 0) {
                 if (u == &uart2 && fake_stm32_on) {
                     for (size_t i = 0; i < n; ++i) fake_stm32.on_tx_byte(out[i]);
+                } else if (u == &uart2 && udp_stm32_on) {
+                    ::sendto(uart2_fd, out, n, 0, reinterpret_cast<sockaddr *>(&uart2_peer), sizeof(uart2_peer));
                 } else if (u->pty_master >= 0) {
                     const ssize_t w = ::write(u->pty_master, out, n);
                     if (w < static_cast<ssize_t>(n)) u->tx_dropped += n - (w > 0 ? w : 0); // No reader: lost
                 }
                 u->cv.notify_all();
+            }
+            // UART2 from the STM32: clock arrived bytes into the RX buffer at baud rate (overflow drops)
+            if (u == &uart2 && udp_stm32_on) {
+                std::lock_guard<std::mutex> lk2(uart2_in_m);
+                double budget = u->baud / 10.0 / 1000.0 + u->rx_credit;
+                while (!uart2_in.empty() && budget >= 1.0) {
+                    if (u->rx.size() < u->rx_cap) u->rx.push_back(uart2_in.front()); else ++u->rx_dropped;
+                    uart2_in.pop_front();
+                    budget -= 1.0;
+                }
+                u->rx_credit = uart2_in.empty() ? 0.0 : budget;
             }
             // RX from the host side of the PTY (paced like the wire, dropped past rx_cap)
             if (u->pty_master >= 0) {
@@ -298,6 +341,11 @@ void air_rx_loop() {
             const uint16_t len = static_cast<uint16_t>(buf[8] | (buf[9] << 8));
             if (10 + len > n || !now_inited || !recv_cb) continue;
             esp_now_recv_info_t info{src, dst, &rx};
+            static const bool trace = env("SIM_TRACE_ESPNOW") == "1";
+            if (trace && len >= 3 && buf[12] != 0x01) log("ESPNOW rx type=0x%02X len=%u wall=%.4f", buf[12], len, std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count());
+            // Only the firmware callback's own CPU is dilated (not this thread's UDP/status
+            // bookkeeping, which used to pile up into second-long "debt" sleeps)
+            cpu_exclude();
             recv_cb(&info, buf + 10, len);
             cpu_settle();
         } else if (buf[0] == 'S' && n >= 6) { // S seq32 ok
@@ -306,6 +354,7 @@ void air_rx_loop() {
                 wifi_tx_info_t ti{nullptr};
                 send_cb(&ti, buf[5] ? ESP_NOW_SEND_SUCCESS : ESP_NOW_SEND_FAIL);
             }
+            cpu_exclude();
         } else if (buf[0] == 'C') {
             handle_ctrl(std::string(reinterpret_cast<char *>(buf + 1), static_cast<size_t>(n - 1)));
         }
@@ -385,7 +434,7 @@ void delayMicroseconds(uint32_t us) {
 
 void pinMode(uint8_t, uint8_t) {}
 void digitalWrite(uint8_t, uint8_t) {}
-static uint32_t g_flash_duty = 0;
+
 bool ledcAttach(uint8_t, uint32_t, uint8_t) { return true; }
 bool ledcWrite(uint8_t pin, uint32_t duty) {
     if (pin == 4 && duty != g_flash_duty) { g_flash_duty = duty; log("flash LED duty=%u/255", duty); }
@@ -565,6 +614,10 @@ esp_err_t esp_now_send(const uint8_t *addr, const uint8_t *data, size_t len) {
     if (!addr || !data || len == 0 || len > ESP_NOW_MAX_DATA_LEN) return ESP_ERR_ESPNOW_ARG;
     if (!esp_now_is_peer_exist(addr)) return ESP_ERR_ESPNOW_NOT_FOUND;
     if (tx_inflight.load() >= kTxQueueDepth) return ESP_ERR_ESPNOW_NO_MEM; // Real 8-deep TX queue
+    // Power model: a weak supply (SIM_SUPPLY=weak: long battery leads / no bulk capacitor) can't hold
+    // 5 V when the flash LED at full power (~250 mA) coincides with a Wi-Fi TX peak (~300 mA)
+    static const bool weak_supply = env("SIM_SUPPLY", "good") == "weak";
+    if (weak_supply && g_flash_duty >= 200) reset(kExitBrownout, "brownout: flash LED FULL + TX peak on weak supply");
     uint8_t pkt[16 + ESP_NOW_MAX_DATA_LEN];
     const uint32_t seq = ++tx_seq;
     pkt[0] = 'T';
@@ -576,6 +629,8 @@ esp_err_t esp_now_send(const uint8_t *addr, const uint8_t *data, size_t len) {
     pkt[14] = static_cast<uint8_t>(len >> 8);
     std::memcpy(pkt + 15, data, len);
     ++tx_inflight;
+    static const bool trace = env("SIM_TRACE_ESPNOW") == "1";
+    if (trace && len >= 3 && data[2] != 0x01) log("ESPNOW tx type=0x%02X len=%zu wall=%.4f", data[2], len, std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count());
     ::send(air_fd, pkt, 15 + len, 0);
     return ESP_OK;
 }
@@ -585,6 +640,7 @@ UpdateClass Update;
 static FILE *g_ota_fp = nullptr;
 static size_t g_ota_size = 0, g_ota_written = 0;
 bool UpdateClass::begin(size_t size) {
+    log("Update.begin(%zu)", size);
     if (size == 0 || size > 1966080) return false; // min_spiffs OTA slot (1.9 MB)
     const std::string f = env("SIM_OTA_FILE", "/tmp/perabots_sim_ota.bin");
     g_ota_fp = std::fopen(f.c_str(), "wb");
@@ -762,6 +818,7 @@ int main() {
     log("boot: reset=%s cpu_slowdown=%.0fx heap=%lld KB psram=%lld KB millis_offset=%s",
         env("SIM_RESET_REASON", "POWERON").c_str(), cpu_slowdown, static_cast<long long>(heap_total / 1024),
         static_cast<long long>(psram_total / 1024), env("SIM_MILLIS_OFFSET", "0").c_str());
+    if (udp_stm32_on) uart2_udp_open();
     std::thread(uart_pump).detach();
     std::thread(wdt_loop).detach();
     pthread_attr_t at;

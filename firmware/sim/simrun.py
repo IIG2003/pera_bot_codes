@@ -41,7 +41,7 @@ import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SIM_BIN = os.path.join(ROOT, "sim", "build", "macosx", "arm64", "release")
+SIM_BIN = os.environ.get("SIM_BIN_DIR", os.path.join(ROOT, "sim", "bin"))
 STUDIO_BIN = os.path.join(ROOT, "studio", "build", "macosx", "arm64", "release", "perabots_studio")
 AIR_PORT = 47000
 CAM_MAC = bytes.fromhex("240AC4000001")
@@ -78,7 +78,8 @@ class Air(threading.Thread):
         self.busy_until = 0.0
         self.bad = False
         self.state_t = 0.0
-        self.stats = {"tx": 0, "attempts": 0, "lost_attempts": 0, "delivered": 0, "failed": 0}
+        self.stats = {"tx": 0, "attempts": 0, "lost_attempts": 0, "delivered": 0, "failed": 0,
+                      "max_sched_ms": 0.0, "max_late_ms": 0.0}
         self.lock = threading.Lock()
 
     # ----- channel model
@@ -156,6 +157,7 @@ class Air(threading.Thread):
         self.stats["attempts"] += attempts
         self.stats["lost_attempts"] += attempts - (1 if ok else 0)
         self.busy_until = t
+        self.stats["max_sched_ms"] = max(self.stats["max_sched_ms"], (t - now()) * 1000)
         if ok:
             self.stats["delivered"] += 1
             self.at(t, self.deliver, dst, src_mac, rssi, payload)
@@ -187,12 +189,14 @@ class Air(threading.Thread):
                             self.on_tx(src, data)
             with self.lock:
                 while self.events and self.events[0][0] <= now():
-                    _, _, fn, args = heapq.heappop(self.events)
+                    te, _, fn, args = heapq.heappop(self.events)
+                    self.stats["max_late_ms"] = max(self.stats["max_late_ms"], (now() - te) * 1000)
                     fn(*args)
 
 
 # =============================================================================================
-EXIT_REASON = {70: "BROWNOUT", 71: "SW", 72: "TASK_WDT", 73: "PANIC"}
+EXIT_REASON = {70: "BROWNOUT", 71: "SW", 72: "TASK_WDT", 73: "PANIC", 80: "IWDG", 81: "SW", 82: "BUSFAULT"}
+STM_CTRL_PORT = 47012
 
 
 class Board:
@@ -267,6 +271,8 @@ class Host(threading.Thread):
         self.last_frame_t = 0.0
         self.cam_diag_log = []
         self.lock = threading.Lock()
+        self.paused = threading.Event()     # Set: release the port (an OTA tool needs it)
+        self.outq = []                      # Raw bytes to send (e.g. '6' = flash FULL)
 
     def open_port(self):
         while True:
@@ -287,7 +293,18 @@ class Host(threading.Thread):
         last_ka = 0.0
         last_cmd = now() + 10
         while True:
+            if self.paused.is_set():
+                os.close(fd)
+                while self.paused.is_set():
+                    time.sleep(0.05)
+                fd = self.open_port()
+                target = os.path.realpath(self.port_link)
+                buf = b""
             t = now()
+            with self.lock:
+                q, self.outq = self.outq, []
+            for b in q:
+                self._write(fd, b)
             if os.path.realpath(self.port_link) != target:      # Dongle rebooted: new PTY
                 os.close(fd)
                 fd = self.open_port()
@@ -383,9 +400,46 @@ class Host(threading.Thread):
 
 
 # =============================================================================================
-def scenario(name, duration):
+class StmMonitor(threading.Thread):
+    """Talks to stm32_sim's control port: fault commands out, 1 Hz JSON status in."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.settimeout(0.2)
+        self.history = []   # (t, status)
+        self.lock = threading.Lock()
+
+    def ctrl(self, text):
+        self.sock.sendto(text.encode(), ("127.0.0.1", STM_CTRL_PORT))
+
+    def latest(self):
+        with self.lock:
+            return self.history[-1][1] if self.history else {}
+
+    def run(self):
+        last_hello = 0.0
+        while True:
+            if now() - last_hello > 1.0:
+                last_hello = now()
+                try:
+                    self.ctrl("hello")
+                except OSError:
+                    pass
+            try:
+                d, _ = self.sock.recvfrom(4096)
+                js = json.loads(d)
+                with self.lock:
+                    self.history.append((now(), js))
+            except (socket.timeout, ValueError, OSError):
+                pass
+
+
+# =============================================================================================
+def scenario(name, duration, stm32=True):
     """(t_start, kind, param, recovery_budget_s) - budget counts from the fault's end."""
-    if name == "clean":
+    if name in ("clean", "ota"):
         return []
     ev = []
     t = 15.0
@@ -399,6 +453,10 @@ def scenario(name, duration):
         ("blackout", 30.0, 3.0),         # The 30 s blackout seen on the real robot
         ("cam_panic", 0.0, 8.0),         # Camera firmware crash
     ]
+    if stm32:
+        cycle = [cycle[0], ("tof_dead", 6.0, 5.0), cycle[1], ("i2c_stuck", 0.0, 4.0), cycle[2],
+                 ("sd_remove", 10.0, 7.0), cycle[3], ("tof_stall", 5.0, 4.0), cycle[4], ("sd_fail", 0.0, 7.0),
+                 cycle[5], cycle[6], cycle[7]]
     k = 0
     while t < duration - 20:
         kind, dur, budget = cycle[k % len(cycle)]
@@ -412,18 +470,24 @@ def main():
     ap = argparse.ArgumentParser(description="PeraBots SIL full-system test")
     ap.add_argument("--duration", type=float, default=240)
     ap.add_argument("--rssi", type=float, default=-60, help="link RSSI dBm (-60 antenna fitted, -83 no antenna)")
-    ap.add_argument("--scenario", default="soak", choices=["soak", "clean"])
+    ap.add_argument("--scenario", default="soak", choices=["soak", "clean", "ota"])
     ap.add_argument("--studio", action="store_true", help="watch in PeraBots Studio instead of the headless host")
     ap.add_argument("--slowdown", default="20", help="ESP32 CPU slowdown vs this Mac")
     ap.add_argument("--millis-offset", default="0", help="start millis() here (4294900000 = 65 s before wrap)")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--run-name", default="")
+    ap.add_argument("--port-base", type=int, default=47000, help="UDP port base (run several sims side by side)")
+    ap.add_argument("--no-stm32", action="store_true", help="fake STM32 telemetry instead of stm32_sim")
     args = ap.parse_args()
     random.seed(args.seed)
+    global AIR_PORT, STM_CTRL_PORT
+    AIR_PORT, STM_CTRL_PORT = args.port_base, args.port_base + 12
+    pb = args.port_base
 
-    run_dir = os.path.join(ROOT, "sim", "out", time.strftime("%Y%m%d_%H%M%S"))
+    run_dir = os.path.join(ROOT, "sim", "out", time.strftime("%Y%m%d_%H%M%S") + (f"_{args.run_name}" if args.run_name else ""))
     os.makedirs(run_dir, exist_ok=True)
     say(f"run dir: {run_dir}")
-    for b in ("cam_sim", "dongle_sim"):
+    for b in ("cam_sim", "dongle_sim", "stm32_sim"):
         if not os.path.exists(os.path.join(SIM_BIN, b)):
             sys.exit(f"missing {b}: run `xmake build -P sim` first")
 
@@ -436,12 +500,27 @@ def main():
         resets.append((now(), name, reason, detail))
         say(f"!! {name} reset: {reason} ({detail})")
 
-    common = {"SIM_CPU_SLOWDOWN": args.slowdown, "SIM_MILLIS_OFFSET": args.millis_offset}
+    common = {"SIM_CPU_SLOWDOWN": args.slowdown, "SIM_MILLIS_OFFSET": args.millis_offset,
+              "SIM_TRACE_ESPNOW": os.environ.get("SIM_TRACE_ESPNOW", "0")}
     dongle = Board("dongle_sim", os.path.join(SIM_BIN, "dongle_sim"), run_dir,
                    dict(common, SIM_HEAP_KB="165", SIM_PSRAM_KB="0"), on_board_event)
-    cam = Board("cam_sim", os.path.join(SIM_BIN, "cam_sim"), run_dir,
-                dict(common, SIM_HEAP_KB="160", SIM_PSRAM_KB="4096", SIM_USB="pty"), on_board_event)
-    link = "/tmp/perabots-sim-dongle"
+    cam_env = dict(common, SIM_HEAP_KB="160", SIM_PSRAM_KB="4096", SIM_USB="pty",
+                   SIM_OTA_FILE=os.path.join(run_dir, "cam_ota.bin"),
+                   SIM_SUPPLY="weak" if args.scenario == "ota" else "good")
+    stm = None
+    stm_mon = None
+    if not args.no_stm32:
+        cam_env.update(SIM_STM32="udp", SIM_UART2_PORT=str(pb + 10), SIM_UART2_PEER=str(pb + 11))
+        stm = Board("stm32_sim", os.path.join(SIM_BIN, "stm32_sim"), run_dir,
+                    {"SIM_CPU_SLOWDOWN": "4", "SIM_MILLIS_OFFSET": args.millis_offset,
+                     "SIM_FLASH_FILE": os.path.join(run_dir, "stm32_flash.bin"),
+                     "SIM_SD_IMAGE": os.path.join(run_dir, "sd.img"),
+                     "SIM_CTRL_PORT": str(STM_CTRL_PORT), "SIM_UART_PORT": str(pb + 11), "SIM_UART_PEER": str(pb + 10)},
+                    on_board_event)
+        stm_mon = StmMonitor()
+        stm_mon.start()
+    cam = Board("cam_sim", os.path.join(SIM_BIN, "cam_sim"), run_dir, cam_env, on_board_event)
+    link = "/tmp/perabots-sim-dongle" + ("" if pb == 47000 else f"-{pb}")
 
     def refresh_link():
         try:
@@ -453,6 +532,8 @@ def main():
         except OSError:
             pass
 
+    if stm:
+        stm.start()
     dongle.start()
     cam.start()
     time.sleep(0.5)
@@ -469,7 +550,11 @@ def main():
         host = Host(link)
         host.start()
 
-    plan = scenario(args.scenario, args.duration)
+    plan = scenario(args.scenario, args.duration, stm32=not args.no_stm32)
+    ota_results = []
+    if args.scenario == "ota" and host:
+        threading.Thread(target=ota_sequence, daemon=True,
+                         args=(host, air, stm_mon, link, run_dir, events, ota_results, resets)).start()
     active = []          # (kind, t0, t_end, budget)
     csv = open(os.path.join(run_dir, "timeline.csv"), "w")
     csv.write("t,fps,frames,telem_age,flash,cam_up,cam_rst,cam_txp,cam_bo,cam_out,dg_paired,dg_rssi,air_tx,air_failed\n")
@@ -501,11 +586,25 @@ def main():
                     air.ctrl(CAM_MAC, f"stall {dur}")
                 elif kind == "dongle_replug":
                     threading.Thread(target=dongle.power_cycle, daemon=True).start()
+                elif kind == "tof_dead" and stm_mon:
+                    stm_mon.ctrl("tof_dead 2 1")
+                elif kind == "tof_stall" and stm_mon:
+                    stm_mon.ctrl("tof_stall 5 1")
+                elif kind == "i2c_stuck" and stm_mon:
+                    stm_mon.ctrl("i2c_stuck 1")
+                elif kind == "sd_remove" and stm_mon:
+                    stm_mon.ctrl("sd_present 0")
+                elif kind == "sd_fail" and stm_mon:
+                    stm_mon.ctrl("sd_fail 3")
                 active.append([kind, t, t + dur, budget])
                 events.append((t, kind, dur, budget))
             for a in active:
                 if a[0] == "rf_bad" and t >= a[2] and air.rssi_override is not None:
                     air.rssi_override = None
+                if len(a) == 4 and t >= a[2] and stm_mon and a[0] in ("tof_dead", "tof_stall", "sd_remove"):
+                    stm_mon.ctrl({"tof_dead": "tof_dead 2 0", "tof_stall": "tof_stall 5 0",
+                                  "sd_remove": "sd_present 1"}[a[0]])
+                    a.append("cleared")
             # ---- memory: RSS every 30 s (growth across a long run = leak)
             if t - t_last_mem >= 30.0:
                 t_last_mem = t
@@ -546,17 +645,19 @@ def main():
                     open(os.path.join(run_dir, f"{b.name}.leaks.txt"), "w").write(out)
         cam.stop()
         dongle.stop()
+        if stm:
+            stm.stop()
         if studio:
             studio.terminate()
 
     if not host:
         say("Studio mode: no automatic checks. Logs in " + run_dir)
         return
-    report(host, events, resets, air, run_dir, args, mem, leak_results)
+    report(host, events, resets, air, run_dir, args, mem, leak_results, stm_mon, ota_results)
 
 
 # =============================================================================================
-def report(host, events, resets, air, run_dir, args, mem, leak_results):
+def report(host, events, resets, air, run_dir, args, mem, leak_results, stm_mon=None, ota_results=()):
     run_end = getattr(args, "run_end", now())
     frames = [f for f in host.frames if f <= run_end]
     checks = []
@@ -573,18 +674,29 @@ def report(host, events, resets, air, run_dir, args, mem, leak_results):
     if frames and run_end - frames[-1] > 1.2:
         freezes.append((frames[-1], run_end))
 
-    def fault_for(a, b):
-        for (t0, kind, dur, budget) in events:
-            t_end = t0 + dur
-            # Freeze overlaps the fault window (+ its recovery budget)
-            if a <= t_end + budget and b >= t0 - 0.5:
-                return kind, t0, t_end, budget
-        return None
+    video_faults = [e for e in events if e[1] in ("blackout", "rf_bad", "brownout", "cam_stall", "dongle_replug",
+                                                   "cam_panic", "esp_ota", "stm32_ota", "stm32_ota_lossy",
+                                                   "ota_abort", "flash_full_weak_supply")]
 
-    unexplained, slow = [], []
+    def fault_for(a, b):
+        # The most recent fault that started before the freeze and whose window (+ recovery
+        # budget) overlaps it
+        best = None
+        for (t0, kind, dur, budget) in video_faults:
+            t_end = t0 + dur
+            if a <= t_end + budget and b >= t0 - 0.5 and t0 - 0.5 <= a + 1.0:
+                if best is None or t0 > best[1]:
+                    best = (kind, t0, t_end, budget)
+        return best
+
+    unexplained, slow, fading = [], [], []
     lines = []
     for a, b in freezes:
         f = fault_for(a, b)
+        if not f and args.rssi < -75 and (b - a) <= 3.0:
+            fading.append((a, b))
+            lines.append(f"  {a:7.1f}s  {b - a:5.1f}s  RF fading (weak link {args.rssi:.0f} dBm, not a firmware fault)")
+            continue
         if not f:
             unexplained.append((a, b))
             lines.append(f"  {a:7.1f}s  {b - a:5.1f}s  UNEXPLAINED")
@@ -596,7 +708,8 @@ def report(host, events, resets, air, run_dir, args, mem, leak_results):
             slow.append((kind, recov, budget))
 
     check("video streamed", len(frames) > 10, f"{len(frames)} frames, first at {start:.1f}s" if frames else "no frames")
-    check("no unexplained freezes", not unexplained, f"{len(unexplained)} freeze(s) with no fault active")
+    check("no unexplained freezes", not unexplained,
+          f"{len(unexplained)} freeze(s) with no fault active" + (f", {len(fading)} short RF-fading freeze(s)" if fading else ""))
     check("recovery within budget", not slow, "; ".join(f"{k} {r:.1f}s>{b:.0f}s" for k, r, b in slow) or "all faults")
     crashes = [r for r in resets if r[2] in ("CRASH", "TASK_WDT")]
     injected = sum(1 for e in events if e[1] == "cam_panic")
@@ -633,6 +746,12 @@ def report(host, events, resets, air, run_dir, args, mem, leak_results):
             check(f"memory stable ({name})", growth < 512,
                   f"RSS {growth:+d} KB over {span:.0f}s (same boot)")
 
+    stm_lines = stm32_checks(stm_mon, events, resets, host, run_dir, check, args) if stm_mon else []
+    for name, ok, detail in ota_results:
+        check(name, ok, detail)
+    if args.scenario == "ota" and len(ota_results) < 5:
+        check("ota sequence completed", False, f"only {len(ota_results)} of 5 steps ran (duration too short?)")
+
     out = []
     out.append("=" * 78)
     out.append(f"PeraBots SIL report  duration={args.duration:.0f}s rssi={args.rssi} dBm scenario={args.scenario} "
@@ -644,17 +763,281 @@ def report(host, events, resets, air, run_dir, args, mem, leak_results):
     out.append(f"Freezes (> 1.2 s without a frame): {len(freezes)}")
     out.extend(lines)
     out.append("")
+    if stm_lines:
+        out.append("STM32:")
+        out.extend(stm_lines)
+        out.append("")
     out.append(f"Board resets: {len(resets)}")
     out.extend(f"  {t:7.1f}s  {b:<11} {r:<9} {d}" for t, b, r, d in resets)
     s = air.stats
     out.append("")
     out.append(f"Air: {s['tx']} tx, {s['delivered']} delivered, {s['failed']} failed after MAC retries, "
-               f"{s['lost_attempts']} lost attempts")
+               f"{s['lost_attempts']} lost attempts, max medium queue {s['max_sched_ms']:.1f} ms, "
+               f"max event lateness {s['max_late_ms']:.1f} ms")
     out.append(f"Logs: {run_dir}  (cam_sim.log, dongle_sim.log, timeline.csv)")
     text = "\n".join(out)
     print(text)
     open(os.path.join(run_dir, "report.txt"), "w").write(text + "\n")
     sys.exit(0 if all(ok for _, ok, _ in checks) else 1)
+
+
+def ota_sequence(host, air, mon, link, run_dir, events, results, resets):
+    """Stage 3: OTA + power faults against the running boards."""
+    ota_py = os.path.join(ROOT, "ota_flash.py")
+    esp_bin = os.path.join(ROOT, "esp32cam", "build", "esp32cam.ino.bin")
+    stm_bin = os.path.join(ROOT, "stm32h7", "build", "perabots_stm32h7.bin")
+
+    def video_back(t_from, timeout):
+        t_end = now() + timeout
+        while now() < t_end:
+            with host.lock:
+                fr = [f for f in host.frames if f > t_from]
+            if len(fr) >= 5:
+                return fr[0] - t_from
+            time.sleep(0.2)
+        return None
+
+    def run_ota(target, kind, budget, kill_after=None):
+        t0 = now()
+        say(f">> {kind}: ota_flash.py {target}")
+        host.paused.set()
+        time.sleep(0.5)
+        p = subprocess.Popen([sys.executable, "-I", ota_py, target, "--no-build", "--port", link],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            out, _ = p.communicate(timeout=kill_after if kill_after else 400)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            out, _ = p.communicate()
+            out += "\n<killed>"
+        host.paused.clear()
+        t1 = now()
+        events.append((t0, kind, t1 - t0, budget))
+        open(os.path.join(run_dir, f"{kind}.txt"), "w").write(out)
+        tail = [ln for ln in out.splitlines() if ln.strip()][-1:] or [""]
+        return p.returncode, out, t1 - t0, tail[0].strip()
+
+    def stable(sec):
+        time.sleep(sec)
+
+    # Wait for streaming
+    t_wait = now() + 30
+    while now() < t_wait and len(host.frames) < 30:
+        time.sleep(0.5)
+
+    # 1) ESP32-CAM OTA over ESP-NOW
+    rc, out, dt, tail = run_ota("esp", "esp_ota", 12)
+    img_ok = False
+    try:
+        img_ok = open(os.path.join(run_dir, "cam_ota.bin"), "rb").read() == open(esp_bin, "rb").read()
+    except OSError:
+        pass
+    t_w = now() + 3.0                # The cam reboots 250 ms after ACKing DONE
+    while now() < t_w and not any(r[1] == "cam_sim" and r[2] == "SW" for r in resets):
+        time.sleep(0.1)
+    cam_sw = any(r[1] == "cam_sim" and r[2] == "SW" for r in resets)
+    back = video_back(now(), 20)
+    results.append(("ota: ESP32-CAM image over ESP-NOW", rc == 0 and "SUCCESS" in out and img_ok and cam_sw and back is not None,
+                    f"{dt:.0f}s, image {'identical' if img_ok else 'MISMATCH'}, reboot {'yes' if cam_sw else 'NO'}, "
+                    f"video back {back if back is None else round(back, 1)}s | {tail[:60]}"))
+    stable(10)
+
+    # 2) STM32 OTA relayed dongle -> ESP-NOW -> cam -> UART -> STM32 bank 2 -> CRC -> bank copy -> reset
+    def stm32_bank1_ok():
+        try:
+            img = open(stm_bin, "rb").read()
+            with open(os.path.join(run_dir, "stm32_flash.bin"), "rb") as f:
+                return f.read(len(img)) == img
+        except OSError:
+            return False
+    n_sw0 = sum(1 for r in resets if r[1] == "stm32_sim" and r[2] == "SW")
+    rc, out, dt, tail = run_ota("stm32", "stm32_ota", 12)
+    time.sleep(3)
+    n_sw1 = sum(1 for r in resets if r[1] == "stm32_sim" and r[2] == "SW")
+    b1 = stm32_bank1_ok()
+    results.append(("ota: STM32 via camera relay", rc == 0 and "SUCCESS" in out and b1 and n_sw1 > n_sw0,
+                    f"{dt:.0f}s, bank1 {'== image' if b1 else 'MISMATCH'}, reset {'yes' if n_sw1 > n_sw0 else 'NO'} | {tail[:60]}"))
+    stable(10)
+
+    # 3) STM32 OTA over a marginal link (-85 dBm): retries must carry it through
+    air.rssi_override = -85
+    rc, out, dt, tail = run_ota("stm32", "stm32_ota_lossy", 12)
+    air.rssi_override = None
+    retries = out.count("\r")  # progress redraws
+    results.append(("ota: STM32 over lossy link (-85 dBm)", rc == 0 and "SUCCESS" in out,
+                    f"{dt:.0f}s | {tail[:70]}"))
+    stable(10)
+
+    # 4) Abort mid-update: host dies 6 s in. STM32 session must expire, telemetry + video resume
+    rc, out, dt, tail = run_ota("stm32", "ota_abort", 20, kill_after=6)
+    t_k = now()
+    tel_back = None
+    t_end = now() + 25
+    while now() < t_end:
+        with host.lock:
+            fresh = [t for t, d in host.cam_diag_log if t > t_k and d.get("d_irage", 999999) < 1000]
+        if fresh:
+            tel_back = fresh[0] - t_k
+            break
+        time.sleep(0.3)
+    vb = video_back(t_k, 20)
+    results.append(("ota: aborted update recovers", tel_back is not None and vb is not None,
+                    f"video back {vb if vb is None else round(vb, 1)}s, STM32 telemetry back "
+                    f"{tel_back if tel_back is None else round(tel_back, 1)}s (session expiry 10 s)"))
+    stable(10)
+
+    # 5) Weak battery: flash FULL + TX peak browns the camera out ONCE; it must come back with the
+    #    flash OFF (boot default) and TX power lowered, and stay up (no brownout loop)
+    n_bo0 = sum(1 for r in resets if r[1] == "cam_sim" and r[2] == "BROWNOUT")
+    t0 = now()
+    with host.lock:
+        host.outq.append(b"6")
+    events.append((t0, "flash_full_weak_supply", 0.0, 10))
+    time.sleep(30)
+    n_bo = sum(1 for r in resets if r[1] == "cam_sim" and r[2] == "BROWNOUT") - n_bo0
+    vb = video_back(t0 + 5, 10)
+    results.append(("power: flash FULL on weak supply -> 1 brownout, no loop", n_bo == 1 and vb is not None,
+                    f"{n_bo} brownout(s) in 30 s, video {'back' if vb is not None else 'NOT back'}"))
+
+
+def stm32_checks(mon, events, resets, host, run_dir, check, args):
+    lines = []
+    hist = list(mon.history)
+    run_end = getattr(args, "run_end", now())
+    hist = [(t, s) for t, s in hist if t <= run_end]
+    with open(os.path.join(run_dir, "stm32_timeline.csv"), "w") as f:
+        keys = ["loop_avg_us", "loop_max_us", "wdt_margin_ms", "ore", "uart_rx", "irq", "pb_rx", "tof_mask",
+                "sd_state", "sd_file", "sd_bytes", "sd_err", "sd_drop", "sd_max_us", "led", "i2c_stuck"]
+        f.write("t," + ",".join(keys) + "\n")
+        for t, st in hist:
+            f.write(f"{t:.1f}," + ",".join(str(st.get(k, "")) for k in keys) + "\n")
+    slow = [(t, st["loop_max_us"] / 1000) for t, st in hist if st["loop_max_us"] > 60000]
+    lines.append(f"  loop > 60 ms in {len(slow)} of {len(hist)} seconds: " +
+                 ", ".join(f"{t:.0f}s={ms:.0f}ms" for t, ms in slow[:8]))
+    check("stm32 running", len(hist) > 5, f"{len(hist)} status reports")
+    if not hist:
+        return lines
+    ota_ev = [e for e in events if "ota" in e[1]]
+    # A SW reset right after a successful STM32 OTA is the bank-copy reboot: expected
+    stm_resets = [r for r in resets if r[1] == "stm32_sim" and
+                  not (r[2] == "SW" and any(e[0] <= r[0] <= e[0] + e[2] + 5 for e in ota_ev))]
+    check("stm32: no resets (IWDG / crash)", not stm_resets, "; ".join(f"{r[2]} {r[3]}" for r in stm_resets) or
+          f"none ({sum(1 for r in resets if r[1] == 'stm32_sim')} expected OTA reboot(s))")
+
+    stm_faults = [e for e in events if e[1] in ("tof_dead", "tof_stall", "i2c_stuck", "sd_remove", "sd_fail")
+                  or "ota" in e[1]]
+
+    def in_fault(t, pad=3.0):
+        return any(e[0] - 0.5 <= t <= e[0] + e[2] + e[3] + pad for e in stm_faults)
+    # Slow loop passes, with the simulator's per-pass time attribution
+    slow = []
+    try:
+        for ln in open(os.path.join(run_dir, "stm32_sim.log")):
+            m = re.search(r"\[\s*([\d.]+) stm32\] SLOW LOOP ([\d.]+) ms: sd_wait ([\d.]+), sd_io ([\d.]+), i2c ([\d.]+), delay ([\d.]+), other ([\d.]+)", ln)
+            if m:
+                slow.append(tuple(float(x) for x in m.groups()))
+    except OSError:
+        pass
+    # SD-card busy (flash GC) inside FatFs's multi-operation writes is a known card property:
+    # allowed when rare (<= 1/min) and <= 260 ms. Anything else in a slow pass is a firmware issue.
+    sd_stalls = [x for x in slow if x[2] >= 0.8 * x[1] and not in_fault(x[0] + 1.0)]
+    other_slow = [x for x in slow if x not in sd_stalls and not in_fault(x[0] + 1.0)]
+    worst_other = max((x[1] for x in other_slow), default=0)
+    def in_ota(t):
+        return any(e[0] - 0.5 <= t <= e[0] + e[2] + 3 for e in stm_faults if "ota" in e[1])
+    normal = [s["loop_max_us"] for t, s in hist if not in_fault(t) and t > 3]
+    faulted = [s["loop_max_us"] for t, s in hist if in_fault(t) and not in_ota(t)]
+    ota_loops = [s["loop_max_us"] for t, s in hist if in_ota(t)]
+    if ota_loops:
+        # OTA_BEGIN erases a 128 KB flash sector (~1.1 s) with the watchdog fed around it
+        check("stm32: loop time (during OTA)", max(ota_loops) / 1000 <= 1500,
+              f"worst {max(ota_loops) / 1000:.0f} ms (sector erase; budget 1500 ms, watchdog margin checked separately)")
+    worst_n = max(normal, default=0) / 1000
+    worst_f = max(faulted, default=0) / 1000
+    check("stm32: loop time (normal)", not other_slow,
+          f"worst {worst_n:.1f} ms; non-SD slow passes: {len(other_slow)}" +
+          (f" (worst {worst_other:.0f} ms)" if other_slow else ""))
+    span_min = max(1.0, (hist[-1][0] - hist[0][0]) / 60)
+    check("stm32: SD-card busy stalls rare", len(sd_stalls) <= span_min and max((x[1] for x in sd_stalls), default=0) <= 260,
+          f"{len(sd_stalls)} in {span_min:.1f} min, worst {max((x[1] for x in sd_stalls), default=0):.0f} ms "
+          f"(card GC inside FatFs; motor control belongs in a timer ISR)")
+    if faulted:
+        check("stm32: loop time (during faults)", worst_f <= 400, f"worst {worst_f:.1f} ms (budget 400 ms)")
+    margins = [s["wdt_margin_ms"] for _, s in hist if s.get("wdt_margin_ms", -1) >= 0]
+    check("stm32: watchdog margin", min(margins, default=2000) >= 300, f"min {min(margins, default=-1):.0f} ms of 2000 ms")
+    last = hist[-1][1]
+    check("stm32: no UART overruns", last["ore"] == 0, f"{last['ore']} overrun(s), {last['uart_rx']} bytes rx, {last['irq']} IRQs")
+    # $PB rate over seconds with no camera / OTA disturbance (the cam pauses vision output in OTA)
+    cam_dist = [e for e in events if e[1] in ("brownout", "cam_stall", "cam_panic", "flash_full_weak_supply") or "ota" in e[1]]
+    good = []
+    for (t1, s1), (t2, s2) in zip(hist, hist[1:]):
+        if s2.get("reset") is not None and s2["pb_rx"] >= s1["pb_rx"] and \
+           not any(e[0] - 1 <= t2 and t1 <= e[0] + e[2] + 10 for e in cam_dist):
+            good.append((s2["pb_rx"] - s1["pb_rx"]) / max(t2 - t1, 0.1))
+    pb_rate = sorted(good)[len(good) // 2] if good else 0.0
+    check("stm32: vision $PB packets arrive", pb_rate >= 10, f"{pb_rate:.1f} packets/s median (cam -> STM32)")
+    with host.lock:
+        log = list(host.cam_diag_log)
+    tel_ok = sum(1 for _, d in log if d.get("d_irage", 999999) < 1000)
+    check("stm32: telemetry reaches host", tel_ok > 0.8 * max(1, len(log)) * 0.8,
+          f"IR telemetry fresh in {tel_ok}/{len(log)} frames")
+
+    def first_after(t0, pred):
+        for t, s in hist:
+            if t >= t0 and pred(s):
+                return t
+        return None
+    for (t0, kind, dur, budget) in stm_faults:
+        t_end = t0 + dur
+        if kind in ("tof_dead", "tof_stall"):
+            bit = 1 << (2 if kind == "tof_dead" else 5)
+            went = first_after(t0, lambda s: not (s["tof_mask"] & bit))
+            back = first_after(t_end, lambda s: s["tof_mask"] & bit) if went else None
+            ok = went is not None and back is not None and back - t_end <= budget
+            lines.append(f"  {t0:7.1f}s  {kind:<10} offline after {(went or t0) - t0:4.1f}s, back {((back or 0) - t_end):+5.1f}s after fault end")
+            check(f"stm32: {kind} recovers", ok, f"budget {budget:.0f}s")
+        elif kind == "i2c_stuck":
+            back = first_after(t0 + 0.5, lambda s: s["tof_mask"] == 0xFF and not s.get("i2c_stuck", 0))
+            ok = back is not None and back - t0 <= budget
+            lines.append(f"  {t0:7.1f}s  i2c_stuck  bus recovered, all ToF back {((back or 0) - t0):+5.1f}s after fault")
+            check("stm32: stuck I2C bus recovers", ok, f"budget {budget:.0f}s")
+        elif kind == "sd_remove":
+            gone = first_after(t0, lambda s: s["sd_state"] != 1)
+            f0 = hist[0][1]["sd_file"]
+            back = first_after(t_end, lambda s: s["sd_state"] == 1)
+            ok = gone is not None and back is not None and back - t_end <= budget
+            lines.append(f"  {t0:7.1f}s  sd_remove  paused after {(gone or t0) - t0:4.1f}s, logging again {((back or 0) - t_end):+5.1f}s after reinsert")
+            check("stm32: SD card removal recovers", ok, f"budget {budget:.0f}s")
+        elif kind == "sd_fail":
+            err0 = max((s["sd_err"] for t, s in hist if t < t0), default=0)   # Count BEFORE the fault
+            back = first_after(t0 + 0.5, lambda s: s["sd_state"] == 1 and s["sd_err"] > err0)
+            ok = back is not None and back - t0 <= budget
+            lines.append(f"  {t0:7.1f}s  sd_fail    write errors -> remount, logging again {((back or 0) - t0):+5.1f}s after")
+            check("stm32: SD write errors recover", ok, f"budget {budget:.0f}s")
+    check("stm32: SD op time bounded", last["sd_max_us"] < 260000, f"slowest write/sync {last['sd_max_us'] / 1000:.1f} ms")
+
+    # SD card content (read back with FatFs, like a PC would)
+    tool = os.path.join(SIM_BIN, "sd_tool")
+    img = os.path.join(run_dir, "sd.img")
+    if os.path.exists(tool) and os.path.exists(img):
+        ls = subprocess.run([tool, img, "ls"], capture_output=True, text=True).stdout.split()
+        files = [ls[i] for i in range(0, len(ls), 2) if ls[i].startswith("LOG") and ls[i].endswith(".CSV")]
+        rows = evts = 0
+        evt_text = []
+        for f in files:
+            txt = subprocess.run([tool, img, "cat", f], capture_output=True, text=True).stdout
+            for ln in txt.splitlines():
+                if ln.startswith("#EVT"):
+                    evts += 1
+                    evt_text.append(ln)
+                elif ln and ln[0].isdigit():
+                    rows += 1
+        logged_s = sum(1 for _, s in hist if s["sd_state"] == 1)
+        rate = rows / max(logged_s, 1)
+        check("stm32: SD log ~10 rows/s", 8.5 <= rate <= 11.5, f"{rows} rows over {logged_s}s logging = {rate:.1f}/s in {len(files)} file(s)")
+        check("stm32: SD events recorded", any("boot reset=" in e for e in evt_text), f"{evts} events, e.g. {evt_text[:1]}")
+        open(os.path.join(run_dir, "sd_events.txt"), "w").write("\n".join(evt_text) + "\n")
+    return lines
 
 
 if __name__ == "__main__":
