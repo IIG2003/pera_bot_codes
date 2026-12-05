@@ -6,6 +6,7 @@
 #include <Update.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
+#include <atomic>
 #include <cstring>
 
 namespace perabots::wireless {
@@ -24,8 +25,14 @@ volatile uint32_t g_last_link_ms   = 0;
 volatile uint8_t  g_pending_cmd    = 0;
 uint8_t           g_frame_id       = 0;
 
-volatile bool     g_tx_done        = true;
-volatile bool     g_tx_ok          = true;
+// Send-completion tracking. Every esp_now_send() from this module goes through tx(), which
+// numbers it; on_sent() completes them in the same order. A video chunk waits for ITS OWN
+// callback, so a late callback from a PAIR_ACK broadcast or OTA ack can't mark it delivered.
+std::atomic<uint32_t> g_tx_issued{0};
+std::atomic<uint32_t> g_tx_completed{0};
+volatile bool         g_tx_ok_ring[8]  = {};
+uint8_t               g_frame_fail_streak = 0; // Whole frames lost in a row (link really down)
+static constexpr uint8_t kMaxFrameFails = 4;
 
 volatile bool     g_ota_active     = false;
 uint32_t          g_ota_last_ms    = 0;
@@ -59,8 +66,15 @@ void on_sent(const wifi_tx_info_t *, esp_now_send_status_t status) {
 #else
 void on_sent(const uint8_t *, esp_now_send_status_t status) {
 #endif
-    g_tx_ok   = (status == ESP_NOW_SEND_SUCCESS);
-    g_tx_done = true;
+    const uint32_t n = g_tx_completed.load(std::memory_order_relaxed) + 1U;
+    g_tx_ok_ring[n & 7U] = (status == ESP_NOW_SEND_SUCCESS);
+    g_tx_completed.store(n, std::memory_order_release);
+}
+
+// Returns the send's sequence number, or 0 if esp_now_send() refused it (no callback will come)
+uint32_t tx(const uint8_t *mac, const uint8_t *data, size_t len) {
+    if (esp_now_send(mac, data, len) != ESP_OK) return 0;
+    return g_tx_issued.fetch_add(1, std::memory_order_relaxed) + 1U;
 }
 
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
@@ -79,6 +93,7 @@ void on_recv(const uint8_t *src_mac, const uint8_t *data, int len) {
         }
         g_send_pair_ack = true;
         g_last_link_ms  = millis();
+        g_frame_fail_streak = 0; // Dongle is alive & asking: try ESP-NOW video again
     } else if (data[2] == P::kPktCmd) {
         if (!g_paired || !src_mac || memcmp(g_dongle_mac, src_mac, 6) != 0) return;
         g_pending_cmd  = data[3];
@@ -103,7 +118,7 @@ void send_ota_ack(uint8_t status, uint16_t seq) {
         static_cast<uint8_t>(seq & 0xFFU),
         static_cast<uint8_t>((seq >> 8) & 0xFFU)
     };
-    esp_now_send(g_dongle_mac, pkt, sizeof(pkt));
+    (void)tx(g_dongle_mac, pkt, sizeof(pkt));
 }
 
 bool relay_ota_stm32(uint8_t sub, const uint8_t *payload, uint16_t plen,
@@ -253,7 +268,8 @@ void init(StatusMsgFn msg_cb) {
 }
 
 bool is_paired() {
-    return g_paired && (millis() - g_last_link_ms) < 5000U;
+    return g_paired && g_frame_fail_streak < kMaxFrameFails &&
+           (millis() - g_last_link_ms) < 5000U;
 }
 
 bool ota_active() {
@@ -271,7 +287,7 @@ char poll() {
         g_send_pair_ack = false;
         uint8_t ack[11] = {P::kMagic0, P::kMagic1, P::kPktPairAck};
         memcpy(ack + 3, P::kPairToken, 8);
-        esp_now_send(P::kBroadcastMac, ack, sizeof(ack));
+        (void)tx(P::kBroadcastMac, ack, sizeof(ack));
     }
     if (g_ota_rx_ready) {
         uint8_t tmp[256];
@@ -332,21 +348,28 @@ bool send_frame(const uint8_t *magic, const uint8_t *hdr,
 
         bool sent = false;
         for (int retry = 0; retry < 3 && !sent; ++retry) {
-            g_tx_done = false;
-            g_tx_ok   = false;
-            if (esp_now_send(g_dongle_mac, pkt, 8 + plen) != ESP_OK) {
+            const uint32_t my_seq = tx(g_dongle_mac, pkt, 8 + plen);
+            if (my_seq == 0) {
                 delay(1);
                 continue;
             }
             const uint32_t t0 = micros();
-            while (!g_tx_done && (micros() - t0) < 8000U) {
+            bool done = false;
+            while (!(done = static_cast<int32_t>(g_tx_completed.load(std::memory_order_acquire) - my_seq) >= 0) &&
+                   (micros() - t0) < 8000U) {
                 delayMicroseconds(50);
             }
-            if (g_tx_done && g_tx_ok) sent = true;
+            if (done && g_tx_ok_ring[my_seq & 7U]) sent = true;
         }
-        if (!sent) return false;
+        if (!sent) {
+            // is_paired() turns false after a few lost frames, so camera_app falls back to USB
+            // instead of silently dropping every frame for 5 s; a dongle beacon re-arms ESP-NOW.
+            if (g_frame_fail_streak < 255) ++g_frame_fail_streak;
+            return false;
+        }
     }
 
+    g_frame_fail_streak = 0;
     g_last_link_ms = millis();
     return true;
 }

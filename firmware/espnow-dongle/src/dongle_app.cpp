@@ -26,7 +26,8 @@ volatile bool     g_ota_ack_ready   = false;
 uint8_t           g_rx_buf[P::kMaxFrameBytes];
 uint8_t           g_tx_buf[P::kMaxFrameBytes];
 uint8_t           g_got_mask[(P::kMaxChunks + 7U) / 8U];
-uint8_t           g_cur_fid         = 0xFF;
+uint8_t           g_cur_fid         = 0;
+bool              g_cur_active      = false; // Separate flag: every fid 0..255 is a real frame id
 uint8_t           g_cur_total       = 0;
 uint8_t           g_got_count       = 0;
 size_t            g_cur_max_end     = 0;
@@ -92,7 +93,8 @@ void on_espnow_recv(const uint8_t *src_mac, const uint8_t *data, int len) {
     const size_t offset = static_cast<size_t>(idx) * P::kChunkPayload;
     if (offset + plen > P::kMaxFrameBytes) return;
 
-    if (fid != g_cur_fid) {
+    if (!g_cur_active || fid != g_cur_fid || total != g_cur_total) {
+        g_cur_active  = true;
         g_cur_fid     = fid;
         g_cur_total   = total;
         g_got_count   = 0;
@@ -116,7 +118,7 @@ void on_espnow_recv(const uint8_t *src_mac, const uint8_t *data, int len) {
             g_frame_ready = true;
         }
         portEXIT_CRITICAL_ISR(&g_mux);
-        g_cur_fid = 0xFF;
+        g_cur_active = false;
     }
 }
 

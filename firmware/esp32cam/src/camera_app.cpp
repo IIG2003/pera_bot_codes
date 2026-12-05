@@ -50,6 +50,7 @@ volatile bool             g_req_wb_cal = false;
 SemaphoreHandle_t        g_mb_mtx     = nullptr;
 uint8_t                 *g_mb_rgb565  = nullptr;
 uint8_t                 *g_c1_rgb565  = nullptr;
+size_t                   g_buf_cap    = 0;  // Capacity of BOTH mailbox buffers (smaller if PSRAM missing)
 size_t                   g_mb_len     = 0;
 perabots::vision::Result g_mb_res{};
 uint32_t                 g_mb_seq     = 0;
@@ -65,6 +66,17 @@ int      g_tof_mm[8]  = {2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000};
 bool     g_tof_live   = false;
 char     g_s2_line[128] = {};
 uint8_t  g_s2_len     = 0;
+
+// Video output select. Studio re-sends 'U' every ~1 s while it reads this board's USB port,
+// so wired mode keeps working even when the ESP-NOW dongle is powered & paired nearby.
+// 'N' (sent through the dongle) ends the USB hold immediately. Without a hold: ESP-NOW if paired.
+static constexpr uint32_t kUsbHoldMs = 4000;
+volatile uint32_t g_usb_hold_until = 0;
+volatile bool     g_usb_hold       = false;
+
+bool usb_output_held() {
+    return g_usb_hold && static_cast<int32_t>(g_usb_hold_until - millis()) > 0;
+}
 
 void set_msg(const char *s) {
     if (g_mb_mtx && xSemaphoreTake(g_mb_mtx, pdMS_TO_TICKS(5)) == pdTRUE) {
@@ -181,7 +193,7 @@ void send_studio_frame(const perabots::vision::Result &m,
     };
 
 #if ENABLE_ESPNOW
-    if (perabots::wireless::is_paired()) {
+    if (!usb_output_held() && perabots::wireless::is_paired()) {
         perabots::wireless::send_frame(magic, hdr,
                                        reinterpret_cast<const uint8_t *>(meta),
                                        static_cast<size_t>(meta_len), jpg, jpg_len);
@@ -238,7 +250,7 @@ void vision_task_core0(void *) {
                            r.path_state, static_cast<int>(r.line_err), static_cast<int>(r.line_angle));
         }
 
-        if (g_mb_rgb565 && fb->len <= kMaxFrameBytes &&
+        if (g_mb_rgb565 && fb->len <= g_buf_cap &&
             xSemaphoreTake(g_mb_mtx, pdMS_TO_TICKS(5)) == pdTRUE) {
             memcpy(g_mb_rgb565, fb->buf, fb->len);
             g_mb_len = fb->len;
@@ -265,6 +277,8 @@ void handle_cmd(char c, bool from_stm32) {
     else if (c == '2')             g_req_res_mode = 1;
     else if (c == '3')             g_req_res_mode = 2;
     else if (c == '?' && from_stm32) Serial2.println("$ACK,OK");
+    else if (c == 'U' && !from_stm32) { g_usb_hold_until = millis() + kUsbHoldMs; g_usb_hold = true; }
+    else if (c == 'N' && !from_stm32) g_usb_hold = false;
 }
 
 } // namespace
@@ -277,10 +291,17 @@ void setup() {
     pinMode(kStatusPin, OUTPUT);
     digitalWrite(kStatusPin, HIGH);
 
+    // Both buffers must share one capacity: loop() copies g_mb_len bytes from one into the other
     g_mb_rgb565 = static_cast<uint8_t *>(ps_malloc(kMaxFrameBytes));
     g_c1_rgb565 = static_cast<uint8_t *>(ps_malloc(kMaxFrameBytes));
-    if (!g_mb_rgb565) g_mb_rgb565 = static_cast<uint8_t *>(malloc(160 * 120 * 2));
-    if (!g_c1_rgb565) g_c1_rgb565 = static_cast<uint8_t *>(malloc(160 * 120 * 2));
+    g_buf_cap   = kMaxFrameBytes;
+    if (!g_mb_rgb565 || !g_c1_rgb565) {
+        free(g_mb_rgb565);
+        free(g_c1_rgb565);
+        g_buf_cap   = 160 * 120 * 2; // No PSRAM: only 160x120 frames fit
+        g_mb_rgb565 = static_cast<uint8_t *>(malloc(g_buf_cap));
+        g_c1_rgb565 = static_cast<uint8_t *>(malloc(g_buf_cap));
+    }
 
     g_mb_mtx = xSemaphoreCreateMutex();
     init_camera_for_mode(0);
