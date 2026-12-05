@@ -1,0 +1,188 @@
+module;
+
+#include <cstdint>
+#include <cstring>
+#include "stm32h7xx.h"
+
+export module vision_uart;
+
+import ota_flash;
+
+export namespace vision {
+
+enum class ObjColor : uint8_t {
+    None   = 0,
+    Red    = 1,
+    Green  = 2,
+    Yellow = 3,
+    Blue   = 4,
+};
+
+enum class PathState : uint8_t {
+    Straight   = 0,
+    CurveLeft  = 1,
+    CurveRight = 2,
+    LeftTurn   = 3,
+    RightTurn  = 4,
+    TJunction  = 5,
+    Cross      = 6,
+    DeadEnd    = 7,
+};
+
+struct Packet {
+    uint32_t  rx_count   = 0;
+    ObjColor  obj_color  = ObjColor::None;
+    PathState path_state = PathState::Straight;
+    int16_t   obj_dx     = 0;
+    int16_t   obj_dist   = 0;
+    int16_t   line_err   = 0;
+    int16_t   line_angle = 0;
+};
+
+namespace detail {
+inline char     line_buf[96]{};
+inline uint8_t  line_len = 0;
+inline bool     ota_magic_a5 = false;
+
+inline int16_t parse_i16(const char *&p) {
+    int sign = 1;
+    if (*p == '-') { sign = -1; ++p; }
+    else if (*p == '+') { ++p; }
+    int val = 0;
+    while (*p >= '0' && *p <= '9') {
+        val = val * 10 + (*p - '0');
+        ++p;
+    }
+    if (*p == ',') ++p;
+    return static_cast<int16_t>(val * sign);
+}
+
+inline void skip_token(const char *&p) {
+    while (*p && *p != ',') ++p;
+    if (*p == ',') ++p;
+}
+
+inline ObjColor parse_color(const char *s) {
+    if (std::strncmp(s, "RED", 3) == 0)    return ObjColor::Red;
+    if (std::strncmp(s, "GREEN", 5) == 0)  return ObjColor::Green;
+    if (std::strncmp(s, "YELLOW", 6) == 0) return ObjColor::Yellow;
+    if (std::strncmp(s, "BLUE", 4) == 0)   return ObjColor::Blue;
+    return ObjColor::None;
+}
+
+inline PathState parse_path(const char *s) {
+    if (std::strncmp(s, "CURVE_LEFT", 10) == 0)  return PathState::CurveLeft;
+    if (std::strncmp(s, "CURVE_RIGHT", 11) == 0) return PathState::CurveRight;
+    if (std::strncmp(s, "LEFT_TURN", 9) == 0)    return PathState::LeftTurn;
+    if (std::strncmp(s, "RIGHT_TURN", 10) == 0)  return PathState::RightTurn;
+    if (std::strncmp(s, "T_JUNCTION", 10) == 0)  return PathState::TJunction;
+    if (std::strncmp(s, "CROSS", 5) == 0)        return PathState::Cross;
+    if (std::strncmp(s, "DEAD_END", 8) == 0)     return PathState::DeadEnd;
+    return PathState::Straight;
+}
+} // namespace detail
+
+// Configure USART2 on PD5 (TX) / PD6 (RX) @ 115200 baud (APB1 = 120 MHz, AF7)
+inline void init() {
+    RCC->AHB4ENR  |= RCC_AHB4ENR_GPIODEN;
+    RCC->APB1LENR |= RCC_APB1LENR_USART2EN;
+    (void)RCC->APB1LENR;
+
+    // PD5 = TX (AF7), PD6 = RX (AF7)
+    GPIOD->MODER  &= ~((3U << (5U * 2U)) | (3U << (6U * 2U)));
+    GPIOD->MODER  |=  ((2U << (5U * 2U)) | (2U << (6U * 2U)));
+    GPIOD->PUPDR  &= ~((3U << (5U * 2U)) | (3U << (6U * 2U)));
+    GPIOD->PUPDR  |=  (1U << (6U * 2U)); // Pull-up on RX
+    GPIOD->AFR[0] &= ~((0xFU << (5U * 4U)) | (0xFU << (6U * 4U)));
+    GPIOD->AFR[0] |=  ((7U << (5U * 4U)) | (7U << (6U * 4U)));
+
+    USART2->CR1 = 0U;
+    USART2->BRR = 120000000U / 115200U; // 1041 (0.03% error @ 120 MHz D2PCLK1)
+    USART2->CR1 = USART_CR1_RE | USART_CR1_TE | USART_CR1_UE;
+}
+
+// Send a single control byte to ESP32-CAM over USART2 (PD5 TX -> ESP32 GPIO 14 RX)
+// Bounded wait (~2 ms max) so a UART glitch can never lock up the robot control loop!
+inline void send_cmd(char c) {
+    for (uint32_t guard = 0U; guard < 100000U; ++guard) {
+        if ((USART2->ISR & USART_ISR_TXE_TXFNF) != 0U) {
+            USART2->TDR = static_cast<uint8_t>(c);
+            return;
+        }
+    }
+}
+
+inline void send_str(const char *s) {
+    while (*s) send_cmd(*s++);
+}
+
+struct HostCmds {
+    bool ir_toggle = false;
+    bool ir_on     = false;
+    bool ir_off    = false;
+    bool tof_scan  = false;
+    bool cal       = false;
+};
+
+// Non-blocking poll: parses $PB,... vision packets AND wireless host commands from ESP32-CAM
+inline bool poll(Packet &out, HostCmds &cmds) {
+    bool updated = false;
+
+    if (USART2->ISR & (USART_ISR_ORE | USART_ISR_FE | USART_ISR_NE)) {
+        USART2->ICR = USART_ICR_ORECF | USART_ICR_FECF | USART_ICR_NECF;
+    }
+
+    for (int rx_budget = 0; rx_budget < 128 && (USART2->ISR & USART_ISR_RXNE_RXFNE); ++rx_budget) {
+        const uint8_t raw = static_cast<uint8_t>(USART2->RDR & 0xFFU);
+        if (detail::ota_magic_a5) {
+            detail::ota_magic_a5 = false;
+            if (raw == 0x5AU) {
+                detail::line_len = 0;
+                ota::handle_uart2_frame();
+                continue;
+            }
+        }
+        if (raw == 0xA5U) {
+            detail::ota_magic_a5 = true;
+            continue;
+        }
+
+        const char ch = static_cast<char>(raw);
+        if (ch == '\r') continue;
+        if (ch == '\n') {
+            detail::line_buf[detail::line_len] = '\0';
+            detail::line_len = 0;
+
+            if (std::strncmp(detail::line_buf, "$PB,", 4) == 0) {
+                const char *p = detail::line_buf + 4;
+                out.obj_color = detail::parse_color(p);
+                detail::skip_token(p);
+                out.obj_dx   = detail::parse_i16(p);
+                out.obj_dist = detail::parse_i16(p);
+                out.path_state = detail::parse_path(p);
+                detail::skip_token(p);
+                out.line_err   = detail::parse_i16(p);
+                out.line_angle = detail::parse_i16(p);
+                out.rx_count++;
+                updated = true;
+            } else if (std::strncmp(detail::line_buf, "$IRTOG", 6) == 0) {
+                cmds.ir_toggle = true;
+            } else if (std::strncmp(detail::line_buf, "$IRON", 5) == 0) {
+                cmds.ir_on = true;
+            } else if (std::strncmp(detail::line_buf, "$IROFF", 6) == 0) {
+                cmds.ir_off = true;
+            } else if (std::strncmp(detail::line_buf, "$TOFSCAN", 8) == 0) {
+                cmds.tof_scan = true;
+            } else if (std::strncmp(detail::line_buf, "$CAL", 4) == 0) {
+                cmds.cal = true;
+            }
+        } else if (detail::line_len < sizeof(detail::line_buf) - 1U) {
+            detail::line_buf[detail::line_len++] = ch;
+        } else {
+            detail::line_len = 0;
+        }
+    }
+    return updated;
+}
+
+} // namespace vision

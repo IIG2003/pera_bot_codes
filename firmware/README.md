@@ -1,0 +1,203 @@
+# PeraBots 2026 — Autonomous Robot Platform
+
+**Team Data_LABS · University of Colombo**  
+University Category Final Round (`12 Dec 2026`)
+
+A dual-processor autonomous competition robot built around an **STM32H743VIT6** (`480 MHz`, C++23 modules) real-time control master and an **AI-Thinker ESP32-CAM (`OV3660`)** classical-CV vision coprocessor, paired with a **native macOS bench debugger (PeraBots Studio)** and **AES-128 encrypted wireless ESP-NOW dual-chip OTA flashing**.
+
+---
+
+## System Architecture
+
+```text
+┌──────────────────────────────────────────────────────────────────────────────┐
+│                          ROBOT (100% Autonomous)                             │
+│                                                                              │
+│  ┌────────────────────────────────────┐    USART2 (115200)    ┌───────────┐ │
+│  │       STM32H743VIT6 (480 MHz)      │◄── PD6 RX ← IO13 TX ──┤ ESP32-CAM │ │
+│  │  • 8× VL53L0X ToF (I2C1 + XSHUT)   │─── PD5 TX → IO14 RX ─►│  OV3660   │ │
+│  │  • QTR-8RC Line Array (DWT µs)     │       GND ↔ GND       │  4MB PSRAM│ │
+│  │  • TB6612FNG + 2× N20 Encoders     │                       │  Int HSV  │ │
+│  │  • Gripper Servos + Mission Brain  │                       │  CV <2ms  │ │
+│  │  • Dual-Bank Flash OTA + IWDG1 2s  │                       └─────┬─────┘ │
+│  └────────────────────────────────────┘                             │       │
+└─────────────────────────────────────────────────────────────────────┼───────┘
+                                                                      │
+                                      AES-128-CCMP ESP-NOW (12 Mbps)  │  (Bench Only —
+                                      MAC-free 8-byte pairing token   │   OFF on Comp Day)
+                                                                      ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                       MAC BENCH STATION (macOS)                             │
+│                                                                             │
+│  ┌───────────────────────┐   USB 921600   ┌──────────────────────────────┐  │
+│  │ ESP32-WROOM-32U Dongle│◄──────────────►│ PeraBots Studio (raylib 6.0) │  │
+│  │ (CP2102 + U.FL Ant.)  │                │ • Live CV Video + Overlays   │  │
+│  └───────────────────────┘                │ • 8× ToF + QTR-8RC Telemetry │  │
+│                                           │ • Interactive Console        │  │
+│  Optional: ST-Link V2 (OpenOCD TCL) ─────►│ • Wireless OTA (ota_flash.py)│  │
+│  Optional: ESP32-CAM-MB (CH340 115200) ──►└──────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## Repository Layout
+
+| Directory / File | Description |
+| :--- | :--- |
+| `xmake.lua` | Unified workspace build, flash, wireless OTA, and Studio launcher |
+| `common/espnow_protocol.hpp` | Shared AES-128 `PMK`/`LMK`, 8-byte pairing token, packet IDs, OTA codes, CRC-32 |
+| `stm32h7/` | **STM32H743VIT6** master firmware (CMake + Ninja + C++23 modules) |
+| `stm32h7/app/app_main.cpp` | Main real-time loop, `$IR`/`$TOF` streaming, `IWDG1` 2.0 s hardware watchdog |
+| `stm32h7/app/drivers/vl53l0x.cppm` | `8× VL53L0X` driver with ST tuning table + VHV/Phase single-ref calibration |
+| `stm32h7/app/drivers/qtr8rc.cppm` | `QTR-8RC` reflectance array driver (`DWT->CYCCNT` wrap-safe microsecond timing) |
+| `stm32h7/app/drivers/vision_uart.cppm` | `USART2` (`PD5/PD6`) link for `$PB` vision, wireless commands, and binary OTA |
+| `stm32h7/app/drivers/ota_flash.cppm` | Dual-bank OTA receiver (stages to Bank 2 `0x08100000`, copies from DTCMRAM) |
+| `esp32cam/` | **AI-Thinker ESP32-CAM (`OV3660`)** modular C++ firmware |
+| `esp32cam/src/vision_cv.{hpp,cpp}` | Pure-integer HSV (`< 2 ms/frame`), chroma floor, bounded BFS, 3-row maze tracker |
+| `esp32cam/src/espnow_ota.{hpp,cpp}` | AES-128 ESP-NOW MAC-ACK paced video streamer + dual-chip OTA relay |
+| `esp32cam/src/camera_app.cpp` | Dual-core FreeRTOS camera pipeline, `OV3660` DMA stall self-heal, `Serial2` bridge |
+| `espnow-dongle/src/dongle_app.cpp` | **ESP32-WROOM-32U** wireless USB bridge (`921600` baud, idle-only pairing beacons) |
+| `studio/` | **PeraBots Studio** native macOS GUI (C++23 modules + `raylib 6.0` + ImageIO + `kqueue`) |
+| `ota_flash.py` | Zero-dependency Python 3 wireless dual-chip OTA flasher (`stm32` / `esp`) |
+| `pcb/` | KiCad 10 carrier PCB design & 3D viewers |
+| `docs/` | Official PeraBots 2026 Rulebook (`UNIVERSITY_CATEGORY_FINAL_ROUND_RULEBOOK.pdf`) |
+
+---
+
+## Quick Start (`xmake` Commands — `fish` shell)
+
+Run all commands from the workspace root `~/projects/perabots`:
+
+### Build
+```fish
+cd ~/projects/perabots
+
+xmake build stm32h7         # Build STM32H743 firmware (CMake + Ninja, ~0.3 s)
+xmake build esp32cam        # Build ESP32-CAM firmware (arduino-cli)
+xmake build espnow_dongle   # Build ESP32U wireless dongle firmware
+```
+
+### Wired Flash
+```fish
+cd ~/projects/perabots
+
+xmake flash stm32h7                             # Flash STM32H743 via ST-Link V2 (OpenOCD)
+xmake flash esp32cam -p /dev/cu.usbserial-10    # Flash ESP32-CAM via USB-MB (CH340)
+xmake flash dongle   -p /dev/cu.usbserial-5     # Flash ESP32U dongle (CP2102)
+```
+
+### Wireless Dual-Chip OTA (over AES-128 ESP-NOW)
+Close PeraBots Studio first so the ESP32U dongle port is free:
+```fish
+cd ~/projects/perabots
+
+xmake ota stm32             # Build & wirelessly OTA-flash STM32H743 (via ESP32-CAM -> Bank 2)
+xmake ota esp               # Build & wirelessly OTA-flash ESP32-CAM
+```
+
+### Launch PeraBots Studio
+```fish
+cd ~/projects/perabots; and xmake studio
+```
+*(Or from inside `studio/`: `xmake run -P .` — always pass `-P .` inside `studio/` so `xmake` does not walk up to the root `xmake.lua`.)*
+
+---
+
+## Locked Hardware Pinout (`DevEBox STM32H743VIT6`)
+
+### Sensors & Comms (Wired & Verified)
+
+| Subsystem | Signal | STM32H743 Pin | Notes |
+| :--- | :--- | :--- | :--- |
+| **QTR-8RC Line Array** | `D1 – D8` | `PC0, PC2, PA0, PA2, PA4, PA6, PC4, PB0` | Requires **`5 V`** on `VCC` |
+| **QTR-8RC IR Emitters** | `IR` | `PE6` | Software toggleable (`ir on/off`) |
+| **8× VL53L0X ToF** | `SCL / SDA` | `PB8 / PB9` (`I2C1`) | Unique addresses `0x30 – 0x37` |
+| **8× VL53L0X XSHUT** | `T1 – T8` | `PB2, PE8, PE10, PE12, PE14, PB10, PB12, PB14` | Open-drain sequencing |
+| **ESP32-CAM UART2** | `RX ← TX` | `PD6` ← ESP32 `IO13` | `115200` baud: `$PB`, commands, OTA |
+| **ESP32-CAM UART2** | `TX → RX` | `PD5` → ESP32 `IO14` | `115200` baud: `$IR`, `$TOF`, OTA ACKs |
+| **ESP32-CAM Ground** | `GND` | `GND` ↔ ESP32 `GND` | Mandatory common ground |
+| **User UI** | `K1` / `K2` / `D2` | `PE3` (Cal) / `PC5` (Start) / `PA1` (LED) | `K1` triggers 2-min arena calibration |
+
+### Drive Train & Gripper (Reserved)
+
+| Subsystem | Signal | STM32H743 Pin | Notes |
+| :--- | :--- | :--- | :--- |
+| **TB6612FNG (`MD0241`)** | `PWMA / PWMB` | `PB6 / PB7` (`TIM4`) | Left / Right motor PWM |
+| **TB6612FNG (`MD0241`)** | `AIN1/2, BIN1/2, STBY` | `PD8 – PD12` | Direction & standby control |
+| **Left Encoder (`RB0267`)** | `C1 / C2` | `PA15 / PB3` (`TIM2`) | Hardware quadrature |
+| **Right Encoder (`RB0267`)** | `C1 / C2` | `PC6 / PC7` (`TIM8`) | Hardware quadrature |
+| **Gripper Servos** | `S1 / S2` | `PA8 / PA9` (`TIM1`) | Grabber open/close + lift |
+
+> **CRITICAL — `GA12-N20` (`RB0267`) Encoder Wiring:**  
+> On `RB0267` modules, **Black = `VCC (3.3 V)`** and **Blue = `GND`** (reversed from standard color conventions!). Green = `C1`, Yellow = `C2`, White = `M1+`, Red = `M2-`.
+
+### Power Distribution Notes
+- **ESP32-CAM requires a solid `≥ 4.8 V` supply** capable of `≥ 500 mA` peaks (`AMS1117-3.3` drops `1.1–1.2 V`; anything around `4.1–4.4 V` causes brownout resets during Wi-Fi/ESP-NOW TX bursts).
+- On the robot battery, feed ESP32-CAM from a dedicated **`5 V 3 A` buck converter** with a **`470 µF` electrolytic capacitor** directly across the ESP32-CAM `5V`–`GND` pins and short, thick power wires.
+- Always share **common `GND`** between the STM32H743 and ESP32-CAM so `USART2` (`PD5/PD6 ↔ IO14/IO13`) has a clean signal reference.
+
+---
+
+## PeraBots Studio Guide
+
+### Top Status Pills (3 Independent Links)
+- **Wi-Fi `ESP-NOW`** (Left card):
+  - **Green `ESP-NOW`**: ESP32U dongle paired & streaming live video.
+  - **Amber `DONGLE`**: Dongle connected on USB (`921600` baud), waiting for ESP32-CAM to pair.
+  - **Red `REPLUG!`**: macOS USB driver error — unplug & replug the dongle.
+  - **Gray**: No dongle plugged in.
+- **USB `CAM USB`** (Left card):
+  - **Green `CAM USB`**: ESP32-CAM connected directly via USB-MB (`115200` baud) & streaming.
+- **STM32 Link** (Right card):
+  - **Green `ST-LINK`**: Live SWD telemetry via OpenOCD TCL.
+  - **Cyan `ESP-NOW`**: Live wireless `8× VL53L0X` + `QTR-8RC` telemetry relayed through ESP32-CAM.
+  - **Gray `ST-LINK`**: Waiting for ST-Link or wireless telemetry.
+
+### Shortcuts & Console Commands
+Press `/` to focus the searchable command bar (`Tab` to autocomplete, `Enter` to run, `Esc` to exit):
+- **Single-key shortcuts:** `P` Photo · `V` Video · `F` Flash cycle · `W` WB Cal · `I` IR toggle · `R` / `1` / `2` / `3` Resolution (`160×120`, `240×240`, `320×240`)
+- **Console commands:** `help`, `tof`, `tof scan`, `qtr`, `ir on`, `ir off`, `ir toggle`, `wb`, `cal`, `flash`, `res 160`, `res 240`, `res 320`, `photo`, `video`, `clear`
+
+---
+
+## Pre-Competition Lockdown (Mandatory before 12 Dec 2026)
+
+Competition rules require **100% autonomous operation with zero wireless communication**. Before official runs:
+
+1. In `esp32cam/src/camera_app.cpp`, set:
+   ```cpp
+   #define ENABLE_ESPNOW 0
+   ```
+2. Reflash ESP32-CAM once:
+   ```fish
+   cd ~/projects/perabots; and xmake flash esp32cam -p /dev/cu.usbserial-10
+   ```
+   This completely disables Wi-Fi and ESP-NOW at compile time while keeping all `OV3660` classical CV and `USART2` (`$PB`) communication to the STM32H743 running at full speed.
+
+---
+
+## Troubleshooting
+
+- **ESP32U dongle shows `paired=0 acks=0 rx=0`:**
+  1. Verify the **external black Wi-Fi antenna** is snapped onto the gold U.FL connector on the `ESP32-WROOM-32U` (it has no PCB antenna).
+  2. Verify the ESP32-CAM `5V` pin does not dip below `4.6 V` during Wi-Fi TX bursts (test on a clean `5.0 V` USB charger/power bank first; add a `470 µF` cap on battery).
+  3. Confirm `IO0` on ESP32-CAM is **not** pulled to `GND`.
+- **macOS stale `/dev/cu.usbserial-0001` ghost node:**  
+  If a USB dongle is unplugged while open, macOS may leave a stale `-0001` node and create a new `-5` / `-10` node on replug. PeraBots Studio automatically scans all `/dev/cu.*` ports and skips dead ghost nodes.
+- **STM32 `IWDG1` watchdog:**  
+  `app_main.cpp` starts `IWDG1` (`0xCCCC` first per RM0433) with a `2.0 s` timeout and feeds it in both the main loop and DTCMRAM OTA copy routine.
+
+---
+
+## Development Roadmap
+
+- [x] Unified `xmake` workspace & modular C++23 / C++ firmware architecture
+- [x] `8× VL53L0X` ToF driver (full ST tuning + VHV/Phase calibration — verified `8/8` live)
+- [x] `QTR-8RC` line array driver (`DWT` wrap-safe timing + `PE6` IR control — verified live)
+- [x] `OV3660` integer HSV classical CV (`< 2 ms/frame`, zero dark-shadow false positives)
+- [x] Hardware AES-128-CCMP ESP-NOW (`14–17.5 FPS` wireless video + STM32 telemetry + dual-chip OTA)
+- [x] PeraBots Studio macOS GUI (3-link status icons, hot-unplug safe, searchable console)
+- [ ] Drive train & gripper drivers (`motor_tb6612.cppm`, `encoders.cppm`, `servo.cppm`)
+- [ ] Mission Brain (`mission_brain.cppm`): Trial 1 (Fallen Stones), Trial 2 (`9×4` Labyrinth flood-fill + `B/G/R/L` counting), Trial 3 (Lo Shu Magic Square solver + piece pickup/placement + END)
+- [ ] Competition-day lockdown (`ENABLE_ESPNOW 0`) & full arena calibration run

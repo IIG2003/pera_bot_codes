@@ -1,0 +1,252 @@
+module;
+
+#include <arpa/inet.h>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#include <netinet/in.h>
+#include <signal.h>
+#include <sstream>
+#include <string>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
+
+export module perabots.stm32_link;
+
+export namespace perabots {
+
+struct Stm32Telemetry {
+    bool connected = false;
+    bool ir_on = true;
+    int ir_pos = 0;
+    std::array<int, 8> ir_raw{};
+    std::array<int, 8> ir_norm{};
+    uint8_t tof_mask = 0;
+    std::array<int, 8> tof_mm{65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535};
+};
+
+// Direct ST-Link V2 -> OpenOCD TCL live reader for QTR-8RC + 8x VL53L0X ToF sensors!
+class Stm32Link {
+public:
+    explicit Stm32Link(std::string elf_path = "/Users/kenura/projects/perabots/stm32h7/build/perabots_stm32h7.elf")
+        : elf_path_(std::move(elf_path)) {}
+
+    ~Stm32Link() { stop(); }
+
+    void start() {
+        thread_ = std::jthread([this](std::stop_token st) { worker(st); });
+    }
+
+    void stop() {
+        if (thread_.joinable()) {
+            thread_.request_stop();
+            thread_.join();
+        }
+    }
+
+    void toggle_ir()       { ir_cmd_req_.store(2, std::memory_order_relaxed); }
+    void set_ir(bool on)   { ir_cmd_req_.store(on ? 1 : 0, std::memory_order_relaxed); }
+    void rescan_tof()      { tof_rescan_req_.store(true, std::memory_order_relaxed); }
+    void send_esp_cmd(char c) { esp_cmd_req_.store(static_cast<int>(c), std::memory_order_relaxed); }
+
+    Stm32Telemetry snapshot() const {
+        std::scoped_lock lk(mtx_);
+        return tel_;
+    }
+
+private:
+    static std::string find_sym(const std::string &elf, const char *sym) {
+        std::string cmd = "arm-none-eabi-nm \"" + elf + "\" 2>/dev/null";
+        FILE *fp = popen(cmd.c_str(), "r");
+        if (!fp) return {};
+        char line[256];
+        std::string res;
+        while (fgets(line, sizeof(line), fp)) {
+            char addr[32], type[8], name[128];
+            if (std::sscanf(line, "%31s %7s %127s", addr, type, name) == 3 &&
+                std::string(name) == sym) {
+                res = std::string("0x") + addr;
+                break;
+            }
+        }
+        pclose(fp);
+        return res;
+    }
+
+    static std::string tcl_cmd(int sock, const std::string &cmd) {
+        std::string wire = cmd + '\x1a';
+        if (::send(sock, wire.data(), wire.size(), 0) <= 0) return {};
+        std::string out;
+        char buf[1024];
+        while (true) {
+            ssize_t n = ::recv(sock, buf, sizeof(buf), 0);
+            if (n <= 0) break;
+            out.append(buf, static_cast<size_t>(n));
+            auto pos = out.find('\x1a');
+            if (pos != std::string::npos) {
+                out.resize(pos);
+                break;
+            }
+        }
+        return out;
+    }
+
+    static bool parse_hex_list(const std::string &s, int *dst, int count) {
+        std::istringstream iss(s);
+        for (int i = 0; i < count; ++i) {
+            std::string tok;
+            if (!(iss >> tok) || tok.rfind("0x", 0) != 0) return false;
+            try {
+                dst[i] = static_cast<int>(std::stoul(tok, nullptr, 16));
+            } catch (...) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void worker(std::stop_token st) {
+        while (!st.stop_requested()) {
+            const std::string a_raw    = find_sym(elf_path_, "g_qtr_raw");
+            const std::string a_norm   = find_sym(elf_path_, "g_qtr_norm");
+            const std::string a_pos    = find_sym(elf_path_, "g_qtr_pos");
+            const std::string a_iron   = find_sym(elf_path_, "g_qtr_ir_on");
+            const std::string a_ircmd  = find_sym(elf_path_, "g_qtr_ir_cmd");
+            const std::string a_tmask  = find_sym(elf_path_, "g_tof_mask");
+            const std::string a_tmm    = find_sym(elf_path_, "g_tof_mm");
+            const std::string a_tscan  = find_sym(elf_path_, "g_tof_rescan_cmd");
+            const std::string a_espcmd = find_sym(elf_path_, "g_esp_cmd");
+
+            if (a_raw.empty() || a_norm.empty() || a_iron.empty() || a_ircmd.empty()) {
+                std::this_thread::sleep_for(std::chrono::seconds(2));
+                continue;
+            }
+
+            pid_t pid = fork();
+            if (pid == 0) {
+                freopen("/dev/null", "w", stdout);
+                freopen("/dev/null", "w", stderr);
+                execlp("openocd", "openocd",
+                       "-f", "interface/stlink.cfg",
+                       "-f", "target/stm32h7x.cfg",
+                       "-c", "tcl_port 6666",
+                       "-c", "gdb_port disabled",
+                       "-c", "telnet_port disabled",
+                       nullptr);
+                _exit(1);
+            }
+            if (pid < 0) {
+                std::this_thread::sleep_for(std::chrono::seconds(2));
+                continue;
+            }
+
+            int sock = -1;
+            for (int i = 0; i < 25 && !st.stop_requested(); ++i) {
+                int s = ::socket(AF_INET, SOCK_STREAM, 0);
+                sockaddr_in addr{};
+                addr.sin_family = AF_INET;
+                addr.sin_port = htons(6666);
+                inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+                if (::connect(s, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) == 0) {
+                    timeval tv{0, 400000};
+                    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+                    sock = s;
+                    break;
+                }
+                ::close(s);
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+
+            if (sock >= 0) {
+                while (!st.stop_requested()) {
+                    tcl_cmd(sock, "halt");
+
+                    const int req_ir = ir_cmd_req_.exchange(-1, std::memory_order_relaxed);
+                    if (req_ir >= 0) {
+                        int nxt = req_ir;
+                        if (req_ir == 2) {
+                            int cur = 1;
+                            if (parse_hex_list(tcl_cmd(sock, "read_memory " + a_iron + " 8 1"), &cur, 1)) {
+                                nxt = cur ? 0 : 1;
+                            } else {
+                                nxt = 1;
+                            }
+                        }
+                        char wcmd[96];
+                        std::snprintf(wcmd, sizeof(wcmd), "write_memory %s 8 {0x%x}", a_ircmd.c_str(), nxt);
+                        tcl_cmd(sock, wcmd);
+                    }
+
+                    if (!a_tscan.empty() && tof_rescan_req_.exchange(false, std::memory_order_relaxed)) {
+                        char wcmd[96];
+                        std::snprintf(wcmd, sizeof(wcmd), "write_memory %s 8 {0x1}", a_tscan.c_str());
+                        tcl_cmd(sock, wcmd);
+                    }
+
+                    const int ecmd = esp_cmd_req_.exchange(0, std::memory_order_relaxed);
+                    if (!a_espcmd.empty() && ecmd != 0) {
+                        char wcmd[96];
+                        std::snprintf(wcmd, sizeof(wcmd), "write_memory %s 8 {0x%x}", a_espcmd.c_str(), ecmd & 0xFF);
+                        tcl_cmd(sock, wcmd);
+                    }
+
+                    int raw[8]{}, norm[8]{}, pos_u = 0, iron = 1;
+                    int tmask = 0, tmm[8]{65535,65535,65535,65535,65535,65535,65535,65535};
+
+                    bool ok =
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_raw + " 16 8"), raw, 8) &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_norm + " 16 8"), norm, 8) &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_pos + " 16 1"), &pos_u, 1) &&
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_iron + " 8 1"), &iron, 1);
+
+                    if (ok && !a_tmask.empty() && !a_tmm.empty()) {
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_tmask + " 8 1"), &tmask, 1);
+                        parse_hex_list(tcl_cmd(sock, "read_memory " + a_tmm + " 16 8"), tmm, 8);
+                    }
+
+                    tcl_cmd(sock, "resume");
+
+                    if (!ok) break;
+
+                    {
+                        std::scoped_lock lk(mtx_);
+                        tel_.connected = true;
+                        tel_.ir_on = (iron != 0);
+                        tel_.ir_pos = (pos_u >= 32768) ? (pos_u - 65536) : pos_u;
+                        tel_.tof_mask = static_cast<uint8_t>(tmask & 0xFF);
+                        for (int i = 0; i < 8; ++i) {
+                            tel_.ir_raw[i]  = raw[i];
+                            tel_.ir_norm[i] = norm[i];
+                            tel_.tof_mm[i]  = tmm[i];
+                        }
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                }
+                ::close(sock);
+            }
+
+            {
+                std::scoped_lock lk(mtx_);
+                tel_.connected = false;
+            }
+            kill(pid, SIGTERM);
+            waitpid(pid, nullptr, 0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(800));
+        }
+    }
+
+    std::string elf_path_;
+    std::jthread thread_;
+    mutable std::mutex mtx_;
+    Stm32Telemetry tel_{};
+    std::atomic<int>  ir_cmd_req_{-1}; // -1=none, 0=off, 1=on, 2=toggle
+    std::atomic<bool> tof_rescan_req_{false};
+    std::atomic<int>  esp_cmd_req_{0};
+};
+
+} // namespace perabots
