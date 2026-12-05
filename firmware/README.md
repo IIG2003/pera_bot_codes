@@ -83,7 +83,7 @@ xmake build espnow_dongle   # Build ESP32U wireless dongle firmware
 cd ~/projects/perabots
 
 xmake flash stm32h7                             # Flash STM32H743 via ST-Link V2 (OpenOCD)
-xmake flash esp32cam -p /dev/cu.usbserial-10    # Flash ESP32-CAM via USB-MB (CH340)
+xmake flash -p /dev/cu.usbserial-110 esp32cam    # Flash ESP32-CAM via USB-MB (CH340)
 xmake flash dongle   -p /dev/cu.usbserial-5     # Flash ESP32U dongle (CP2102)
 ```
 
@@ -156,8 +156,9 @@ cd ~/projects/perabots; and xmake studio
 
 ### Shortcuts & Console Commands
 Press `/` to focus the searchable command bar (`Tab` to autocomplete, `Enter` to run, `Esc` to exit):
-- **Single-key shortcuts:** `P` Photo · `V` Video · `F` Flash cycle · `W` WB Cal · `I` IR toggle · `R` / `1` / `2` / `3` Resolution (`160×120`, `240×240`, `320×240`)
-- **Console commands:** `help`, `tof`, `tof scan`, `qtr`, `ir on`, `ir off`, `ir toggle`, `wb`, `cal`, `flash`, `res 160`, `res 240`, `res 320`, `photo`, `video`, `clear`
+- **Dropdowns:** Link mode (`Auto` / `ESP-NOW` / `CAM USB`, top bar), Resolution and Flash level (bottom row).
+- **Single-key shortcuts:** `F` Flash cycle · `W` WB Cal · `I` IR toggle · `R` / `1` / `2` / `3` Resolution (`160×120`, `240×240`, `320×240`)
+- **Console commands:** `help`, `tof`, `tof scan`, `qtr`, `ir on`, `ir off`, `ir toggle`, `wb`, `cal`, `flash`, `flash off`, `flash low`, `flash high`, `res 160`, `res 240`, `res 320`, `mode auto`, `mode espnow`, `mode usb`, `clear`
 
 ---
 
@@ -171,7 +172,7 @@ Competition rules require **100% autonomous operation with zero wireless communi
    ```
 2. Reflash ESP32-CAM once:
    ```fish
-   cd ~/projects/perabots; and xmake flash esp32cam -p /dev/cu.usbserial-10
+   cd ~/projects/perabots; and xmake flash -p /dev/cu.usbserial-110 esp32cam
    ```
    This completely disables Wi-Fi and ESP-NOW at compile time while keeping all `OV3660` classical CV and `USART2` (`$PB`) communication to the STM32H743 running at full speed.
 

@@ -30,6 +30,7 @@ inline constexpr Color kSlateH  { 44,  50,  62, 255}; // #2C323E hover
 // Phosphor Icons aliases used by the UI
 namespace icons {
 inline constexpr int kCamera    = ph::kCamera;
+inline constexpr int kAperture  = ph::kAperture;
 inline constexpr int kVideo     = ph::kVideoCamera;
 inline constexpr int kBolt      = ph::kLightning;
 inline constexpr int kUsb       = ph::kUsb;
@@ -143,6 +144,84 @@ bool draw_button(const Theme &th, Rectangle r, int icon_cp, const char *label, C
     draw_icon(th, icon_cp, sx, iy, icon_sz, WHITE);
     draw_text(th.sans, label, sx + icon_sz + 8.0f, ty, font_sz, WHITE);
     return clicked;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dropdown (immediate-mode, raylib). Two calls per frame:
+//   1) dropdown_header(...) where the control sits in the layout (toggles open on click)
+//   2) dropdown_list(...) AFTER everything else is drawn, so the open list paints on top;
+//      returns the picked index (or -1). Clicking outside closes it. Only one open at a time.
+// ---------------------------------------------------------------------------------------------
+struct Dropdown {
+    bool      open = false;
+    bool      up   = false; // Open upward (bottom-row controls) instead of downward
+    Rectangle head{};
+};
+
+inline Dropdown *g_open_dropdown = nullptr;
+
+inline void draw_caret(float cx, float cy, bool up, Color c) {
+    if (up) DrawTriangle({cx - 4.5f, cy + 2.5f}, {cx + 4.5f, cy + 2.5f}, {cx, cy - 2.5f}, c);
+    else    DrawTriangle({cx - 4.5f, cy - 2.5f}, {cx, cy + 2.5f}, {cx + 4.5f, cy - 2.5f}, c);
+}
+
+void dropdown_header(const Theme &th, Dropdown &dd, Rectangle r, int icon_cp,
+                     const char *label, float font_sz = 15.0f) {
+    dd.head = r;
+    const bool over = CheckCollisionPointRec(GetMousePosition(), r);
+    if (over && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        dd.open = !dd.open;
+        if (dd.open) {
+            if (g_open_dropdown && g_open_dropdown != &dd) g_open_dropdown->open = false;
+            g_open_dropdown = &dd;
+        }
+    }
+    const float rnd = (r.height <= 30.0f) ? 0.45f : 0.22f;
+    DrawRectangleRounded(r, rnd, 10, (over || dd.open) ? kSlateH : kSlate);
+    DrawRectangleRoundedLinesEx(r, rnd, 10, dd.open ? 1.6f : 1.0f,
+                                dd.open ? Color{56, 189, 248, 255} : ColorAlpha(WHITE, over ? 0.28f : 0.12f));
+
+    const float icon_sz = font_sz + 2.0f;
+    const Vector2 ts = MeasureTextEx(th.sans, label, font_sz, 0.3f);
+    const float caret_w = 16.0f;
+    const float total_w = icon_sz + 7.0f + ts.x + caret_w;
+    const float sx = r.x + (r.width - total_w) * 0.5f;
+    draw_icon(th, icon_cp, sx, r.y + (r.height - icon_sz) * 0.5f, icon_sz, kText);
+    draw_text(th.sans, label, sx + icon_sz + 7.0f, r.y + (r.height - ts.y) * 0.5f, font_sz, kText);
+    draw_caret(sx + icon_sz + 7.0f + ts.x + caret_w * 0.6f, r.y + r.height * 0.5f, dd.open ? !dd.up : dd.up, kMuted);
+}
+
+int dropdown_list(const Theme &th, Dropdown &dd, const char *const *items, int n, int current) {
+    if (!dd.open || n <= 0) return -1;
+    constexpr float kRowH = 30.0f;
+    const float list_h = kRowH * static_cast<float>(n) + 8.0f;
+    const Rectangle list{dd.head.x, dd.up ? (dd.head.y - list_h - 4.0f) : (dd.head.y + dd.head.height + 4.0f),
+                         dd.head.width, list_h};
+
+    const Vector2 m = GetMousePosition();
+    int picked = -1;
+    DrawRectangleRounded({list.x + 2.0f, list.y + 3.0f, list.width, list.height}, 0.10f, 8, ColorAlpha(BLACK, 0.45f));
+    DrawRectangleRounded(list, 0.10f, 8, kCardHi);
+    DrawRectangleRoundedLinesEx(list, 0.10f, 8, 1.2f, kBorder);
+    for (int i = 0; i < n; ++i) {
+        const Rectangle row{list.x + 4.0f, list.y + 4.0f + kRowH * static_cast<float>(i), list.width - 8.0f, kRowH};
+        const bool hov = CheckCollisionPointRec(m, row);
+        if (hov) DrawRectangleRounded(row, 0.25f, 6, kSlateH);
+        const bool sel = (i == current);
+        if (sel) DrawRectangleRounded({row.x + 3.0f, row.y + 8.0f, 3.0f, row.height - 16.0f}, 1.0f, 4, {56, 189, 248, 255});
+        const Vector2 ts = MeasureTextEx(th.sans, items[i], 14.5f, 0.3f);
+        draw_text(th.sans, items[i], row.x + 14.0f, row.y + (row.height - ts.y) * 0.5f, 14.5f,
+                  sel ? Color{56, 189, 248, 255} : kText);
+        if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) picked = i;
+    }
+
+    if (picked >= 0 ||
+        (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !CheckCollisionPointRec(m, list) && !CheckCollisionPointRec(m, dd.head)) ||
+        IsKeyPressed(KEY_ESCAPE)) {
+        dd.open = false;
+        if (g_open_dropdown == &dd) g_open_dropdown = nullptr;
+    }
+    return picked;
 }
 
 void draw_progress_bar(const Theme &th, Rectangle r, const char *label, float pct, Color fill) {

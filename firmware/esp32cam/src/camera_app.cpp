@@ -279,6 +279,7 @@ void handle_cmd(char c, bool from_stm32) {
     else if (c == '1')             g_req_res_mode = 0;
     else if (c == '2')             g_req_res_mode = 1;
     else if (c == '3')             g_req_res_mode = 2;
+    else if (c >= '4' && c <= '6') apply_flash_level(c - '4'); // Direct set: 4=OFF 5=LOW 6=HIGH
     else if (c == '?' && from_stm32) Serial2.println("$ACK,OK");
     else if (c == 'U' && !from_stm32) { g_usb_hold_until = millis() + kUsbHoldMs; g_usb_hold = true; }
     else if (c == 'N' && !from_stm32) g_usb_hold = false;
@@ -342,7 +343,7 @@ void loop() {
     // Bounded Serial2 RX drain (max 256 bytes/loop so Core 1 never starves)
     for (int n = 0; n < 256 && Serial2.available(); ++n) {
         const char c = static_cast<char>(Serial2.read());
-        if (g_s2_len == 0 && (c == 'W' || c == 'F' || c == 'R' || c == '1' || c == '2' || c == '3' || c == '?')) {
+        if (g_s2_len == 0 && (c == 'W' || c == 'F' || c == 'R' || (c >= '1' && c <= '6') || c == '?')) {
             handle_cmd(c, true);
             continue;
         }

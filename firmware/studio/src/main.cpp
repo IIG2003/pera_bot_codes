@@ -28,11 +28,12 @@ static constexpr CmdEntry kCommands[] = {
     {"wb",         "Calibrate ESP32-CAM White Balance (aim at white paper)"},
     {"cal",        "Full arena calibration (QTR-8RC reset + ESP32 WB cal)"},
     {"flash",      "Cycle ESP32-CAM Flash LED (LOW / HIGH / OFF)"},
+    {"flash off",  "ESP32-CAM Flash LED OFF"},
+    {"flash low",  "ESP32-CAM Flash LED LOW (fill light)"},
+    {"flash high", "ESP32-CAM Flash LED HIGH"},
     {"res 160",    "Switch ESP32-CAM to 160x120 (Fast)"},
     {"res 240",    "Switch ESP32-CAM to 240x240 (Balanced)"},
     {"res 320",    "Switch ESP32-CAM to 320x240 (Sharp)"},
-    {"photo",      "Save snapshot photo on ESP32-CAM"},
-    {"video",      "Record MJPEG video clip on ESP32-CAM"},
     {"mode auto",  "Auto-detect ESP-NOW dongle or wired CAM USB"},
     {"mode espnow","Force wireless ESP-NOW dongle mode (921600 baud)"},
     {"mode usb",   "Force wired ESP32-CAM USB mode (115200 baud)"},
@@ -61,6 +62,18 @@ int main(int argc, char **argv) {
     Texture2D cam_tex{};
     bool has_tex = false;
     uint64_t last_seq = 0;
+
+    // Dropdowns: link mode (top bar, opens down) + resolution / flash (bottom row, open up)
+    perabots::ui::Dropdown dd_link{};
+    perabots::ui::Dropdown dd_res{};
+    perabots::ui::Dropdown dd_flash{};
+    dd_res.up = dd_flash.up = true;
+    static constexpr const char *kLinkItems[]  = {"Auto (dongle first)", "ESP-NOW dongle", "CAM USB (wired)"};
+    static constexpr const char *kLinkShort[]  = {"Auto", "ESP-NOW", "CAM USB"};
+    static constexpr const char *kResItems[]   = {"160x120  Fast", "240x240  Balanced", "320x240  Sharp"};
+    static constexpr const char *kResShort[]   = {"160x120", "240x240", "320x240"};
+    static constexpr const char *kFlashItems[] = {"Flash OFF", "Flash LOW (fill)", "Flash HIGH"};
+    static constexpr const char *kFlashShort[] = {"Flash OFF", "Flash LOW", "Flash HIGH"};
     perabots::MaturityMeta meta{};
 
     // Interactive searchable console state
@@ -87,7 +100,7 @@ int main(int argc, char **argv) {
         log_line("> " + c);
 
         if (c == "help") {
-            log_line("Commands: tof | tof scan | qtr | ir on/off/toggle | cal | wb | flash | res 160/240/320 | photo | video | clear");
+            log_line("Commands: tof | tof scan | qtr | ir on/off/toggle | cal | wb | flash [off/low/high] | res 160/240/320 | mode auto/espnow/usb | clear");
         } else if (c == "clear") {
             console_lines.clear();
         } else if (c == "ir on") {
@@ -151,8 +164,9 @@ int main(int argc, char **argv) {
         else if (c == "res 160")   { send_esp('1'); log_line("[STM32->ESP32] Resolution -> 160x120"); }
         else if (c == "res 240")   { send_esp('2'); log_line("[STM32->ESP32] Resolution -> 240x240"); }
         else if (c == "res 320")   { send_esp('3'); log_line("[STM32->ESP32] Resolution -> 320x240"); }
-        else if (c == "photo")     { link.send_command('P'); log_line("[ESP32] Photo capture sent"); }
-        else if (c == "video")     { link.send_command('V'); log_line("[ESP32] Video capture sent"); }
+        else if (c == "flash off")  { send_esp('4'); log_line("[ESP32] Flash -> OFF"); }
+        else if (c == "flash low")  { send_esp('5'); log_line("[ESP32] Flash -> LOW"); }
+        else if (c == "flash high") { send_esp('6'); log_line("[ESP32] Flash -> HIGH"); }
         else if (c == "mode auto")   { link.set_mode(perabots::LinkMode::Auto);     log_line("[LINK] Mode -> AUTO (ESP-NOW / CAM USB)"); }
         else if (c == "mode espnow") { link.set_mode(perabots::LinkMode::EspNow);   log_line("[LINK] Mode -> ESP-NOW DONGLE (921600)"); }
         else if (c == "mode usb")    { link.set_mode(perabots::LinkMode::WiredCam); log_line("[LINK] Mode -> CAM USB (115200)"); }
@@ -197,8 +211,6 @@ int main(int argc, char **argv) {
             }
         } else {
             if (IsKeyPressed(KEY_SLASH)) { console_focused = true; input_buf.clear(); }
-            if (IsKeyPressed(KEY_P)) { link.send_command('P'); log_line("[CMD] Photo"); }
-            if (IsKeyPressed(KEY_V)) { link.send_command('V'); log_line("[CMD] Video"); }
             if (IsKeyPressed(KEY_F)) { send_esp('F'); log_line("[STM32->ESP32] Flash cycle"); }
             if (IsKeyPressed(KEY_W)) { send_esp('W'); log_line("[STM32->ESP32] WB Calibrate"); }
             if (IsKeyPressed(KEY_I)) {
@@ -280,51 +292,31 @@ int main(int argc, char **argv) {
         const bool esp_sel   = (cur_mode == perabots::LinkMode::EspNow);
         const bool usb_sel   = (cur_mode == perabots::LinkMode::WiredCam);
 
-        bool esp_click = false;
+        // Link status pills (status only; the mode is chosen in the Link dropdown)
         if (is_dongle && link.usb_error()) {
-            esp_click = draw_link_pill(240, 25, 96, perabots::ui::icons::kWifi, "REPLUG!", {248, 113, 113, 255}, {69, 10, 10, 255}, true, esp_sel);
+            draw_link_pill(240, 25, 96, perabots::ui::icons::kWifi, "REPLUG!", {248, 113, 113, 255}, {69, 10, 10, 255}, false, esp_sel);
         } else if (is_dongle && cam_live) {
-            esp_click = draw_link_pill(240, 25, 96, perabots::ui::icons::kWifi, "ESP-NOW", {74, 222, 128, 255}, {20, 83, 45, 220}, true, esp_sel);
+            draw_link_pill(240, 25, 96, perabots::ui::icons::kWifi, "ESP-NOW", {74, 222, 128, 255}, {20, 83, 45, 220}, false, esp_sel);
         } else if (is_dongle && link.connected()) {
-            esp_click = draw_link_pill(240, 25, 96, perabots::ui::icons::kWifi, "DONGLE", {251, 191, 36, 255}, {66, 32, 6, 220}, true, esp_sel);
+            draw_link_pill(240, 25, 96, perabots::ui::icons::kWifi, "DONGLE", {251, 191, 36, 255}, {66, 32, 6, 220}, false, esp_sel);
         } else {
-            esp_click = draw_link_pill(240, 25, 96, perabots::ui::icons::kWifi, "ESP-NOW", perabots::ui::kMuted, perabots::ui::kCardHi, true, esp_sel);
-        }
-        if (esp_click) {
-            const auto next = esp_sel ? perabots::LinkMode::Auto : perabots::LinkMode::EspNow;
-            link.set_mode(next);
-            log_line(next == perabots::LinkMode::EspNow ? "[LINK] Mode locked -> ESP-NOW Dongle" : "[LINK] Mode -> AUTO");
+            draw_link_pill(240, 25, 96, perabots::ui::icons::kWifi, "ESP-NOW", perabots::ui::kMuted, perabots::ui::kCardHi, false, esp_sel);
         }
 
-        // Link 2: ESP32-CAM Wired USB pill (click to force CAM USB mode, click again for Auto)
-        bool usb_click = false;
         if (is_wired && link.usb_error()) {
-            usb_click = draw_link_pill(344, 25, 96, perabots::ui::icons::kUsb, "USB ERR", {248, 113, 113, 255}, {69, 10, 10, 255}, true, usb_sel);
+            draw_link_pill(344, 25, 96, perabots::ui::icons::kUsb, "USB ERR", {248, 113, 113, 255}, {69, 10, 10, 255}, false, usb_sel);
         } else if (is_wired && cam_live) {
-            usb_click = draw_link_pill(344, 25, 96, perabots::ui::icons::kUsb, "CAM USB", {74, 222, 128, 255}, {20, 83, 45, 220}, true, usb_sel);
+            draw_link_pill(344, 25, 96, perabots::ui::icons::kUsb, "CAM USB", {74, 222, 128, 255}, {20, 83, 45, 220}, false, usb_sel);
         } else if (is_wired && link.connected()) {
-            usb_click = draw_link_pill(344, 25, 96, perabots::ui::icons::kUsb, "CAM USB", {251, 191, 36, 255}, {66, 32, 6, 220}, true, usb_sel);
+            draw_link_pill(344, 25, 96, perabots::ui::icons::kUsb, "CAM USB", {251, 191, 36, 255}, {66, 32, 6, 220}, false, usb_sel);
         } else {
-            usb_click = draw_link_pill(344, 25, 96, perabots::ui::icons::kUsb, "CAM USB", perabots::ui::kMuted, perabots::ui::kCardHi, true, usb_sel);
-        }
-        if (usb_click) {
-            const auto next = usb_sel ? perabots::LinkMode::Auto : perabots::LinkMode::WiredCam;
-            link.set_mode(next);
-            log_line(next == perabots::LinkMode::WiredCam ? "[LINK] Mode locked -> CAM USB (115200)" : "[LINK] Mode -> AUTO");
+            draw_link_pill(344, 25, 96, perabots::ui::icons::kUsb, "CAM USB", perabots::ui::kMuted, perabots::ui::kCardHi, false, usb_sel);
         }
 
-        const char *res_lbl = (meta.res_mode == 0) ? "160x120 [R]" :
-                              (meta.res_mode == 1) ? "240x240 [R]" : "320x240 [R]";
-        Rectangle res_btn{450, 24, 128, 28};
-        const bool res_hov = CheckCollisionPointRec(mpos, res_btn);
-        if (res_hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) send_esp('R');
-        DrawRectangleRounded(res_btn, 0.45f, 8, res_hov ? perabots::ui::kSlateH : perabots::ui::kCardHi);
-        DrawRectangleRoundedLinesEx(res_btn, 0.45f, 8, 1.0f, perabots::ui::kBorder);
-        const Vector2 rs = MeasureTextEx(theme.mono, res_lbl, 12.5f, 0.3f);
-        perabots::ui::draw_text(theme.mono, res_lbl,
-                                res_btn.x + (res_btn.width - rs.x) * 0.5f,
-                                res_btn.y + (res_btn.height - rs.y) * 0.5f,
-                                12.5f, perabots::ui::kText);
+        // Link mode dropdown (replaces click-to-lock on the pills)
+        const int link_idx = static_cast<int>(cur_mode);
+        perabots::ui::dropdown_header(theme, dd_link, {450, 24, 128, 28}, perabots::ui::icons::kBroadcast,
+                                      kLinkShort[link_idx], 13.0f);
 
         char fps_buf[24];
         std::snprintf(fps_buf, sizeof(fps_buf), "%.1f FPS", link.fps());
@@ -396,25 +388,12 @@ int main(int argc, char **argv) {
         }
         DrawRectangleLinesEx(cam_rect, 1.2f, perabots::ui::kBorder);
 
-        if (perabots::ui::draw_button(theme, {34, 502, 149, 38}, perabots::ui::icons::kCamera,
-                                      "Photo [P]", perabots::ui::kAccent, perabots::ui::kAccentH)) {
-            link.send_command('P'); log_line("[CMD] Photo");
-        }
-        if (perabots::ui::draw_button(theme, {195, 502, 149, 38}, perabots::ui::icons::kVideo,
-                                      "Video [V]", perabots::ui::kDanger, perabots::ui::kDangerH)) {
-            link.send_command('V'); log_line("[CMD] Video");
-        }
-        const char *flash_lbl = (meta.flash_level == 0) ? "Flash OFF" :
-                                (meta.flash_level == 1) ? "Flash LOW" : "Flash HIGH";
-        const Color flash_bg  = (meta.flash_level == 0) ? perabots::ui::kSlate :
-                                (meta.flash_level == 1) ? Color{146, 64, 14, 255} : Color{202, 138, 4, 255};
-        const Color flash_hov = (meta.flash_level == 0) ? perabots::ui::kSlateH :
-                                (meta.flash_level == 1) ? Color{180, 83, 9, 255} : Color{234, 179, 8, 255};
-        if (perabots::ui::draw_button(theme, {356, 502, 149, 38}, perabots::ui::icons::kBolt,
-                                      flash_lbl, flash_bg, flash_hov)) {
-            send_esp('F'); log_line("[STM32->ESP32] Flash cycle");
-        }
-        if (perabots::ui::draw_button(theme, {517, 502, 149, 38}, perabots::ui::icons::kPalette,
+        // Bottom row: Resolution + Flash dropdowns (open upward over the video) + WB calibrate
+        const int res_idx   = std::clamp(meta.res_mode, 0, 2);
+        const int flash_idx = std::clamp(meta.flash_level, 0, 2);
+        perabots::ui::dropdown_header(theme, dd_res,   {34, 502, 202, 38}, perabots::ui::icons::kAperture, kResShort[res_idx]);
+        perabots::ui::dropdown_header(theme, dd_flash, {249, 502, 202, 38}, perabots::ui::icons::kBolt, kFlashShort[flash_idx]);
+        if (perabots::ui::draw_button(theme, {464, 502, 202, 38}, perabots::ui::icons::kPalette,
                                       "WB Cal [W]", perabots::ui::kSlate, perabots::ui::kSlateH)) {
             send_esp('W'); log_line("[STM32->ESP32] WB Calibrate");
         }
@@ -606,6 +585,20 @@ int main(int argc, char **argv) {
                 ly += 19.0f;
                 shown++;
             }
+        }
+
+        // Open dropdown lists last so they paint over everything else
+        if (const int pick = perabots::ui::dropdown_list(theme, dd_link, kLinkItems, 3, link_idx); pick >= 0) {
+            link.set_mode(static_cast<perabots::LinkMode>(pick));
+            log_line(std::string("[LINK] Mode -> ") + kLinkItems[pick]);
+        }
+        if (const int pick = perabots::ui::dropdown_list(theme, dd_res, kResItems, 3, res_idx); pick >= 0) {
+            send_esp(static_cast<char>('1' + pick));
+            log_line(std::string("[ESP32] Resolution -> ") + kResShort[pick]);
+        }
+        if (const int pick = perabots::ui::dropdown_list(theme, dd_flash, kFlashItems, 3, flash_idx); pick >= 0) {
+            send_esp(static_cast<char>('4' + pick));
+            log_line(std::string("[ESP32] ") + kFlashShort[pick]);
         }
 
         EndDrawing();
