@@ -49,7 +49,7 @@ A dual-processor autonomous competition robot built around an **STM32H743VIT6** 
 | `common/espnow_protocol.hpp` | Shared AES-128 `PMK`/`LMK`, 8-byte pairing token, packet IDs, OTA codes, CRC-32 |
 | `stm32h7/` | **STM32H743VIT6** master firmware (CMake + Ninja + C++23 modules) |
 | `stm32h7/app/app_main.cpp` | Main real-time loop, `$IR`/`$TOF` streaming, `IWDG1` 2.0 s hardware watchdog |
-| `stm32h7/app/drivers/vl53l0x.cppm` | `8× VL53L0X` driver with ST tuning table + VHV/Phase single-ref calibration |
+| `stm32h7/app/drivers/vl53l0x.cppm` | `8× VL53L0X` full ST bring-up (ref-SPAD map, tuning, 33 ms timing budget, VHV/Phase cal), range-status validation, stale detection, self-healing per-sensor + I2C bus recovery |
 | `stm32h7/app/drivers/qtr8rc.cppm` | `QTR-8RC` reflectance array driver (`DWT->CYCCNT` wrap-safe microsecond timing) |
 | `stm32h7/app/drivers/vision_uart.cppm` | `USART2` (`PD5/PD6`) link for `$PB` vision, wireless commands, and binary OTA |
 | `stm32h7/app/drivers/ota_flash.cppm` | Dual-bank OTA receiver (stages to Bank 2 `0x08100000`, copies from DTCMRAM) |
