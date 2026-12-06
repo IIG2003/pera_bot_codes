@@ -203,6 +203,8 @@ def build_parts():
             fasteners=[f'{label} × {n}' for label, n in sorted(counts.items())],
         )
 
+    keep = lambda v: v is None or v == 'optimus' or (isinstance(v, list) and 'optimus' in v)
+    parts = [dict(p_, variant=None) for p_ in parts if keep(p_.get('variant'))]   # one build: Optimus Hand
     return parts, bom
 
 
@@ -239,14 +241,15 @@ def main():
   #feaTbl th:first-child, #feaTbl td:first-child { text-align:left; }
 </style>"""
     tpl = tpl.replace('</style>', tab_css, 1)
+    # the Normal claw carriage is gone: the Optimus base plate carries the same explode vector
+    tpl = tpl.replace("const CARRIAGE_EX = PARTS.find(p => p.name === 'claw carriage').ex;",
+                      "const CARRIAGE_EX = PARTS.find(p => p.name === 'optimus base plate').ex;", 1)
+    # one electronics layout only: drop the picker, keep its description
+    tpl = tpl.replace('<div class="row"><label for="lay">Electronics layout</label>\n    <select id="lay"></select>',
+                      '<div class="row"><label>Electronics</label>\n    <select id="lay" style="display:none"></select>', 1)
 
     # 2. Add the 3-tab switcher + FEA summary card right below the subtitle in #panel
     tab_html = """<div class="sub">Drag to orbit, scroll to zoom, right-drag to pan. Click a part to name it.</div>
-  <div class="tabs" role="tablist">
-    <button class="tab" id="tabNormal" data-variant="normal" role="tab">Normal</button>
-    <button class="tab" id="tabOpt" data-variant="optimized" role="tab">Optimized</button>
-    <button class="tab active" id="tabOptimus" data-variant="optimus" role="tab">Optimus Hand</button>
-  </div>
   <div id="feaCard"></div>"""
     tpl = tpl.replace('<div class="sub">Drag to orbit, scroll to zoom, right-drag to pan. Click a part to name it.</div>', tab_html, 1)
 
@@ -321,7 +324,8 @@ function renderFeaCard(L) {
     $('feaCard').innerHTML =
       '<b>Optimus Geared 4-Bar Parallel Hand</b><br>' +
       '1× MG90S (12T→20T, 1.67× torque) · Printed: <b>16.9 g</b><br>' +
-      'Parallel gap: <b>33.6 – 76.1 mm</b> (50 mm Cube &amp; Cyl) · Collisions: <b>0</b>';
+      'Parallel gap: <b>33.6 – 76.1 mm</b> (50 mm Cube &amp; Cyl)<br>' +
+      'Check: jaws touch the base plate below ~16° (see check_collisions.py)';
     return;
   }
   if (!FEA || !FEA.mass_cog) { $('feaCard').textContent = 'Switch tabs to compare Normal, Optimized, and Optimus Hand.'; return; }
@@ -386,7 +390,7 @@ document.querySelectorAll('.tab').forEach(btn => btn.onclick = () => {
 
     for out_html in (OUT / 'robot_assembly.html', CHASSIS_DIR / 'robot_assembly.html'):
         out_html.write_text(html, encoding='utf-8')
-        print(f'{len(parts)} parts (Normal + Topology Optimized) -> {out_html} ({out_html.stat().st_size / 1e6:.2f} MB)')
+        print(f'{len(parts)} parts (Optimus Hand build) -> {out_html} ({out_html.stat().st_size / 1e6:.2f} MB)')
 
 
 if __name__ == '__main__':

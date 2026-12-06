@@ -1,10 +1,8 @@
-"""Electronics layouts: where each bought module sits, and the holes it needs.
+"""Electronics layout of the robot: where each bought module sits, and the holes it needs.
 
-Two layouts to choose from (the 3D viewer switches between them):
-  A  low centre of gravity: battery, BMS, buck converters and motor driver
-     inside the base; STM32, I/O expander and IMU on the deck.
-  B  everything on the deck: easy to reach and rewire, base holds only the
-     motors and wiring. Centre of gravity about 25 mm higher.
+One layout: the 7 x 9 cm dot-board controller on the deck (built hole for hole from
+firmware/tools/circuit/board_dot.json); TB6612, one XL4015 CC/CV, the BMS and the battery
+in the base; MPU-6050, OLED, joystick on the deck; KY-016 status LED plugged into the dot board.
 
 Module sizes are the usual ones for the parts in docs/BILL_OF_MATERIALS.md
 (low-cost version). The STM32H743 board is the DevEBox STM32H7XX-M:
@@ -447,15 +445,11 @@ def carrier_model():
 
 # ------------------------------------------------------------------ layouts
 LAYOUTS = {
-    'C': dict(label='C: dot-board controller (recommended)',
+    'C': dict(label='Dot-board controller',
               note='The 7 x 9 cm dot board on the deck (tools/circuit/perfboard.html, hole for hole): DevEBox STM32H743 '
                    'in two 2 x 22 sockets, every sensor / motor / UI cable on male headers round the edge. '
                    'TB6612FNG, one XL4015 CC/CV (all 5 V: logic + servos) and the BMS sit in the base, the '
                    'MPU-6050 on the deck; all plug in by cable (JM, JPWR, JI2C). The ESP32-CAM stays in the tilting pocket (JCAM + JCP).'),
-    'A': dict(label='A: low centre of gravity',
-              note='Battery, BMS, buck converters and motor driver inside the base. STM32H743 and IMU on the deck (no PCF8574 needed).'),
-    'B': dict(label='B: everything on the deck',
-              note='All electronics on the deck: easy to reach and rewire. The base holds only the motors and wiring.'),
 }
 
 CARRIER_X0, CARRIER_Y0 = -58.0, -45.0     # dot board min corner on the deck (70 x 90: x -58..12, y -45..45;
@@ -477,24 +471,6 @@ ITEMS = {
         # UI: joystick on the left strip next to the buttons / LEDs, OLED on the right strip; both cable to the board
         ('5-way joystick (MD1073)', joystick_model, -28.5, 48.0, DECK + UI_STANDOFF, 0),
         ('OLED 0.96" SSD1306', oled_model, -12.5, -73.0, DECK + UI_STANDOFF, -90),
-    ] + COMMON,
-    'A': [
-        ('2x18650 battery holder', battery_model, -50, -20.5, 'floor', 0),
-        ('2S BMS', bms_model, -50, 27.25, 'floor', 0),    # MD0909 2S 20A balanced; clamp feet clear holder + wall
-        ('TB6612FNG motor driver', tb6612_model, 3.0, 31.5, 'floor', 0),
-        ('buck 5 V logic (MP1584)', buck_model, -46, -47, 'floor', 0),
-        ('buck 5 V servos (MP1584)', buck_model, -18, -47, 'floor', 0),
-        ('STM32H743 board', stm32_model, -58, -34, 'stm32', 90),
-        ('MPU-6050 IMU', mpu_model, -16, -40, 'deck', 0),
-    ] + COMMON,
-    'B': [
-        ('2x18650 battery holder', battery_model, -65, -20.5, 'deck', 0),
-        ('2S BMS', bms_model, -48, -8, DECK + 20, 0),
-        ('STM32H743 board', stm32_model, -55, 28, 'stm32', 180),
-        ('buck 5 V logic (MP1584)', buck_model, -60, -43, 'deck', 0),
-        ('buck 5 V servos (MP1584)', buck_model, -44, -69, 'deck', 0),
-        ('TB6612FNG motor driver', tb6612_model, -35, -45.5, 'deck', 0),
-        ('MPU-6050 IMU', mpu_model, 18, -71, 'deck', 0),
     ] + COMMON,
 }
 

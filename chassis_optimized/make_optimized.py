@@ -397,9 +397,9 @@ def optimized_printed_parts(layout='A'):
 
 def export_all_stls():
     """Export the complete standalone set of optimized STLs into chassis_optimized/."""
-    print(f'Exporting topology-optimized STLs to {OUT}/ (original chassis/ STLs untouched)...')
+    print(f'Exporting the printable set (optimized chassis, layout C) to {OUT}/; Optimus gripper parts: optimus_gripper/')
     summary = []
-    for L in ('A', 'B'):
+    for L in ('C',):                          # the one electronics layout
         b_opt, b_orig = make_base_opt(L), ch.make_base(L)
         d_opt, d_orig = make_deck2_opt(L), ch.make_deck2(L)
         for name, m_opt, m_orig in ((f'base_{L}', b_opt, b_orig), (f'electronics_deck_{L}', d_opt, d_orig)):
@@ -412,9 +412,6 @@ def export_all_stls():
     shared = [
         ('motor_cradle', ch.make_cradle(), ch.make_cradle(), False),
         ('caster', ch.make_caster(), ch.make_caster(), True),
-        ('claw_carriage', make_carriage_opt(), claw.make_carriage(), True),
-        ('claw_finger_left', make_finger_opt(1), claw.make_finger(1), False),
-        ('claw_finger_right', make_finger_opt(-1), claw.make_finger(-1), False),
         ('lift_link', make_link_opt(False).rotate([90, 0, 0]), claw.make_link(False).rotate([90, 0, 0]), False),
         ('lift_link_servo', make_link_opt(True).rotate([90, 0, 0]), claw.make_link(True).rotate([90, 0, 0]), False),
         ('lift_mast_left', make_mast_opt(1).rotate([-90, 0, 0]), claw.make_mast(1).rotate([-90, 0, 0]), False),

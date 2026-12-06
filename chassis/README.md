@@ -1,5 +1,12 @@
 # Printed chassis, version 2 (wide and low)
 
+> **One build only.** The robot is the topology-optimized chassis + the Optimus geared 4-bar gripper + the
+> dot-board electronics layout. The Normal / Optimized-claw variants and electronics layouts A / B were removed
+> (they remain in git history). Printable STLs: `chassis_optimized/*.stl` + `chassis_optimized/optimus_gripper/*.stl`
+> (regenerate: `python chassis_optimized/make_optimized.py`). Viewer: `python chassis_optimized/make_viewer_tabs.py`
+> (writes both `robot_assembly.html` files). Collision check: `uv run chassis/check_collisions.py --fasteners`.
+
+
 Version 1 had a tall stack of three boards on 10–55 mm standoffs. Version 2 uses the space the rules and the arena allow. The body is wider, the battery and power modules sit low in the base, and the controller boards lie on one flat top deck.
 
 Run the scripts in this order: `python make_chassis.py`, `python make_claw.py`, `python make_camera.py`, `python make_viewer.py`. They need `numpy`, `matplotlib` and `manifold3d`. Each script checks its parts for collisions:

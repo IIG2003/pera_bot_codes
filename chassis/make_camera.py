@@ -376,8 +376,7 @@ def main():
     for k, m in parts.items():
         assert m.status().name == 'NoError' and not m.is_empty(), k
         m = to_bed(m)
-        stl(m, OUT / f'{k}.stl')
-        b = np.array(m.bounding_box())
+        b = np.array(m.bounding_box())          # STLs: chassis_optimized/make_optimized.py (one printable set)
         print(f'  {k:14s} {np.round(b[3:] - b[:3], 1)} mm  {m.volume() / 1000 * 1.24:.1f} g')
     print(f'tilt axis x {AX}, y {CAM_Y}, z {AZ} mm; servo shaft face y {SHAFT_Y:.2f}, body y {SHAFT_Y - SV_H:.2f}..{SHAFT_Y:.2f}')
     from layouts import LAYOUTS

@@ -679,12 +679,8 @@ def main():
                 if v > 0.5:
                     problems.append(f'{an} overlaps {bn}: {v:.1f} mm3')
         print(f'layout {L} fit check:', 'OK' if not problems else '\n  ' + '\n  '.join(problems))
-        stl(to_bed(printed['base']), OUT / f'base_{L}.stl')
-        stl(to_bed(printed['electronics deck']), OUT / f'electronics_deck_{L}.stl')
-    printed = printed_parts('A')
-    stl(to_bed(printed['motor cradle L']), OUT / 'motor_cradle.stl')     # channel up, nuts on the bed side
-    stl(to_bed(printed['caster'], flip=True), OUT / 'caster.stl')         # flange down
-    stl(union(list(printed.values())), OUT / 'chassis_assembly.stl')
+    # Printable STLs come from ONE place: chassis_optimized/make_optimized.py (optimized chassis + Optimus gripper)
+    printed = printed_parts('C')
 
     bp = [m for _, m in bought_parts()]
     allp = union(list(printed.values()) + bp)

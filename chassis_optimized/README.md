@@ -1,5 +1,12 @@
 # Stress-Tested & Topology-Optimized Chassis (`chassis_optimized/`)
 
+> **One build only.** The robot is the topology-optimized chassis + the Optimus geared 4-bar gripper + the
+> dot-board electronics layout. The Normal / Optimized-claw variants and electronics layouts A / B were removed
+> (they remain in git history). Printable STLs: `chassis_optimized/*.stl` + `chassis_optimized/optimus_gripper/*.stl`
+> (regenerate: `python chassis_optimized/make_optimized.py`). Viewer: `python chassis_optimized/make_viewer_tabs.py`
+> (writes both `robot_assembly.html` files). Collision check: `uv run chassis/check_collisions.py --fasteners`.
+
+
 This directory contains the **FEA-validated, topology-optimized** printed parts and interactive **two-tab 3D viewer** (`robot_assembly.html`), built without modifying any STL files in `chassis/`.
 
 ## Interactive Two-Tab 3D Viewer

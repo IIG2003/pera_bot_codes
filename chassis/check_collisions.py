@@ -34,6 +34,25 @@ import make_chassis as ch
 import make_claw as claw
 from layouts import LAYOUTS, layout_parts
 
+# The robot is built as ONE configuration: topology-optimized printed chassis (chassis_optimized/) +
+# Optimus geared 4-bar gripper + the dot-board electronics layout. Check exactly that.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'chassis_optimized'))
+import make_optimized as opt            # noqa: E402
+import make_optimus_gripper as og      # noqa: E402
+ALPHA_RANGE = (og.ALPHA_CLOSED, og.ALPHA_GRIP, og.ALPHA_OPEN)
+
+
+def moving_scene(theta, alpha):
+    """Lift links (optimized) + Optimus gripper at lift angle theta and jaw opening alpha, robot frame."""
+    r = claw.bar_pos(theta)
+    link, slink = opt.make_link_opt(servo=False), opt.make_link_opt(servo=True)
+    parts = [(n, claw.at(m, r)) for n, m, _ in og.placed_parts(alpha)]
+    for s in (1, -1):
+        for up in (False, True):
+            parts.append((f'link {"L" if s > 0 else "R"}{" upper" if up else " lower"}',
+                          claw.link_world(slink if (s > 0 and not up) else link, s, theta, up)))
+    return parts
+
 
 # Pairs that intentionally overlap in the simplified CAD geometry (e.g., a pin
 # plugged into a connector, a servo horn pressed onto a servo shaft, or a ball
@@ -60,6 +79,10 @@ def is_expected_fastener_mate(fastener_name: str, part_name: str) -> bool:
     if fastener_name == 'fastener [lift servo (MG90S)]: M2 x 8 mm self-tapping screw (servo bag)' and part_name in (
         'lift mast L', 'lift servo (MG90S)'
     ):
+        return True
+    # Optimus gripper: servo tab and pinion shaft screws cut their thread in the printed base plate
+    if fastener_name.startswith('fastener [gripper]:') and part_name == 'optimus base' and (
+            'servo tab screw' in fastener_name or 'pinion shaft screw' in fastener_name):
         return True
     # printed module clamps: screws cut their own thread in the floor's pilot hole
     if fastener_name.startswith('fastener [module clamps]:') and 'self-tapping into the floor' in fastener_name and part_name == 'base':
@@ -96,9 +119,14 @@ def is_allowed(a: str, b: str, include_all: bool = False) -> bool:
         return True
     if include_all:
         return False
-    if frozenset((a, b)) in ALLOWED_PAIRS:
+    if frozenset((a, b)) in ALLOWED_PAIRS or frozenset((a, b)) in GEAR_MESH:
         return True
     return is_expected_fastener_mate(a, b) or is_expected_fastener_mate(b, a)
+
+
+# Optimus gripper: gear teeth are modelled in contact on purpose (same pairs make_optimus_gripper skips)
+GEAR_MESH = {frozenset(('optimus pinion (12T)', 'optimus master gear L (20T)')),
+             frozenset(('optimus master gear L (20T)', 'optimus master gear R (20T)'))}
 
 
 def bbox_overlap(ba: np.ndarray, bb: np.ndarray, eps: float = 1e-6) -> bool:
@@ -124,17 +152,21 @@ def collect_static(layout: str):
     """All static printed, bought, and layout electronics parts in robot frame."""
     parts = []
     for name, m in ch.printed_parts(layout).items():
+        if name == 'base':
+            m = opt.make_base_opt(layout)
+        elif name == 'electronics deck':
+            m = opt.make_deck2_opt(layout)
         parts.append((name, m))
-    parts.append(('lift mast L', claw.make_mast(1)))
-    parts.append(('lift mast R', claw.make_mast(-1)))
+    parts.append(('lift mast L', opt.make_mast_opt(1)))
+    parts.append(('lift mast R', opt.make_mast_opt(-1)))
     spacer = claw.make_spacer()
     for s, dz, lbl in ((1, claw.LINK_H, 'lift spacer L upper'),
                        (-1, claw.LINK_H, 'lift spacer R upper'),
                        (-1, 0.0, 'lift spacer R lower')):
         sp = spacer.rotate([-90 if s > 0 else 90, 0, 0]).translate([claw.PIV_X, s * claw.MAST_Y[1], claw.PIV_Z + dz])
         parts.append((lbl, sp))
-    parts.append(('camera tower', cam.make_tower()))
-    parts.append(('camera pivot', cam.make_pivot()))
+    parts.append(('camera tower', opt.make_tower_opt()))
+    parts.append(('camera pivot', opt.make_pivot_opt()))
     parts.append(('camera tilt servo (SG90)', cam.tilt_servo()))
     parts.append(('lift servo (MG90S)', claw.lift_servo()))
     parts += list(ch.bought_parts())
@@ -197,31 +229,31 @@ def run_checks(layout: str, threshold: float, step: float, include_all: bool, ch
     for (na, nb), (v, t, bb) in sorted(cam_worst.items()):
         all_hits.append((f'layout {layout} camera tilt {t:.0f} deg', na, nb, v, bb))
 
-    # 4. Claw internal (carriage, fingers, finger servos, lift links) at open/closed & lift ends
+    # 4. Gripper internal (Optimus base, gears, idlers, jaws, servo, lift links) at jaw / lift extremes
     claw_internal_worst = {}
-    for phi_name, phi in (('open', claw.FINGER_OPEN), ('closed', claw.FINGER_CLOSED)):
+    for phi_name, phi in zip(('closed', 'grip', 'open'), ALPHA_RANGE):
         for theta in (claw.THETA_D, 0.0, claw.THETA_U):
-            mv = claw.moving_scene(theta, phi)
+            mv = moving_scene(theta, phi)
             for _, na, nb, v, bb in check_pairs(mv, None, threshold, include_all, context=''):
                 key = (na, nb)
                 if key not in claw_internal_worst or v > claw_internal_worst[key][0]:
                     claw_internal_worst[key] = (v, theta, phi_name, bb)
     for (na, nb), (v, th, phi_name, bb) in sorted(claw_internal_worst.items()):
-        all_hits.append((f'claw internal (lift {th:+.0f} deg, fingers {phi_name})', na, nb, v, bb))
+        all_hits.append((f'gripper internal (lift {th:+.0f} deg, jaws {phi_name})', na, nb, v, bb))
 
     # 5. Claw moving vs static + camera swept across full lift & finger travel
     cam_swept_parts = [(f'{n} (swept)', ch.union([cam.pose(m, t) for t in tilts])) for n, m in cam_local]
     env = static + cam_swept_parts
     claw_worst = {}
     for theta in np.arange(claw.THETA_D, claw.THETA_U + 0.1, step):
-        for phi_name, phi in (('open', claw.FINGER_OPEN), ('closed', claw.FINGER_CLOSED)):
-            mv = claw.moving_scene(theta, phi)
+        for phi_name, phi in zip(('closed', 'open'), (og.ALPHA_CLOSED, og.ALPHA_OPEN)):
+            mv = moving_scene(theta, phi)
             for _, na, nb, v, bb in check_pairs(mv, env, threshold, include_all, context=''):
                 key = (na, nb)
                 if key not in claw_worst or v > claw_worst[key][0]:
                     claw_worst[key] = (v, theta, phi_name, bb)
     for (na, nb), (v, th, phi_name, bb) in sorted(claw_worst.items()):
-        all_hits.append((f'layout {layout} lift {th:+.0f} deg (fingers {phi_name})', na, nb, v, bb))
+        all_hits.append((f'layout {layout} lift {th:+.0f} deg (jaws {phi_name})', na, nb, v, bb))
 
     # 6. Optional: fasteners vs all non-threaded parts (useful for spotting protruding screws)
     if check_fasteners:
@@ -249,16 +281,16 @@ def run_checks(layout: str, threshold: float, step: float, include_all: bool, ch
             all_hits.append((f'layout {layout} camera fasteners tilt {t:.0f} deg', na, nb, v, bb))
 
         r0 = claw.bar_pos(claw.THETA_D)
-        f_claw = [(f'fastener [claw]: {lbl}', claw.at(m, r0)) for lbl, m in carriage_fasteners()]
-        mv0 = claw.moving_scene(claw.THETA_D, claw.FINGER_CLOSED)
-        all_hits += check_pairs(f_claw, mv0, threshold, include_all, context='claw fasteners (lowered)')
+        f_claw = [(f'fastener [gripper]: {lbl}', claw.at(m, r0)) for lbl, m in og.optimus_carriage_fasteners()]
+        mv0 = moving_scene(claw.THETA_D, og.ALPHA_CLOSED)
+        all_hits += check_pairs(f_claw, mv0, threshold, include_all, context='gripper fasteners (lowered)')
 
     return all_hits
 
 
 def main():
     ap = argparse.ArgumentParser(description='Check 3D collisions between all robot parts.')
-    ap.add_argument('--layout', choices=sorted(LAYOUTS), help='Check only one electronics layout (default: all)')
+    ap.add_argument('--layout', choices=sorted(LAYOUTS), help='Electronics layout (only one: C)')
     ap.add_argument('--threshold', type=float, default=0.5, help='Minimum overlap volume in mm^3 to report (default: 0.5)')
     ap.add_argument('--step', type=float, default=5.0, help='Angle sweep step in degrees (default: 5.0)')
     ap.add_argument('--all', action='store_true', help='Also report normally allowed/mating overlaps')
