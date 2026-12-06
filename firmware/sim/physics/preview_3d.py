@@ -37,6 +37,18 @@ SUBMISSION_CTRL = Path('/Users/kenura/work/projects/PeraBots_UC/controllers/main
 
 BASIC_STEP_MS = 16
 
+# Exact 8 physical VL53L0X sensors on our Option 2 Mars Rover (matching perabots.xml tof1..tof8!)
+REAL_8_TOF_NAMES = frozenset({
+    'ds_f0',          # tof1: ds_f     (0 deg)
+    'ds_cl',          # tof2: ds_fl45  (+45 deg)
+    'ds_cr',          # tof3: ds_fr45  (-45 deg)
+    'ds_left_front',  # tof4: ds_fl70  (+70 deg)
+    'ds_right_front', # tof5: ds_fr70  (-70 deg)
+    'ds_l',           # tof6: ds_l     (+90 deg)
+    'ds_r',           # tof7: ds_r     (-90 deg)
+    'ds_rear',        # tof8: ds_b     (180 deg)
+})
+
 
 class _MuJoCoMotor:
     def __init__(self, idx: int, state: dict):
@@ -95,6 +107,9 @@ class _MuJoCoDistanceSensor:
 
     def getValue(self) -> float:
         cfg = self._ctx['cfg']
+        rmax = cfg.DISTANCE_SENSOR_MAXIMUM_RANGE_METERS
+        if self._ctx['strict_8_tof'] and self._name not in REAL_8_TOF_NAMES:
+            return rmax  # phantom Webots beam disabled in strict real-hardware mode!
         sx, sy, sang = cfg.DISTANCE_SENSOR_MOUNTING_POSES[self._name]
         model, data, rq, rbid = self._ctx['model'], self._ctx['data'], self._ctx['rq'], self._ctx['rbid']
         x, y = float(data.qpos[rq]), float(data.qpos[rq + 1])
@@ -107,9 +122,21 @@ class _MuJoCoDistanceSensor:
         ang = yaw + sang
         pos = np.array([px, py, 0.045], dtype=np.float64)
         vec = np.array([math.cos(ang), math.sin(ang), 0.0], dtype=np.float64)
+        self._geomid[0] = -1
         d = mujoco.mj_ray(model, data, pos, vec, self._geomgroup, 1, rbid, self._geomid)
-        rmax = cfg.DISTANCE_SENSOR_MAXIMUM_RANGE_METERS
-        return rmax if (d < 0 or d > rmax) else float(d)
+        if d < 0:
+            return rmax
+        # Realistic VL53L0X physics: matte-black surfaces absorb IR (shorter effective range ~0.42 m) + ±4 mm noise
+        gid = int(self._geomid[0])
+        eff_max = rmax
+        if self._ctx['strict_8_tof'] and gid >= 0:
+            if float(np.max(model.geom_rgba[gid][:3])) < 0.15:
+                eff_max = min(rmax, 0.42)
+        if d > eff_max:
+            return rmax
+        if self._ctx['strict_8_tof']:
+            d = max(0.015, float(d) + float(self._ctx['rng'].normal(0.0, 0.004)))
+        return min(rmax, float(d))
 
 
 class _MuJoCoFloorCamera:
@@ -290,24 +317,24 @@ def calibrate_for_mars_rover(cfg):
     cfg.PIVOT_PROPORTIONAL_GAIN                = 12.0
     cfg.PRINT_PROGRESS                         = True
 
-    # Real Mars Rover perimeter sensor mounting poses (+x forward, +y left, rad)
+    # Exact physical CAD mounting poses for our 8 VL53L0X sensors (from perabots.xml tof1..tof8):
     cfg.DISTANCE_SENSOR_MOUNTING_POSES = {
-        "ds_f0":          ( 0.045,  0.000,     0.0),
-        "ds_fl15":        ( 0.044,  0.015,  0.2618),
-        "ds_fl30":        ( 0.042,  0.030,  0.5236),
-        "ds_fr15":        ( 0.044, -0.015, -0.2618),
-        "ds_fr30":        ( 0.042, -0.030, -0.5236),
-        "ds_cl":          ( 0.039,  0.044,  0.7854),
-        "ds_cr":          ( 0.039, -0.044, -0.7854),
-        "ds_l":           ( 0.000,  0.058,  1.5708),
-        "ds_r":           ( 0.000, -0.058, -1.5708),
-        "ds_rear":        (-0.062,  0.000,  3.1416),
-        "ds_rear_left":   (-0.055,  0.048,  2.3562),
-        "ds_rear_right":  (-0.055, -0.048, -2.3562),
-        "ds_left_front":  ( 0.030,  0.053,  1.1781),
-        "ds_right_front": ( 0.030, -0.053, -1.1781),
-        "ds_left_rear":   (-0.030,  0.058,  1.9635),
-        "ds_right_rear":  (-0.030, -0.058, -1.9635),
+        "ds_f0":          ( 0.0441,  0.0000,  0.0000),  # tof1: ds_f     (0 deg)
+        "ds_fl15":        ( 0.0440,  0.0150,  0.2618),  # (disabled in strict 8-ToF mode)
+        "ds_fl30":        ( 0.0420,  0.0300,  0.5236),  # (disabled in strict 8-ToF mode)
+        "ds_fr15":        ( 0.0440, -0.0150, -0.2618),  # (disabled in strict 8-ToF mode)
+        "ds_fr30":        ( 0.0420, -0.0300, -0.5236),  # (disabled in strict 8-ToF mode)
+        "ds_cl":          ( 0.0390,  0.0440,  0.7854),  # tof2: ds_fl45  (+45 deg)
+        "ds_cr":          ( 0.0390, -0.0440, -0.7854),  # tof3: ds_fr45  (-45 deg)
+        "ds_left_front":  ( 0.0297,  0.0530,  1.2217),  # tof4: ds_fl70  (+70 deg)
+        "ds_right_front": ( 0.0297, -0.0530, -1.2217),  # tof5: ds_fr70  (-70 deg)
+        "ds_l":           (-0.0300,  0.0581,  1.5708),  # tof6: ds_l     (+90 deg)
+        "ds_r":           (-0.0300, -0.0581, -1.5708),  # tof7: ds_r     (-90 deg)
+        "ds_rear":        (-0.0621,  0.0000,  3.1416),  # tof8: ds_b     (180 deg)
+        "ds_rear_left":   (-0.0550,  0.0480,  2.3562),  # (disabled in strict 8-ToF mode)
+        "ds_rear_right":  (-0.0550, -0.0480, -2.3562),  # (disabled in strict 8-ToF mode)
+        "ds_left_rear":   (-0.0300,  0.0580,  1.9635),  # (disabled in strict 8-ToF mode)
+        "ds_right_rear":  (-0.0300, -0.0580, -1.9635),  # (disabled in strict 8-ToF mode)
     }
     # Centered against 238 mm clear maze walls (0.119 m half-cell):
     cfg.SIDE_SENSOR_READING_WHEN_CENTERED_AGAINST_WALL_METERS   = 0.119 - 0.058   # 0.061 m
@@ -478,6 +505,8 @@ def main():
     ap.add_argument('--scene', default='start', choices=list(scenes.keys()),
                     help='Starting scene: start (Trial 1 -> Trial 2), maze (Trial 2), line, piece')
     ap.add_argument('--speed', type=float, default=1.5, help='Playback speed multiplier (default 1.5x)')
+    ap.add_argument('--all-16-sensors', action='store_true',
+                    help='Enable all 16 Webots beams instead of strict real 8x VL53L0X hardware mode')
     ap.add_argument('--headless-seconds', type=float, default=None,
                     help='Run headlessly for N simulated seconds to verify algorithm completion')
     ap.add_argument('--demo', metavar='NAME', help='record and replay a trained controller: hand_pid, hand_lqr, pid, lqr')
@@ -517,6 +546,8 @@ def main():
         l_dof=int(model.jnt_dofadr[l_jid]),   r_dof=int(model.jnt_dofadr[r_jid]),
         w_cmd=[0.0, 0.0], w_int=[0.0, 0.0], viewer=None, cfg=None, speed=args.speed,
         max_sim_seconds=args.headless_seconds,
+        strict_8_tof=(not args.all_16_sensors),
+        rng=np.random.default_rng(42),
     )
 
     # Inject virtual `controller` module so PeraBots_UC/main_controller.py runs unmodified!
@@ -531,8 +562,9 @@ def main():
     calibrate_for_mars_rover(mc.RobotConfiguration)
     ctx['cfg'] = mc.RobotConfiguration
 
+    mode_str = 'STRICT REAL 8x VL53L0X (+ black-surface 0.42m cap + 4mm noise)' if ctx['strict_8_tof'] else '16 Webots beams'
     print(f'=== Running REAL PeraBots_UC submission algorithms in MuJoCo 3D ===')
-    print(f'  Scene: {args.scene} ({sc["label"]}) | Speed: {args.speed}x')
+    print(f'  Scene: {args.scene} ({sc["label"]}) | Speed: {args.speed}x | Sensors: {mode_str}')
 
     if args.headless_seconds is not None:
         mc.main()

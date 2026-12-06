@@ -40,20 +40,20 @@ PED_DECK_HOLES = [(20.0, 14.0), (30.0, 14.0), (17.4, -14.0), (37.0, -14.0)]   # 
 
 # ------------------------------------------------------------------ Option 2 NASA-style Pan-Tilt Rover Mast
 PAN_X, PAN_Y = 21.5, 0.0        # vertical SG90 pan axis (centered right on the Mars Rover neck!)
-MAST_RISER = 6.0                # audit: lifts the pan mast so the upper boom clears it up to +45 deg (was +23)
+MAST_RISER = 11.5               # lifts pan mast (+5.5 mm, total H = 177.5 mm <= 200) so boom stows up to +63 deg!
 PAN_Z = 127.0 + MAST_RISER      # pan yoke rotation plane
 DX_CAM2 = 6.0                   # AX2 = 40.0 mm (compact overhang on single central mast neck!)
 DZ_CAM2 = 68.0 + MAST_RISER     # camera tilt axis height (raised with the mast)
 AX2 = cam.AX + DX_CAM2          # 40.0 mm
-AZ2 = cam.AZ + DZ_CAM2          # 147.0 mm
+AZ2 = cam.AZ + DZ_CAM2          # 152.5 mm
 
 # ------------------------------------------------------------------ Option 2 center backhoe 4-bar
 PIV2_X = 26.5                   # center pedestal pivot x (clears base wall, ToF ds_f, deck, & top cover!)
 PIV2_Z = 82.0                   # lower boom pivot z (above electronics deck z = 61.0)
-LINK_H2 = 14.0                  # vertical 4-bar spacing (upper pivot at z = 94.0 mm)
-LINK_L2 = 38.0                  # compact excavator boom length (gives ~54 mm vertical lift!)
+LINK_H2 = 14.0                  # vertical 4-bar spacing (upper pivot at z = 96.0 mm)
+LINK_L2 = 34.0                  # tighter excavator boom (pulls claw closer + +12% lift torque!)
 C_OFF_2 = (-6.5, 36.0)          # rear wrist clevis pivot in Optimus carriage frame
-THETA2_D, THETA2_U = -43.0, 45.0   # audit: usable boom range (-45 put the lower boom on the ds_f screw head)
+THETA2_D, THETA2_U = -45.0, 63.0   # full usable boom range: -45 deg grab .. +63 deg tight inward stow!
 PIN_BORE_R = 2.1                # audit: lower-left pivot = printed pin in a 4.2 mm bore (also the horn-screw access)
 MAST_BOLTS = [(19.5, -10.5), (31.5, -10.5)]   # audit: pan-mast bolts, clear of the pan servo footprint
 BOOM_W = 15.0                   # beefy 15 mm wide centered boom link (y = -7.5..+7.5)
@@ -412,13 +412,13 @@ def validate_and_export():
     tof_dsf = union([pcb, chip, hp, hpins, plug])
     b_lo = make_boom_link(servo=True)
     b_hi = make_boom_link(servo=False)
-    for theta in (-45.0, -30.0, -15.0, 0.0, 15.0):
+    for theta in (-45.0, -30.0, -15.0, 0.0, 15.0, 45.0, 63.0):
         r = bar_pos2(theta)
         wm = claw.at(wrist, r)
         bl = b_lo.rotate([0.0, -theta, 0.0]).translate([PIV2_X, 0.0, PIV2_Z])
         bh = b_hi.rotate([0.0, -theta, 0.0]).translate([PIV2_X, 0.0, PIV2_Z + LINK_H2])
         for n0, m0 in (('wrist', wm), ('boom_lo', bl), ('boom_hi', bh)):
-            for n1, m1 in (('mast', arch), ('top tilt servo', sv), ('pedestal', ped),
+            for n1, m1 in (('mast', arch), ('top tilt servo', sv), ('pedestal', ped), ('pan_base', pan_b),
                            ('deck2', deck2), ('base', base_opt), ('ToF ds_f', tof_dsf)):
                 v = (m0 ^ m1).volume()
                 if v > 0.5:

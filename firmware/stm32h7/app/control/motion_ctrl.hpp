@@ -242,6 +242,7 @@ public:
     float line_lost_s() const { return lost_t; }
     bool junction() const { return wide >= 5; }
     float curve_rate() const { return xs[2]; }
+    float move_heading() const { return h_move; }   // heading the current move started with (rad)
 
     // ---- every kDt
     void step(const Sensors &s, float duty[2]) {

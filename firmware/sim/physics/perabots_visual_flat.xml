@@ -67,8 +67,8 @@
       <geom class="robot" group="3" name="col_booms" type="box" pos="0.0444 0.0000 0.0825" size="0.0224 0.0075 0.0181" mass="0.0042"/>
       <geom class="robot" group="3" name="col_wrist" type="box" pos="0.0802 0.0120 0.0765" size="0.0235 0.0350 0.0120" mass="0.0091"/>
       <geom class="robot" group="3" name="col_sv_grip" type="box" pos="0.0783 0.0309 0.0860" size="0.0061 0.0161 0.0114" mass="0.0134"/>
-      <geom class="robot" group="3" name="col_jaw_l" type="box" pos="0.1140 0.0118 0.0470" size="0.0211 0.0067 0.0260" mass="0.0026"/>
-      <geom class="robot" group="3" name="col_jaw_r" type="box" pos="0.1140 -0.0118 0.0470" size="0.0211 0.0067 0.0260" mass="0.0026"/>
+      <geom class="robot" group="3" name="col_jaw_l" type="box" pos="0.1064 0.0260 0.0470" size="0.0211 0.0067 0.0260" mass="0.0026"/>
+      <geom class="robot" group="3" name="col_jaw_r" type="box" pos="0.1064 -0.0260 0.0470" size="0.0211 0.0067 0.0260" mass="0.0026"/>
       <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="vis_base" rgba="0.25 0.45 0.79 1" mass="0"/>
       <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="vis_deck" rgba="0.25 0.45 0.79 1" mass="0"/>
       <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="vis_cover" rgba="0.29 0.33 0.39 1" mass="0"/>

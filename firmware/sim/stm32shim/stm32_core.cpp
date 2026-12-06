@@ -65,6 +65,9 @@ extern "C" volatile int16_t g_mot_base;
 extern "C" volatile uint32_t g_vision_rx_count;
 extern "C" volatile uint8_t  g_tof_mask;
 extern "C" volatile uint8_t  g_mot_cmd;
+extern "C" volatile uint8_t  g_mis_state, g_mis_r, g_mis_c, g_mis_visited, g_mis_blue, g_mis_green;
+extern "C" volatile uint16_t g_mis_legs;
+extern "C" volatile int16_t  g_mis_x, g_mis_y;
 extern "C" volatile uint16_t g_tof_mm[8];
 extern "C" volatile uint8_t  g_sd_state;
 extern "C" volatile uint32_t g_sd_file, g_sd_bytes, g_sd_errors, g_sd_dropped, g_sd_max_write_us;
@@ -932,7 +935,7 @@ void handle_ctrl(const std::string &c) {
 
 void send_status() {
     if (!ctrl_have_peer) return;
-    char b[1000];
+    char b[1200];
     double margin;
     { std::lock_guard<std::mutex> lk(wd_m); margin = wd.min_margin_ms; wd.min_margin_ms = 1e9; }
     const int n = std::snprintf(b, sizeof(b),
@@ -942,7 +945,8 @@ void send_status() {
         "\"sd_drop\":%u,\"sd_max_us\":%u,\"led\":%llu,\"reset\":%u,\"i2c_stuck\":%d,\"host_lag_ms\":%llu,"
         "\"enc_l\":%d,\"enc_r\":%d,\"pwm_l\":%d,\"pwm_r\":%d,\"tim6_irqs\":%llu,"
         "\"x_mm\":%d,\"y_mm\":%d,\"hd_cdeg\":%d,\"hde_cdeg\":%d,\"gyro\":%u,"
-        "\"gt_x\":%.0f,\"gt_y\":%.0f,\"gt_hd\":%.0f,\"oled_on\":%d,\"oled_bytes\":%llu,\"loop_hz\":%u,\"oled_page\":%u,\"oled_fw_on\":%u,\"oled_menu\":%u,\"joy\":%u,\"base\":%d,\"run\":%u,\"rgb\":%u}",
+        "\"gt_x\":%.0f,\"gt_y\":%.0f,\"gt_hd\":%.0f,\"oled_on\":%d,\"oled_bytes\":%llu,\"loop_hz\":%u,\"oled_page\":%u,\"oled_fw_on\":%u,\"oled_menu\":%u,\"joy\":%u,\"base\":%d,\"run\":%u,\"rgb\":%u,"
+        "\"mis\":[%u,%u,%u,%u,%u,%u,%u,%d,%d]}",
         static_cast<unsigned long long>(now_us() / 1000), static_cast<unsigned long long>(loops),
         static_cast<unsigned long long>(loops_window ? loop_us_sum / loops_window : 0),
         static_cast<unsigned long long>(loop_us_max), margin > 1e8 ? -1.0 : margin,
@@ -958,7 +962,10 @@ void send_status() {
         static_cast<int>(g_heading_enc_cdeg), static_cast<unsigned>(g_gyro_ok), gt_x, gt_y, gt_hd * 100.0,
         oled.on ? 1 : 0, static_cast<unsigned long long>(oled.writes), static_cast<unsigned>(g_loop_hz),
         static_cast<unsigned>(g_oled_page), static_cast<unsigned>(g_oled_on), static_cast<unsigned>(g_oled_menu),
-        static_cast<unsigned>(g_joy_keys), static_cast<int>(g_mot_base), static_cast<unsigned>(g_run_active), static_cast<unsigned>(g_rgb_led));
+        static_cast<unsigned>(g_joy_keys), static_cast<int>(g_mot_base), static_cast<unsigned>(g_run_active), static_cast<unsigned>(g_rgb_led),
+        static_cast<unsigned>(g_mis_state), static_cast<unsigned>(g_mis_r), static_cast<unsigned>(g_mis_c),
+        static_cast<unsigned>(g_mis_visited), static_cast<unsigned>(g_mis_legs), static_cast<unsigned>(g_mis_blue),
+        static_cast<unsigned>(g_mis_green), static_cast<int>(g_mis_x), static_cast<int>(g_mis_y));
     oled_dump();
     ::sendto(ctrl_fd, b, static_cast<size_t>(n), 0, reinterpret_cast<sockaddr *>(&ctrl_peer), sizeof(ctrl_peer));
     loop_us_sum = loop_us_max = loops_window = 0;

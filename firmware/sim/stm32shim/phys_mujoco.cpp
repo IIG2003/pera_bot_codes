@@ -30,6 +30,7 @@ void pose_fw(double &x, double &y, double &h) { x = y = 0; h = 90; }
 void pose_arena(double &x, double &y, double &h) { x = y = h = 0; }
 int tof_mm(int) { return 2600; }
 double qtr_reflect(int) { return 1.0; }
+int floor_color_ahead(double) { return 0; }
 const char *scene() { return "off"; }
 #else
 
@@ -48,6 +49,7 @@ double qtr_cache[8] = {1, 1, 1, 1, 1, 1, 1, 1};
 double last_sense_t = -1;
 double hd_prev = 0, hd_total = 0;               // continuous heading for pose_fw
 double start_x = 0, start_y = 0, start_hd = 0;
+double last_tof_t = -1;                         // ToF readings refresh at 30 Hz
 
 double yaw_of(const mjtNum *q);
 
@@ -57,6 +59,7 @@ void place_robot() {
     d->qpos[q0 + 3] = std::cos(psi0 / 2); d->qpos[q0 + 4] = 0; d->qpos[q0 + 5] = 0; d->qpos[q0 + 6] = std::sin(psi0 / 2);
     hd_prev = hd_total = 0;
     last_sense_t = -1;
+    last_tof_t = -1;
     mj_forward(m, d);
     // settle onto the wheels and caster (0.3 s, motors off), then restart the clock at 0
     for (int i = 0; i < 600; ++i) {
@@ -100,21 +103,40 @@ double ray(const mjtNum p[3], const mjtNum v[3], int *geom) {
     return dist;
 }
 
+uint64_t noise_state = 0x9E3779B97F4A7C15ULL;
+double gauss() {   // Box-Muller on a small LCG: reproducible sensor noise
+    auto u = [] { noise_state = noise_state * 6364136223846793005ULL + 1442695040888963407ULL; return ((noise_state >> 11) + 0.5) / 9007199254740992.0; };
+    return std::sqrt(-2.0 * std::log(u())) * std::cos(6.283185307 * u());
+}
+
 void sense() {
-    // ToF: 5 rays (centre + 4 at 8 deg) approximate the VL53L0X's 25 deg field of view; nearest hit counts
-    for (int i = 0; i < 8; ++i) {
+    // ToF like the real VL53L0X: a new reading every 33 ms (its timing budget), 5 rays (centre + 4 at 8 deg) for
+    // the 25 deg field of view, nearest hit counts, +-4 mm noise, and matte-black surfaces (arena walls and Trial 1
+    // obstacles) only seen out to 0.42 m (too little light comes back from further away)
+    const bool tof_due = last_tof_t < 0 || d->time - last_tof_t >= 0.033;
+    if (tof_due) last_tof_t = d->time;
+    for (int i = 0; i < 8 && tof_due; ++i) {
         const mjtNum *p = d->site_xpos + 3 * site_tof[i], *R = d->site_xmat + 9 * site_tof[i];
         const mjtNum fx[3] = {R[0], R[3], R[6]}, fy[3] = {R[1], R[4], R[7]}, fz[3] = {R[2], R[5], R[8]};
         double best = 1e9;
-        const double t = std::tan(8.0 * kPi / 180.0);
-        const double offs[5][2] = {{0, 0}, {t, 0}, {-t, 0}, {0, t}, {0, -t}};
+        // the real VL53L0X sees a ~25 deg cone: rays at 0, +-6, +-12 deg across and +-6, +-12 deg up/down
+        const double a6 = std::tan(6.0 * kPi / 180.0), a12 = std::tan(12.0 * kPi / 180.0);
+        const double offs[9][2] = {{0, 0}, {a6, 0}, {-a6, 0}, {a12, 0}, {-a12, 0}, {0, a6}, {0, -a6}, {0, a12}, {0, -a12}};
         for (const auto &o : offs) {
             mjtNum v[3] = {fx[0] + o[0] * fy[0] + o[1] * fz[0], fx[1] + o[0] * fy[1] + o[1] * fz[1], fx[2] + o[0] * fy[2] + o[1] * fz[2]};
             mju_normalize3(v);
-            const double r = ray(p, v, nullptr);
-            if (r >= 0 && r < best) best = r;
+            int g = -1;
+            const double r = ray(p, v, &g);
+            if (r < 0 || g < 0) continue;
+            // a cone ray tilted down meets the floor ~320 mm out: floor-level hits (floor, tiles, tape) are too weak
+            // and too grazing for the VL53L0X to report, so they don't count (verify on the robot: mounted at 45 mm)
+            if (p[2] + r * v[2] < 0.012) continue;
+            const float *c = m->geom_rgba + 4 * g;
+            const bool dark = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] < 0.15;
+            if (dark && r > 0.42) continue;
+            if (r < best) best = r;
         }
-        tof_cache[i] = (best < 2.0) ? static_cast<int>(std::lround(best * 1000.0)) : 2600;
+        tof_cache[i] = (best < 2.0) ? static_cast<int>(std::lround(best * 1000.0 + 4.0 * gauss())) : 2600;
     }
     // QTR: look straight down; reflectance = brightness of what is under the sensor (black ~0, white 1)
     for (int i = 0; i < 8; ++i) {
@@ -198,6 +220,19 @@ void step_to(double t_s, const DriveCmd &c) {
         }
         mj_step(m, d);
         if (d->time - last_sense_t >= 0.001) { sense(); last_sense_t = d->time; }   // sensors at 1 kHz
+        if (std::getenv("SIM_PHYS_CONTACTS")) {   // report the robot touching the arena (not the floor), 2x per second
+            static double last_report = -1;
+            for (int i = 0; i < d->ncon && d->time - last_report > 0.5; ++i) {
+                const int g1 = d->contact[i].geom[0], g2 = d->contact[i].geom[1];
+                const bool r1 = m->body_rootid[m->geom_bodyid[g1]] == m->body_rootid[robot_body];
+                const bool r2 = m->body_rootid[m->geom_bodyid[g2]] == m->body_rootid[robot_body];
+                if (r1 == r2) continue;
+                const char *on = mj_id2name(m, mjOBJ_GEOM, r1 ? g2 : g1), *rn = mj_id2name(m, mjOBJ_GEOM, r1 ? g1 : g2);
+                if (!on || std::strstr(on, "floor") || std::strstr(on, "tile") || std::strstr(on, "line") || std::strstr(on, "marker")) continue;
+                std::fprintf(stderr, "[contact] t %.2f robot %s touches %s (%.1f mm deep)\n", d->time, rn ? rn : "?", on, -d->contact[i].dist * 1000);
+                last_report = d->time;
+            }
+        }
     }
 }
 
@@ -239,6 +274,21 @@ void pose_fw(double &x, double &y, double &hd) {
 }
 
 int tof_mm(int i) { return (on && i >= 0 && i < 8) ? tof_cache[i] : 2600; }
+int floor_color_ahead(double fwd_m) {
+    if (!on) return 0;
+    std::lock_guard<std::mutex> lk(mu);
+    const mjtNum *R = d->xmat + 9 * robot_body, *o = d->xpos + 3 * robot_body;
+    const mjtNum p[3] = {o[0] + R[0] * fwd_m, o[1] + R[3] * fwd_m, 0.03};
+    const mjtNum v[3] = {0, 0, -1};
+    int g = -1;
+    const double r = ray(p, v, &g);
+    if (r < 0 || g < 0) return 0;
+    const float *c = m->geom_rgba + 4 * g;
+    if (c[2] > 0.3f && c[2] > c[0] + 0.15f && c[2] > c[1] + 0.15f) return 1;
+    if (c[1] > 0.3f && c[1] > c[0] + 0.15f && c[1] > c[2] + 0.15f) return 2;
+    if (c[0] > 0.5f && c[0] > c[1] + 0.3f && c[0] > c[2] + 0.3f) return 3;
+    return 0;
+}
 double qtr_reflect(int i) { return (on && i >= 0 && i < 8) ? qtr_cache[i] : 1.0; }
 #endif
 

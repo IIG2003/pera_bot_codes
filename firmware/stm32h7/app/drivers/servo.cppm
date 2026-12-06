@@ -1,0 +1,211 @@
+module;
+
+#include <cstdint>
+#ifndef PB_SIM
+#include "stm32h7xx_hal.h"
+#endif
+
+export module servo;
+
+// =============================================================================================
+// 4-Channel 50 Hz Hardware PWM Servo Driver for Option 2: Mars Rover (STM32H743VIT6)
+//
+// Contiguous 4-pin header block on DevEBox J2 (signal + GND; 5 V from dedicated servo buck):
+//   Ch 0: Lift    (MG90S Backhoe Boom)   -> PB4  (TIM3_CH1, AF2, J2-38)
+//   Ch 1: Grip    (MG90S Optimus Hand)   -> PB5  (TIM3_CH2, AF2, J2-37)
+//   Ch 2: CamTilt (SG90  Mastcam-Z Tilt) -> PB3  (TIM2_CH2, AF1, J2-36)
+//   Ch 3: CamPan  (SG90  Mastcam-Z Pan)  -> PA15 (TIM2_CH1, AF1, J2-35)
+//
+// Timing: APB1 timer clock = 240 MHz -> PSC = 239 (1 MHz = 1 us/tick), ARR = 19999 (20.0 ms = 50 Hz).
+// Smooth slew-rate limiting prevents simultaneous 5 V buck current spikes and mechanical jerk.
+// Safe on macOS SIL (PB_SIM): runs full angle/pulse/slew state machine without touching hardware regs.
+// =============================================================================================
+
+export namespace servo {
+
+enum class Channel : uint8_t {
+    Lift    = 0,  // Backhoe 4-bar boom: -45 deg (floor) .. +15 deg (high carry)
+    Grip    = 1,  // Optimus 12T->20T jaws: 10 deg (closed) .. 60 deg (open 57.6 mm)
+    CamTilt = 2,  // Mastcam-Z vertical tilt: 0 deg (ahead) .. 75 deg (floor)
+    CamPan  = 3,  // Mastcam-Z horizontal pan: -90 deg (right) .. +90 deg (left)
+    Count   = 4
+};
+
+struct Cal {
+    float    deg_min;
+    float    deg_max;
+    uint16_t us_min;
+    uint16_t us_max;
+    float    slew_dps;    // max angular speed (deg/s) to prevent current spikes
+    bool     invert;
+};
+
+// Default mechanical calibration for Option 2: Mars Rover (fine-tune on bench once assembled)
+inline constexpr Cal kDefaultCal[4] = {
+    // Lift: -45 (floor) .. +20 (high), MG90S 500..2500 us
+    {-45.0f,  20.0f,  600U, 2200U, 180.0f, false},
+    // Grip: 10 (closed 21.6 mm) .. 60 (open 57.6 mm), 12T->20T (1.67x) -> ~83 deg servo sweep
+    { 10.0f,  60.0f,  900U, 2100U, 240.0f, false},
+    // CamTilt: 0 (ahead) .. 75 (floor), SG90
+    {  0.0f,  75.0f,  700U, 2100U, 260.0f, false},
+    // CamPan: -90 (right) .. +90 (left), SG90 (clamped +-90 deg to protect camera cable!)
+    {-90.0f,  90.0f,  550U, 2450U, 360.0f, false},
+};
+
+struct State {
+    float    target_deg[4]  = {-20.0f, 46.0f, 34.0f, 0.0f};   // boot = travel pose (jaws at 46 deg, see grip_travel)
+    float    current_deg[4] = {-20.0f, 46.0f, 34.0f, 0.0f};
+    uint16_t pulse_us[4]    = {1500U,  900U, 1335U, 1500U};
+    bool     enabled        = false;
+};
+
+namespace detail {
+inline Cal      cal[4] = {kDefaultCal[0], kDefaultCal[1], kDefaultCal[2], kDefaultCal[3]};
+inline State    st{};
+inline uint32_t last_ms = 0U;
+
+inline float clampf(float v, float lo, float hi) {
+    return (v < lo) ? lo : ((v > hi) ? hi : v);
+}
+
+inline uint16_t deg_to_us(uint8_t ch, float deg) {
+    const Cal &c = cal[ch];
+    const float d = clampf(deg, c.deg_min, c.deg_max);
+    float u = (c.deg_max > c.deg_min) ? ((d - c.deg_min) / (c.deg_max - c.deg_min)) : 0.5f;
+    if (c.invert) u = 1.0f - u;
+    const float us = static_cast<float>(c.us_min) + u * static_cast<float>(c.us_max - c.us_min);
+    return static_cast<uint16_t>(clampf(us, 500.0f, 2500.0f));
+}
+
+#ifndef PB_SIM
+inline void gpio_af(GPIO_TypeDef *port, uint32_t pin, uint32_t af) {
+    port->MODER   = (port->MODER   & ~(3U << (pin * 2U))) | (2U << (pin * 2U));
+    port->OTYPER &= ~(1U << pin);
+    port->PUPDR  &= ~(3U << (pin * 2U));
+    port->OSPEEDR = (port->OSPEEDR & ~(3U << (pin * 2U))) | (2U << (pin * 2U));
+    volatile uint32_t &afr = (pin < 8U) ? port->AFR[0] : port->AFR[1];
+    const uint32_t sh = (pin & 7U) * 4U;
+    afr = (afr & ~(0xFU << sh)) | (af << sh);
+}
+
+inline void timer_50hz_init(TIM_TypeDef *tim) {
+    tim->CR1   = 0U;
+    tim->PSC   = 239U;      // 240 MHz / 240 = 1 MHz (1 us per count)
+    tim->ARR   = 19999U;    // 20,000 us = 50 Hz
+    tim->CCR1  = 0U;
+    tim->CCR2  = 0U;
+    tim->CCMR1 = (6U << 4U) | TIM_CCMR1_OC1PE | (6U << 12U) | TIM_CCMR1_OC2PE;
+    tim->CCER  = TIM_CCER_CC1E | TIM_CCER_CC2E;
+    tim->EGR   = TIM_EGR_UG;
+    tim->CR1   = TIM_CR1_ARPE | TIM_CR1_CEN;
+}
+#endif
+
+inline void write_hw(uint8_t ch, uint16_t us) {
+    st.pulse_us[ch] = us;
+#ifndef PB_SIM
+    const uint32_t v = st.enabled ? static_cast<uint32_t>(us) : 0U;
+    switch (ch) {
+        case 0U: TIM3->CCR1 = v; break;  // PB4  Lift
+        case 1U: TIM3->CCR2 = v; break;  // PB5  Grip
+        case 2U: TIM2->CCR2 = v; break;  // PB3  CamTilt
+        case 3U: TIM2->CCR1 = v; break;  // PA15 CamPan
+        default: break;
+    }
+#endif
+}
+} // namespace detail
+
+inline void init(uint32_t now_ms = 0U) {
+    using namespace detail;
+    st = State{};
+    st.enabled = true;
+    last_ms = now_ms;
+#ifndef PB_SIM
+    RCC->AHB4ENR  |= RCC_AHB4ENR_GPIOAEN | RCC_AHB4ENR_GPIOBEN;
+    RCC->APB1LENR |= RCC_APB1LENR_TIM2EN | RCC_APB1LENR_TIM3EN;
+    (void)RCC->APB1LENR;
+
+    gpio_af(GPIOB,  4U, 2U); // PB4  = TIM3_CH1 (Lift)
+    gpio_af(GPIOB,  5U, 2U); // PB5  = TIM3_CH2 (Grip)
+    gpio_af(GPIOB,  3U, 1U); // PB3  = TIM2_CH2 (CamTilt)
+    gpio_af(GPIOA, 15U, 1U); // PA15 = TIM2_CH1 (CamPan)
+
+    timer_50hz_init(TIM3);
+    timer_50hz_init(TIM2);
+#endif
+    for (uint8_t i = 0U; i < 4U; ++i) {
+        write_hw(i, deg_to_us(i, st.current_deg[i]));
+    }
+}
+
+inline void set_target(Channel ch, float deg) {
+    const uint8_t i = static_cast<uint8_t>(ch);
+    if (i >= 4U) return;
+    detail::st.target_deg[i] = detail::clampf(deg, detail::cal[i].deg_min, detail::cal[i].deg_max);
+}
+
+inline void set_immediate(Channel ch, float deg) {
+    const uint8_t i = static_cast<uint8_t>(ch);
+    if (i >= 4U) return;
+    const float d = detail::clampf(deg, detail::cal[i].deg_min, detail::cal[i].deg_max);
+    detail::st.target_deg[i]  = d;
+    detail::st.current_deg[i] = d;
+    detail::write_hw(i, detail::deg_to_us(i, d));
+}
+
+// Call periodically from the main loop (or 200 Hz tick) for smooth slew-limited servo motion
+inline void service(uint32_t now_ms) {
+    using namespace detail;
+    const uint32_t dt_ms = now_ms - last_ms;
+    if (dt_ms == 0U) return;
+    last_ms = now_ms;
+    const float dt = (dt_ms > 100U) ? 0.1f : (static_cast<float>(dt_ms) * 0.001f);
+    for (uint8_t i = 0U; i < 4U; ++i) {
+        const float err = st.target_deg[i] - st.current_deg[i];
+        const float step = cal[i].slew_dps * dt;
+        if (err > step)       st.current_deg[i] += step;
+        else if (err < -step) st.current_deg[i] -= step;
+        else                  st.current_deg[i]  = st.target_deg[i];
+        write_hw(i, deg_to_us(i, st.current_deg[i]));
+    }
+}
+
+inline bool at_target(Channel ch, float tol_deg = 1.5f) {
+    const uint8_t i = static_cast<uint8_t>(ch);
+    if (i >= 4U) return true;
+    const float e = detail::st.target_deg[i] - detail::st.current_deg[i];
+    return (e >= -tol_deg) && (e <= tol_deg);
+}
+
+inline void detach_all() {
+    detail::st.enabled = false;
+    for (uint8_t i = 0U; i < 4U; ++i) detail::write_hw(i, 0U);
+}
+
+inline void enable_all() {
+    detail::st.enabled = true;
+    for (uint8_t i = 0U; i < 4U; ++i) detail::write_hw(i, detail::deg_to_us(i, detail::st.current_deg[i]));
+}
+
+inline const State &state() { return detail::st; }
+
+// ---- High-level Option 2: Mars Rover competition presets ------------------------------------
+inline void lift_floor()  { set_target(Channel::Lift, -45.0f); } // Floor pickup (jaws 8 mm above ground)
+inline void lift_carry()  { set_target(Channel::Lift, -20.0f); } // Competition carry (+25 mm clear, under cam FOV)
+inline void lift_high()   { set_target(Channel::Lift,  15.0f); } // High clearance (+38 mm)
+
+inline void grip_closed() { set_target(Channel::Grip,  10.0f); } // Stowed only: closed jaws hide 40 % of ds_f's beam (sees them at 52 mm)
+inline void grip_travel() { set_target(Channel::Grip,  46.0f); } // Travel: jaws at block width, ds_f fully clear (CAD ray check)
+inline void grip_block()  { set_target(Channel::Grip,  44.0f); } // Firm grip on 50 mm Cube / Ø50 mm Cylinder
+inline void grip_open()   { set_target(Channel::Grip,  60.0f); } // Wide funnel (57.6 mm inner gap)
+
+inline void tilt_ahead()  { set_target(Channel::CamTilt,  0.0f); }
+inline void tilt_far()    { set_target(Channel::CamTilt, 34.0f); } // Arena / piece scan
+inline void tilt_line()   { set_target(Channel::CamTilt, 58.0f); } // Floor tile ROI (Red/Blue/Green/Black/White)
+
+inline void pan_left()    { set_target(Channel::CamPan,  90.0f); }
+inline void pan_center()  { set_target(Channel::CamPan,   0.0f); }
+inline void pan_right()   { set_target(Channel::CamPan, -90.0f); }
+
+} // namespace servo

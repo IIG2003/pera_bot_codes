@@ -30,14 +30,26 @@ enum class PathState : uint8_t {
     DeadEnd    = 7,
 };
 
+enum class FloorColor : uint8_t {
+    Unknown = 0,
+    Black   = 1,
+    White   = 2,
+    Red     = 3,
+    Blue    = 4,
+    Green   = 5,
+};
+
 struct Packet {
-    uint32_t  rx_count   = 0;
-    ObjColor  obj_color  = ObjColor::None;
-    PathState path_state = PathState::Straight;
-    int16_t   obj_dx     = 0;
-    int16_t   obj_dist   = 0;
-    int16_t   line_err   = 0;
-    int16_t   line_angle = 0;
+    uint32_t   rx_count    = 0;
+    ObjColor   obj_color   = ObjColor::None;
+    PathState  path_state  = PathState::Straight;
+    FloorColor floor_color = FloorColor::Unknown;
+    int16_t    obj_dx      = 0;
+    int16_t    obj_dist    = 0;
+    int16_t    line_err    = 0;
+    int16_t    line_angle  = 0;
+    int16_t    gap_deg     = 0; // Best passable >= 18 cm corridor angle (-35..+35 deg, + = CCW left)
+    int16_t    gap_cm      = 0; // Bottleneck clear depth along best corridor (0..90 cm)
 };
 
 namespace detail {
@@ -80,6 +92,15 @@ inline PathState parse_path(const char *s) {
     if (std::strncmp(s, "CROSS", 5) == 0)        return PathState::Cross;
     if (std::strncmp(s, "DEAD_END", 8) == 0)     return PathState::DeadEnd;
     return PathState::Straight;
+}
+
+inline FloorColor parse_floor(const char *s) {
+    if (std::strncmp(s, "BLACK", 5) == 0) return FloorColor::Black;
+    if (std::strncmp(s, "WHITE", 5) == 0) return FloorColor::White;
+    if (std::strncmp(s, "RED",   3) == 0) return FloorColor::Red;
+    if (std::strncmp(s, "BLUE",  4) == 0) return FloorColor::Blue;
+    if (std::strncmp(s, "GREEN", 5) == 0) return FloorColor::Green;
+    return FloorColor::Unknown;
 }
 } // namespace detail
 
@@ -166,8 +187,16 @@ inline bool poll(Packet &out, HostCmds &cmds) {
                 out.obj_dist = detail::parse_i16(p);
                 out.path_state = detail::parse_path(p);
                 detail::skip_token(p);
-                out.line_err   = detail::parse_i16(p);
-                out.line_angle = detail::parse_i16(p);
+                out.line_err    = detail::parse_i16(p);
+                out.line_angle  = detail::parse_i16(p);
+                if (*p != '\0') {
+                    out.floor_color = detail::parse_floor(p);
+                    detail::skip_token(p);
+                } else {
+                    out.floor_color = FloorColor::Unknown;
+                }
+                out.gap_deg = (*p != '\0') ? detail::parse_i16(p) : 0;
+                out.gap_cm  = (*p != '\0') ? detail::parse_i16(p) : 0;
                 out.rx_count++;
                 updated = true;
             } else if (std::strncmp(detail::line_buf, "$IRTOG", 6) == 0) {

@@ -30,7 +30,7 @@ target("stm32_sim")
     set_languages("c11", "c++23")
     set_toolchains("llvm", { sdkdir = "/opt/homebrew/opt/llvm" })
     set_policy("build.c++.modules", true)
-    add_defines("PB_SIM")
+    add_defines("PB_SIM", "PB_T1_TRACE")
     add_files("stm32shim/stm32_core.cpp",
               "../stm32h7/app/app_main.cpp",
               "../stm32h7/app/drivers/*.cppm",

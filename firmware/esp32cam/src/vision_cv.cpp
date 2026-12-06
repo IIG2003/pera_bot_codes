@@ -111,10 +111,13 @@ Result run_classical_cv(const uint8_t *buf, int w, int h,
     const int step = (w >= 240) ? 3 : 2;
 
     uint8_t  grid[kGridH][kGridW] = {};
+    uint8_t  dark_grid[kGridH][kGridW] = {}; // 1 = matte-black obstacle / dark cell (for 20-ray IPM gap finder)
     uint32_t total_px = 0;
     uint32_t tot_c[5] = {};
     uint32_t raw_r = 0, raw_g = 0, raw_b = 0, roi_cnt = 0;
     uint32_t sum_r = 0, sum_g = 0, sum_b = 0;
+    // Lower-center floor-tile ROI counters (gy=10..14, gx=6..13 -> floor patch directly ahead of wheels)
+    uint32_t fl_total = 0, fl_red = 0, fl_green = 0, fl_blue = 0, fl_black = 0, fl_white = 0;
 
     for (int gy = 0; gy < kGridH; ++gy) {
         const int y0 = (gy * h) / kGridH;
@@ -125,7 +128,9 @@ Result run_classical_cv(const uint8_t *buf, int w, int h,
 
             uint16_t cc[5] = {};
             uint16_t cell_n = 0;
+            uint16_t cell_dark = 0;
             const bool in_center = (gx >= 5 && gx < 15 && gy >= 4 && gy < 11);
+            const bool in_floor  = (gx >= 6 && gx < 14 && gy >= 10 && gy < kGridH);
 
             for (int y = y0; y < y1; y += step) {
                 for (int x = x0; x < x1; x += step) {
@@ -148,6 +153,19 @@ Result run_classical_cv(const uint8_t *buf, int w, int h,
                     }
 
                     const uint8_t cid = classify_pixel_int(r, g, b);
+                    const uint8_t mx = (r > g) ? ((r > b) ? r : b) : ((g > b) ? g : b);
+                    const uint8_t mn = (r < g) ? ((r < b) ? r : b) : ((g < b) ? g : b);
+                    if (mx < 75U) ++cell_dark;
+                    if (in_floor) {
+                        ++fl_total;
+                        if (cid == 1U)      ++fl_red;
+                        else if (cid == 2U) ++fl_green;
+                        else if (cid == 4U) ++fl_blue;
+                        else {
+                            if (mx < 52U) ++fl_black;
+                            else if (mn > 130U && static_cast<uint8_t>(mx - mn) < 48U) ++fl_white;
+                        }
+                    }
                     cc[cid]++;
                     tot_c[cid]++;
                     ++cell_n;
@@ -162,6 +180,9 @@ Result run_classical_cv(const uint8_t *buf, int w, int h,
             }
             if (cell_n > 0 && (best_cnt * 100U >= cell_n * 40U)) {
                 grid[gy][gx] = best_id;
+            }
+            if (cell_n > 0 && (cell_dark * 100U >= cell_n * 38U)) {
+                dark_grid[gy][gx] = 1U;
             }
         }
     }
@@ -292,6 +313,65 @@ Result run_classical_cv(const uint8_t *buf, int w, int h,
         pstate = "CURVE_RIGHT";
     }
     strncpy(res.path_state, pstate, sizeof(res.path_state) - 1);
+
+    // Lower-center floor-tile majority vote (Trials 1 & 2: Red markers, Blue/Green tiles, Black/White floor)
+    const char *fcol = "UNKNOWN";
+    if (fl_total > 0U) {
+        if (fl_red * 100U >= fl_total * 28U)        fcol = "RED";
+        else if (fl_blue * 100U >= fl_total * 28U)  fcol = "BLUE";
+        else if (fl_green * 100U >= fl_total * 28U) fcol = "GREEN";
+        else if (fl_black * 100U >= fl_total * 45U) fcol = "BLACK";
+        else if (fl_white * 100U >= fl_total * 45U) fcol = "WHITE";
+    }
+    strncpy(res.floor_color, fcol, sizeof(res.floor_color) - 1);
+
+    // 20-Ray Perspective + OV3660 Barrel-Curvature (k1=-0.15) Free-Space Gap & Best-Angle Finder
+    // Calibrated for Option 2 Mars Rover Mast (H = 147 mm, tilt = 34 deg, 66 deg HFOV).
+    // Scans each column bottom-up to the first dark obstacle and finds the best corridor >= 18 cm wide!
+    static constexpr uint8_t kRowDistCm[kGridH] = {
+        90, 75, 54, 43, 35, 29, 25, 22, 19, 17, 15, 13, 11, 10, 8
+    };
+    static constexpr int8_t kColAngDeg[kGridW] = {
+        35, 31, 28, 24, 20, 17, 13, 9, 6, 2, -2, -6, -9, -13, -17, -20, -24, -28, -31, -35
+    };
+    uint8_t ray_cm[kGridW];
+    for (int gx = 0; gx < kGridW; ++gx) {
+        uint8_t clear_cm = 90U;
+        for (int gy = kGridH - 1; gy >= 0; --gy) {
+            if (dark_grid[gy][gx]) {
+                clear_cm = (gy < kGridH - 1) ? kRowDistCm[gy + 1] : 6U;
+                break;
+            }
+        }
+        ray_cm[gx] = clear_cm;
+    }
+
+    int32_t best_score = -100000;
+    int16_t best_deg   = 0;
+    int16_t best_cm    = 0;
+    for (int gx0 = 0; gx0 < kGridW; ++gx0) {
+        uint8_t d_min = 90U;
+        for (int gx1 = gx0; gx1 < kGridW; ++gx1) {
+            if (ray_cm[gx1] < d_min) d_min = ray_cm[gx1];
+            const int d_ang = static_cast<int>(kColAngDeg[gx0]) - static_cast<int>(kColAngDeg[gx1]) + 4;
+            // Real chord width (cm) at bottleneck distance d_min (rad = deg * 174 / 10000)
+            const int width_cm = (static_cast<int>(d_min) * d_ang * 174) / 10000;
+            if (width_cm >= 18 && d_min >= 12U) { // >= 18 cm fits 15.3 cm Mars Rover cleanly!
+                const int mid_ang = (static_cast<int>(kColAngDeg[gx0]) + static_cast<int>(kColAngDeg[gx1])) / 2;
+                const int abs_ang = (mid_ang < 0) ? -mid_ang : mid_ang;
+                const int32_t score = static_cast<int32_t>(d_min) * 12
+                                    + static_cast<int32_t>(width_cm) * 3
+                                    - static_cast<int32_t>(abs_ang) * 4;
+                if (score > best_score) {
+                    best_score = score;
+                    best_deg   = static_cast<int16_t>(mid_ang);
+                    best_cm    = static_cast<int16_t>(d_min);
+                }
+            }
+        }
+    }
+    res.gap_deg = best_deg;
+    res.gap_cm  = best_cm;
     return res;
 }
 

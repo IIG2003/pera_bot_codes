@@ -33,6 +33,7 @@ import make_chassis as ch
 import make_claw as claw
 import make_optimus_gripper as og
 import make_option2_cam as opt2
+import make_option3_slim as opt3
 import make_optimized as opt
 import make_viewer as mv
 from fasteners import Kit
@@ -241,10 +242,25 @@ def build_parts():
             or nm.startswith('screws: camera')
         )
         if is_opt1_only:
-            continue                     # Option 1 only (side lift arm, low camera): Option 2 is the robot now
-        filtered.append(dict(p_, variant=None))
+            continue                     # Option 1 only (side lift arm, low camera)
+        # Wide 153 mm chassis, caster, line sensor, full-length jaws, electronics & ALL Design-2 screw groups belong to 'option2' ONLY!
+        # Shared parts across Design 2 & Design 3: Optimus gear deck (pinion, master gears, idler links, top bridge, grip servo, wrist).
+        is_wide_opt2_only = (
+            nm.startswith('base')
+            or nm == 'top cover'
+            or nm == 'caster'
+            or nm.startswith('rb0265')
+            or nm.startswith('line sensor')
+            or nm.startswith('optimus parallel jaw')
+            or nm.startswith('motor ')
+            or nm.startswith('wheel ')
+            or nm.startswith('tof ')
+            or p_.get('kind') == 'elec'
+            or nm.startswith('screws:')
+        )
+        filtered.append(dict(p_, variant='option2' if is_wide_opt2_only else None))
 
-    # Option 2: Dedicated Clean Electronics Deck + Center Backhoe Boom + Compact Wrist + Mars Rover Mast!
+    # Option 2 wide deck + Option 2 front pedestal/boom/pan-base (variant='option2'); wrist + pan-tilt camera head stay SHARED!
     for L in LAYOUTS:
         filtered.append(part('Option 2 electronics deck (clean Mars Rover)', opt2.make_option2_deck2(L), PRINTED,
                              kind='printed', layout=L, ex=explode('electronics deck'), variant='option2'))
@@ -261,32 +277,104 @@ def build_parts():
     filtered.append(part('Option 2 backhoe boom upper', opt2.make_boom_link(servo=False), '#ff7a00', 'link2', upper=True, kind='printed',
                          ex=(20, 0, 42), variant='option2'))
     filtered.append(part('Option 2 compact center wrist', opt2.make_center_wrist(), '#d63638', 'carriage', kind='printed',
-                         ex=explode('claw carriage'), variant='option2'))
+                         ex=explode('claw carriage'), variant=None))
     filtered.append(part('Option 2 wrist M3 pivot bolts & nylocs', opt2.option2_wrist_fasteners(), STEEL, 'carriage',
-                         kind='fastener', ex=explode('claw carriage'), variant='option2'))
+                         kind='fastener', ex=explode('claw carriage'), variant=None))
     filtered.append(part('Option 2 pan base (Mars Rover neck)', opt2.make_pan_base(), '#ff7a00', kind='printed',
                          ex=(0, 0, 56), variant='option2'))
     filtered.append(part('Option 2 camera pan servo (SG90)', opt2.pan_servo_body(), SG90_COL, kind='bought',
                          ex=(0, 0, 62), variant='option2'))
     filtered.append(part('Option 2 pan-tilt yoke (rotating)', opt2.make_top_cam_arch().translate([-opt2.PAN_X, -opt2.PAN_Y, 0]),
-                         '#ff7a00', 'pan2', kind='printed', ex=(0, 0, 70), variant='option2'))
+                         '#ff7a00', 'pan2', kind='printed', ex=(0, 0, 70), variant=None))
     filtered.append(part('Option 2 camera tilt servo (SG90)', opt2.top_tilt_servo().translate([-opt2.PAN_X, -opt2.PAN_Y, 0]),
-                         SG90_COL, 'pan2', kind='bought', ex=(0, 0, 70), variant='option2'))
-    # audit: the parts the Option 2 model was missing (screws, pan horn)
+                         SG90_COL, 'pan2', kind='bought', ex=(0, 0, 70), variant=None))
     filtered.append(part('Option 2 lift horn screws', opt2.option2_boom_fasteners(), STEEL, 'link2', upper=False,
                          kind='fastener', ex=(20, -4, 28), variant='option2'))
     filtered.append(part('Option 2 pan servo horn', opt2.pan_horn().translate([-opt2.PAN_X, -opt2.PAN_Y, 0]), '#f2f2f2',
-                         'pan2', kind='bought', ex=(0, 0, 70), variant='option2'))
+                         'pan2', kind='bought', ex=(0, 0, 70), variant=None))
     filtered.append(part('Option 2 pan horn + tilt servo screws', opt2.pan_turning_fasteners().translate([-opt2.PAN_X, -opt2.PAN_Y, 0]),
-                         STEEL, 'pan2', kind='fastener', ex=(0, 0, 70), variant='option2'))
+                         STEEL, 'pan2', kind='fastener', ex=(0, 0, 70), variant=None))
     filtered.append(part('Option 2 pan servo ear screws', opt2.pan_servo_ear_screws(), STEEL, kind='fastener',
                          ex=(0, 0, 62), variant='option2'))
     filtered.append(part('Option 2 camera horn screws', ch.union([m for _, m in cam.tilt_fasteners()]), STEEL, 'tilt2',
-                         kind='fastener', ex=(10, 0, 78), variant='option2'))
+                         kind='fastener', ex=(10, 0, 78), variant=None))
     for n, m, c in cam.tilt_parts():
         filtered.append(part(f'Option 2 {n} (pan-tilt)', m, c, 'tilt2',
                              kind='printed' if n in ('camera pocket', 'camera cover') else 'bought',
-                             ex=(10, 0, 78), variant='option2'))
+                             ex=(10, 0, 78), variant=None))
+
+    # --- Design 3: Inward-Tucked Production Ultra-Slim 124 mm Mars Rover (0.0 mm3 collisions, -19 mm tighter front!) ---
+    filtered.append(part('Design 3 slim base (102 mm body, recessed front)', opt3.make_slim_base(), PRINTED,
+                         kind='printed', ex=explode('base'), variant='option3'))
+    filtered.append(part('Design 3 slim electronics deck (102 mm)', opt3.make_slim_deck(), PRINTED,
+                         kind='printed', ex=explode('electronics deck'), variant='option3'))
+    filtered.append(part('Design 3 slim top cover (roof cockpit, zero wings)', opt3.make_slim_canopy(), '#4b5563',
+                         kind='printed', ex=explode('top cover'), variant='option3'))
+    filtered.append(part('Design 3 caster mount (RB0265, x=-68)', opt3.make_slim_caster(), PRINTED,
+                         kind='printed', ex=explode('caster'), variant='option3'))
+    c3_ball, c3_house = opt3.slim_caster_meshes()
+    filtered.append(part('Design 3 RB0265 12D steel ball (Ø12mm)', c3_ball, '#e2e8f0', ex=explode('caster'), variant='option3'))
+    filtered.append(part('Design 3 RB0265 12D housing + M5 stud', c3_house, '#94a3b8', ex=explode('caster'), variant='option3'))
+    l3_pcb, l3_sens, l3_pins = opt3.slim_line_sensor()
+    filtered.append(part('Design 3 line sensor board (red PCB, tucked -8mm)', l3_pcb, '#c02820', ex=explode('line sensor board'), variant='option3'))
+    filtered.append(part('Design 3 line sensor board (IR + header)', l3_sens, '#1c1c1c', ex=explode('line sensor board'), variant='option3'))
+    filtered.append(part('Design 3 line sensor board (pins)', l3_pins, '#d9b44a', ex=explode('line sensor board'), variant='option3'))
+    # Design 3 dedicated inward-shifted pedestal, pan_base, 29 mm backhoe booms & compact tucked parallel jaws!
+    filtered.append(part('Design 3 backhoe pedestal (shifted -6 mm)', opt3.slim_pedestal(), '#3f74c9', kind='printed',
+                         ex=(0, 0, 48), variant='option3'))
+    filtered.append(part('Design 3 fasteners (pedestal, mast & lift)', opt2.option2_static_fasteners().translate([opt3.DX3_FRONT, 0, 0]), STEEL,
+                         kind='fastener', ex=(0, 0, 52), variant='option3'))
+    filtered.append(part('Design 3 backhoe lift servo (MG90S)', opt3.slim_lift_servo(), '#2b303a', kind='bought',
+                         ex=(0, -18, 48), variant='option3'))
+    filtered.append(part('Design 3 backhoe boom lower (29 mm, +31% torque)', opt3.make_slim_boom(servo=True), '#ff7a00', 'link3', upper=False, kind='printed',
+                         ex=(20, 0, 28), variant='option3'))
+    filtered.append(part('Design 3 backhoe lift horn (MG90S)', opt2.backhoe_lift_horn(), '#f1f5f9', 'link3', upper=False, kind='bought',
+                         ex=(20, -4, 28), variant='option3'))
+    filtered.append(part('Design 3 lift horn screws', opt2.option2_boom_fasteners(), STEEL, 'link3', upper=False,
+                         kind='fastener', ex=(20, -4, 28), variant='option3'))
+    filtered.append(part('Design 3 backhoe boom upper (29 mm)', opt3.make_slim_boom(servo=False), '#ff7a00', 'link3', upper=True, kind='printed',
+                         ex=(20, 0, 42), variant='option3'))
+    filtered.append(part('Design 3 pan base (Mars Rover neck, -6 mm)', opt3.slim_pan_base(), '#ff7a00', kind='printed',
+                         ex=(0, 0, 56), variant='option3'))
+    filtered.append(part('Design 3 camera pan servo (SG90)', opt3.slim_pan_servo(), SG90_COL, kind='bought',
+                         ex=(0, 0, 62), variant='option3'))
+    filtered.append(part('Design 3 pan servo ear screws', opt2.pan_servo_ear_screws().translate([opt3.DX3_FRONT, 0, 0]), STEEL, kind='fastener',
+                         ex=(0, 0, 62), variant='option3'))
+    for s, tag in ((1, 'L'), (-1, 'R')):
+        filtered.append(part(f'Design 3 compact parallel jaw {tag} (inward-tucked)', opt3.make_slim_jaw(s), '#e11d48', 'opt_jaw',
+                             kind='printed', side=s, variant='option3', ex=(explode('claw carriage')[0] + 18, s * 22, 0)))
+    for s, side in ((1, 'L'), (-1, 'R')):
+        filtered.append(part(f'Design 3 motor cradle {side}', opt3.slim_cradle(s), PRINTED,
+                             kind='printed', ex=explode(f'motor cradle {side}'), variant='option3'))
+        ex_m = explode(f'motor {side}')
+        for sub, m, c in ch.n20_motor_meshes(s):
+            filtered.append(part(f'Design 3 motor {side} GA12-N20 {sub}', m.translate([0.0, -s * opt3.MOTOR3_DY, 0.0]),
+                                 c, ex=ex_m, variant='option3'))
+        tire, hub, shaft = opt3.slim_wheels(s)
+        ex_w = explode(f'wheel {side}')
+        filtered.append(part(f'Design 3 wheel {side} tire (RB0003 43x19mm)', tire, '#1e1e1e', ex=ex_w, variant='option3'))
+        filtered.append(part(f'Design 3 wheel {side} white hub (3mm D-hole)', hub, '#f1f5f9', ex=ex_w, variant='option3'))
+        filtered.append(part(f'Design 3 motor {side} 3mm D-shaft', shaft, STEEL, ex=ex_m, variant='option3'))
+    for name, sx, sy, yaw, kind in opt3.TOF3:
+        pcb, chip = ch.tof_module(sx, sy, yaw, kind)
+        col = '#6a2c70' if kind == 'vl53v2' else '#1b6ca8'
+        label = 'CJVL53L0XV2' if kind == 'vl53v2' else 'GY-530'
+        ex_t = explode(f'ToF {name}')
+        filtered.append(part(f'Design 3 ToF {name} ({label})', pcb, col, ex=ex_t, variant='option3'))
+        filtered.append(part(f'Design 3 ToF {name} (chip)', chip, '#1a1a1a', ex=ex_t, variant='option3'))
+        conn = opt3.TOF3_CONN.get(name, 'solder')
+        hp, hpins, plug = ch.tof_header(sx, sy, yaw, kind, conn)
+        filtered.append(part(f'Design 3 ToF {name} (6-pin header)', hp, '#1c1c1c', ex=ex_t, variant='option3'))
+        filtered.append(part(f'Design 3 ToF {name} (pins)', hpins, '#d9b44a', ex=ex_t, variant='option3'))
+        filtered.append(part(f'Design 3 ToF {name} (soldered wires)', plug, '#d9dde2', ex=ex_t, variant='option3'))
+    for n, m, c, layer in opt3.option3_electronics():
+        up = 35 if layer == 'floor' else (DECK_UP + 75 if layer == 'roof' else DECK_UP + 45)
+        filtered.append(part(n, m, c, kind='elec', ex=(0, 0, up), variant='option3'))
+    kit3 = opt3.option3_fasteners()
+    for g, m in kit3.by_group().items():
+        ex_f = explode('top cover') if 'top cover' in g else (explode('electronics deck') if g == 'deck to base' else (0, 0, 35))
+        filtered.append(part(f'Design 3 screws: {g}', m, STEEL, kind='fastener', ex=ex_f, variant='option3'))
+
     parts = filtered
     return parts, bom
 
@@ -294,14 +382,20 @@ def build_parts():
 def main():
     parts, bom = build_parts()
     geo = dict(
-        camAxis=[cam.AX, cam.AZ], camAxis2=[opt2.AX2, opt2.AZ2], panAxis=[opt2.PAN_X, opt2.PAN_Y, opt2.PAN_Z],
+        camAxis=[cam.AX, cam.AZ], camAxis2=[opt2.AX2, opt2.AZ2], camAxis3=[opt3.AX3, opt3.AZ3],
+        panAxis=[opt2.PAN_X, opt2.PAN_Y, opt2.PAN_Z], panAxis3=[opt3.PAN3_X, opt3.PAN3_Y, opt3.PAN3_Z],
         lens=list(cam.LENS), lensY=cam.LENS_Y, hfov=cam.HFOV, aspect=cam.ASPECT,
         tiltFar=cam.TILT_FAR, tiltLine=cam.TILT_LINE, tiltMax=cam.TILT_MAX,
         piv=[claw.PIV_X, claw.PIV_Z], linkH=claw.LINK_H, linkL=claw.LINK_L, cOff=list(claw.C_OFF),
         backhoe=dict(piv=[opt2.PIV2_X, opt2.PIV2_Z], linkH=opt2.LINK_H2, linkL=opt2.LINK_L2, cOff=list(opt2.C_OFF_2),
-                     thetaD=opt2.THETA2_D),
+                     thetaD=opt2.THETA2_D, thetaU=opt2.THETA2_U),
+        backhoe3=dict(piv=[opt3.PIV3_X, opt3.PIV3_Z], linkH=opt3.LINK_H3, linkL=opt3.LINK_L3, cOff=list(opt3.C_OFF_3),
+                      thetaD=opt3.THETA3_D, thetaU=opt3.THETA3_U),
+        tof2=[[nm, sx, sy, yaw] for nm, sx, sy, yaw, _ in ch.TOF],
+        tof3=[[nm, sx, sy, yaw] for nm, sx, sy, yaw, _ in opt3.TOF3],
+        tofZ=ch.TOF_Z,
         linkY=claw.LINK_Y[0], hinge=list(claw.HINGE),
-        thetaD=claw.THETA_D, thetaU=claw.THETA_U,
+        thetaD=opt3.THETA3_D, thetaU=opt2.THETA2_U,
         fingerOpen=math.degrees(claw.FINGER_OPEN), fingerClosed=math.degrees(claw.FINGER_CLOSED),
         optimus=dict(xMas=og.X_MAS, yMas=og.Y_MAS, lArm=og.L_ARM,
                      aClosed=og.ALPHA_CLOSED, aOpen=og.ALPHA_OPEN),
@@ -338,6 +432,10 @@ def main():
     # page switcher (same pages as the circuit tools' bar) instead of the long text cards; the
     # build notes fold into a closed "About this build" drawer
     tab_html = """<nav id="pbnav" aria-label="PeraBots pages"></nav>
+  <div class="tabs">
+    <button class="tab" data-variant="option2">Design 2: Wide (153mm)</button>
+    <button class="tab active" data-variant="option3">Design 3: Slim (124mm)</button>
+  </div>
   <div class="sub">Drag to orbit, scroll to zoom, right-drag to pan. Click a part to name it.</div>
   <details id="aboutBox"><summary>About this build</summary>
     <div id="feaCard"></div><div class="sub" id="layNote"></div></details>"""
@@ -374,12 +472,42 @@ def main():
     tpl = tpl.replace(
         vlab,
         vlab + '\n    <label><input type="checkbox" id="showShadow" checked> Claw shadow on floor (<span style="color:#ff3b3b">red = blocked</span>)</label>'
-        '\n    <label><input type="checkbox" id="showPip" checked> Live Camera POV (PiP)</label>',
+        '\n    <label><input type="checkbox" id="showPip" checked> Live Camera POV (PiP)</label>'
+        '\n    <label><input type="checkbox" id="showLidar" checked> Live 3D LiDAR Map (8× ToF + 20-ray Cam)</label>'
+        '\n    <label><input type="checkbox" id="lidarOnly"> Robot-Perception Only (ghost real walls)</label>',
+        1,
+    )
+    # Quick LiDAR Map launcher buttons right under Competition scene dropdown!
+    scn_block = """  <div class="row"><label for="scn">Competition scene</label>
+    <select id="scn">
+      <option value="none">None (robot on a grid)</option>
+    </select>
+  </div>"""
+    assert scn_block in tpl
+    tpl = tpl.replace(
+        scn_block,
+        """  <div class="row"><label for="scn">Competition scene &amp; 3D LiDAR Map</label>
+    <select id="scn">
+      <option value="none">None (robot on a grid)</option>
+    </select>
+    <div class="btns">
+      <button id="btnLidarT1">Trial 1 LiDAR</button>
+      <button id="btnLidarT2">Trial 2 Maze LiDAR</button>
+      <button id="btnLidarPov">Robot 3D POV</button>
+      <button id="btnClearMap">Clear Map</button>
+    </div>
+    <div class="sub" style="margin:4px 0 0">Drive in arena: <b>I/K</b> fwd/back · <b>J/L</b> turn · <b>←/→</b> pan cam</div>
+  </div>""",
+        1,
+    )
+    tpl = tpl.replace(
+        '<input id="lift" type="range" min="-45" max="45" step="0.5">',
+        '<input id="lift" type="range" min="-48" max="63" step="0.5">',
         1,
     )
     tpl = tpl.replace(
         '<button data-lift="up">Raised</button><button data-lift="down">Lowered</button>',
-        '<button data-lift="up">Raised</button><button data-lift="short">Short (+14 mm)</button><button data-lift="down">Lowered</button>',
+        '<button data-lift="up">Stowed (+62°)</button><button data-lift="short">Short (-30°)</button><button data-lift="down">Lowered (-48°)</button>',
         1,
     )
     tpl = tpl.replace(
@@ -389,7 +517,7 @@ def main():
     )
     tpl = tpl.replace(
         'tilt.value = G.tiltLine; lift.value = G.thetaU; fing.value = G.fingerClosed;',
-        'tilt.value = G.tiltLine; lift.value = -30; fing.value = G.fingerClosed;',
+        'tilt.value = G.tiltLine; lift.value = G.thetaU; fing.value = G.fingerClosed;',
         1,
     )
     # PiP border overlay in bottom-right corner
@@ -420,7 +548,7 @@ def main():
     # 2b. Wire Optimus geared 4-bar parallel kinematics + Option 2 Center Backhoe Boom + Pan-Tilt Camera + Floor Occlusion Shadow + Live Camera POV
     tpl = tpl.replace(
         'const tiltGs = [], fingers = [], links = [], meshes = [], printed = [], exps = [], items = [];',
-        'const tiltGs = [], fingers = [], optRots = [], optJaws = [], links = [], links2 = [], meshes = [], printed = [], exps = [], items = [];\n'
+        'const tiltGs = [], fingers = [], optRots = [], optJaws = [], links = [], links2 = [], links3 = [], meshes = [], printed = [], exps = [], items = [];\n'
         'const panG = new THREE.Group(); if (G.panAxis) panG.position.set(G.panAxis[0], G.panAxis[1], 0); scene.add(panG);',
         1,
     )
@@ -433,19 +561,28 @@ def main():
     links.push(h);
   } else if (p.group === 'link2') {
     const h = new THREE.Group(); h.position.set(G.backhoe.piv[0], 0, G.backhoe.piv[1] + (p.upper ? G.backhoe.linkH : 0)); h.add(m); ex.add(h); scene.add(ex);
-    links2.push(h);""",
+    links2.push(h);
+  } else if (p.group === 'link3') {
+    const h = new THREE.Group(); h.position.set(G.backhoe3.piv[0], 0, G.backhoe3.piv[1] + (p.upper ? G.backhoe3.linkH : 0)); h.add(m); ex.add(h); scene.add(ex);
+    links3.push(h);""",
         1,
     )
     tpl = tpl.replace(
         'carriage.position.set(G.piv[0] + G.linkL * Math.cos(r) - G.cOff[0], 0, G.piv[1] + G.linkL * Math.sin(r) - G.cOff[1]);',
-        "const bh = (typeof variant !== 'undefined' && variant === 'option2' && G.backhoe) ? G.backhoe : { piv: G.piv, linkL: G.linkL, cOff: G.cOff };\n"
-        "  const rb = (bh === G.backhoe && bh.thetaD !== undefined) ? Math.max(r, bh.thetaD * Math.PI / 180) : r;   // Option 2 boom stops at -43 deg (ds_f screw)\n"
+        "const bh = (typeof variant !== 'undefined' && variant === 'option3' && G.backhoe3) ? G.backhoe3 : ((typeof variant !== 'undefined' && variant === 'option2' && G.backhoe) ? G.backhoe : { piv: G.piv, linkL: G.linkL, cOff: G.cOff });\n"
+        "  let rb = r;\n"
+        "  if (bh.thetaD !== undefined) rb = Math.max(rb, bh.thetaD * Math.PI / 180);\n"
+        "  if (bh.thetaU !== undefined) rb = Math.min(rb, bh.thetaU * Math.PI / 180);\n"
         "  carriage.position.set(bh.piv[0] + bh.linkL * Math.cos(rb) - bh.cOff[0], 0, bh.piv[1] + bh.linkL * Math.sin(rb) - bh.cOff[1]);",
         1,
     )
     tpl = tpl.replace(
         'links.forEach(h => h.rotation.y = -r);',
-        'links.forEach(h => h.rotation.y = -r);\n  links2.forEach(h => h.rotation.y = -(G.backhoe && G.backhoe.thetaD !== undefined ? Math.max(r, G.backhoe.thetaD * Math.PI / 180) : r));',
+        'links.forEach(h => h.rotation.y = -r);\n'
+        '  const r2 = G.backhoe ? Math.min(G.backhoe.thetaU * D, Math.max(G.backhoe.thetaD * D, r)) : r;\n'
+        '  const r3 = G.backhoe3 ? Math.min(G.backhoe3.thetaU * D, Math.max(G.backhoe3.thetaD * D, r)) : r;\n'
+        '  links2.forEach(h => h.rotation.y = -r2);\n'
+        '  links3.forEach(h => h.rotation.y = -r3);',
         1,
     )
     tpl = tpl.replace(
@@ -466,12 +603,14 @@ def main():
     )
     tpl = tpl.replace(
         'const lens = new THREE.Vector3(G.camAxis[0] + LX * Math.cos(t) + LZ * Math.sin(t), G.lensY, G.camAxis[1] - LX * Math.sin(t) + LZ * Math.cos(t));',
-        "const isO2 = (typeof variant !== 'undefined' && variant === 'option2' && G.camAxis2);\n"
-        "  const ca = isO2 ? G.camAxis2 : G.camAxis;\n"
+        "const isO3 = (typeof variant !== 'undefined' && variant === 'option3' && G.camAxis3);\n"
+        "  const isO2 = isO3 || (typeof variant !== 'undefined' && variant === 'option2' && G.camAxis2);\n"
+        "  const ca = isO3 ? G.camAxis3 : (isO2 ? G.camAxis2 : G.camAxis);\n"
+        "  const pa = isO3 ? G.panAxis3 : G.panAxis;\n"
         "  const panRad = (isO2 && $('pan')) ? (+$('pan').value * D) : 0;\n"
         "  const lx0 = ca[0] + LX * Math.cos(t) + LZ * Math.sin(t), ly0 = G.lensY, lz0 = ca[1] - LX * Math.sin(t) + LZ * Math.cos(t);\n"
-        "  const dxp = isO2 ? (lx0 - G.panAxis[0]) : 0, dyp = isO2 ? (ly0 - G.panAxis[1]) : 0;\n"
-        "  const lens = isO2 ? new THREE.Vector3(G.panAxis[0] + dxp * Math.cos(panRad) - dyp * Math.sin(panRad), G.panAxis[1] + dxp * Math.sin(panRad) + dyp * Math.cos(panRad), lz0)\n"
+        "  const dxp = isO2 ? (lx0 - pa[0]) : 0, dyp = isO2 ? (ly0 - pa[1]) : 0;\n"
+        "  const lens = isO2 ? new THREE.Vector3(pa[0] + dxp * Math.cos(panRad) - dyp * Math.sin(panRad), pa[1] + dxp * Math.sin(panRad) + dyp * Math.cos(panRad), lz0)\n"
         "                    : new THREE.Vector3(lx0, ly0, lz0);",
         1,
     )
@@ -549,11 +688,13 @@ def main():
 }"""
     assert old_uv_end in tpl, 'Could not find updateView end in make_viewer.py TEMPLATE'
     tpl = tpl.replace(old_uv_end, new_uv_end, 1)
-    # Show blocked % in #info and wire showShadow/showPip checkboxes + PiP camera render
+    # Show blocked % + LiDAR gap readout in #info and wire showShadow/showPip/showLidar/lidarOnly checkboxes + PiP camera render
     tpl = tpl.replace(
         "$('info').textContent = 'Camera at ' + mode + ', claw ' + (th > 40 ? 'raised' : th < -40 ? 'lowered' : 'moving');",
-        "$('info').textContent = 'Camera at ' + mode + ', claw ' + (th > 40 ? 'raised' : th < -40 ? 'lowered' : th <= -25 ? 'short lift' : 'moving')"
-        " + ($('showShadow') && $('showShadow').checked ? '  ·  ' + (window._occPct || 0) + '% floor view blocked by claw/chassis' : '');",
+        "if (typeof updateLidar === 'function') updateLidar();\n"
+        "  $('info').textContent = 'Camera at ' + mode + ', claw ' + (th >= 55 ? 'stowed' : th > 35 ? 'raised' : th < -40 ? 'lowered' : th <= -25 ? 'short lift' : 'moving')"
+        " + ($('showShadow') && $('showShadow').checked ? '  ·  ' + (window._occPct || 0) + '% floor view blocked' : '')"
+        " + (window._lidarHud ? '  ·  ' + window._lidarHud : '');",
         1,
     )
     tpl = tpl.replace(
@@ -569,7 +710,7 @@ def main():
         "let _rafApply = 0;\nconst schedApply = () => { if (!_rafApply) _rafApply = requestAnimationFrame(() => { _rafApply = 0; apply(); }); };\n"
         "[tilt, $('pan'), lift, fing, expl].filter(Boolean).forEach(e => e.addEventListener('input', schedApply));\n"
         "document.querySelectorAll('[data-pan]').forEach(b => b.onclick = () => { $('pan').value = +b.dataset.pan; apply(); });\n"
-        "// Keyboard teleop controls: Arrows = Pan/Tilt camera, W/S = Lift arm, A/D = Open/Close jaws, C = Center\n"
+        "// Keyboard teleop controls: Arrows = Pan/Tilt camera, W/S = Lift arm, A/D = Open/Close jaws, C = Center, I/J/K/L = Drive in Arena\n"
         "addEventListener('keydown', e => {\n"
         "  if (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;\n"
         "  const clamp = (el, d) => { el.value = Math.max(+el.min, Math.min(+el.max, +el.value + d)); };\n"
@@ -583,6 +724,13 @@ def main():
         "  else if (e.key === 'a' || e.key === 'A') clamp(fing, +4);\n"
         "  else if (e.key === 'd' || e.key === 'D') clamp(fing, -4);\n"
         "  else if (e.key === 'c' || e.key === 'C') { if ($('pan')) $('pan').value = 0; tilt.value = G.tiltLine; }\n"
+        "  else if (arena.visible && window._robotPose && /^(i|k|j|l)$/i.test(e.key)) {\n"
+        "    const k = e.key.toLowerCase(), p = window._robotPose;\n"
+        "    if (k === 'i' || k === 'k') { const step = k === 'i' ? 0.030 : -0.030; p.x += step * Math.cos(p.yaw * D); p.y += step * Math.sin(p.yaw * D); }\n"
+        "    else if (k === 'j') p.yaw += 8;\n"
+        "    else if (k === 'l') p.yaw -= 8;\n"
+        "    placeArena(p.x, p.y, p.yaw);\n"
+        "  }\n"
         "  else used = false;\n"
         "  if (used) { e.preventDefault(); schedApply(); }\n"
         "});",
@@ -681,13 +829,21 @@ function vis() {
   const list = (t, a) => '<b>' + t + '</b><ul>' + a.map(x => '<li>' + x + '</li>').join('') + '</ul>';
   $('bom').innerHTML = list('Printed', b.printed) + list('Bought', b.electronics) + list('Screws, nuts, standoffs, ties', b.fasteners);
 }"""
-    new_vis = """let hw = false, variant = 'option2';
+    new_vis = """let hw = false, variant = 'option3';
 function renderFeaCard(L) {
+  if (variant === 'option3') {
+    $('feaCard').innerHTML =
+      '<b>Design 3: Inward-Tucked Ultra-Slim 124 mm Mars Rover</b><br>' +
+      'Front claw tucked -19 mm inward (spins 360° in 238 mm cell even lowered!)<br>' +
+      'Stowed: <b>184.5 × 124.0 × 177.5 mm</b> · Roof cockpit OLED + Joystick<br>' +
+      '100% uncut real boards · All-pairs audit: <b>0 collisions (0.0 mm³)</b>';
+    return;
+  }
   if (variant === 'option2') {
     $('feaCard').innerHTML =
-      '<b>Option 2: Mars Rover — Center Backhoe Arm + Single-Column Mast</b><br>' +
+      '<b>Design 2: Mars Rover (153 mm wide) — Center Backhoe + Mastcam-Z</b><br>' +
       'Single-column Mastcam-Z neck at (40, 0, 126) mm (zero goalpost legs!)<br>' +
-      'Center double-shear backhoe boom (no ±63 mm side arms) · <b>0 collisions</b>';
+      'Track: <b>139 mm</b> · Width: <b>153 mm</b> · 238 mm spin clearance: <b>5.5 mm/side</b> · <b>0 collisions</b>';
     return;
   }
   if (variant === 'optimus') {
@@ -729,10 +885,15 @@ function vis() {
     let v = (!p.layout || p.layout === L) && matchVar(p.variant, variant);
     if (p.kind === 'elec') v = v && showE;
     if (p.kind === 'fastener') v = v && showS;
-    if (p.name === 'top cover' || p.name === 'screws: top cover') v = v && $('showCover').checked && !hw;
-    if (hw && (p.group === 'carriage' || p.group === 'finger' || p.group === 'link' || p.group === 'link2' || p.group === 'opt_rot' || p.group === 'opt_jaw')) v = false;
+    if (p.name === 'top cover' || p.name === 'screws: top cover' || p.name.includes('slim top cover')) v = v && $('showCover').checked && !hw;
+    if (hw && (p.group === 'carriage' || p.group === 'finger' || p.group === 'link' || p.group === 'link2' || p.group === 'link3' || p.group === 'opt_rot' || p.group === 'opt_jaw')) v = false;
     ex.visible = v;
   }
+  if (typeof panG !== 'undefined' && G.panAxis && G.panAxis3) {
+    const pa = (variant === 'option3') ? G.panAxis3 : G.panAxis;
+    panG.position.set(pa[0], pa[1], 0);
+  }
+  if (typeof limitBox !== 'undefined') limitBox.position.x = (variant === 'option3') ? -19.5 : 0.0;
   const b = BOM[L];
   $('layNote').textContent = b.note;
   const list = (t, a) => '<b>' + t + '</b><ul>' + a.map(x => '<li>' + x + '</li>').join('') + '</ul>';
@@ -749,6 +910,269 @@ document.querySelectorAll('.tab').forEach(btn => btn.onclick = () => {
 });"""
     assert old_vis in tpl, 'Could not find vis() block in make_viewer.py TEMPLATE'
     tpl = tpl.replace(old_vis, new_vis, 1)
+
+    # Inject Live 3D Robot-Perspective LiDAR Map engine (8x VL53L0X + 20-ray OV3660 Virtual LiDAR + persistent 3D voxel map!)
+    lidar_js = """
+// ---- Live 3D Robot-Perspective LiDAR Map (8x VL53L0X + 20-ray OV3660 Virtual LiDAR + Persistent 3D Occupancy Voxels) ----
+const ARENA_OBS = ARENA.filter(o => (o.box && o.box[2] > 8) || o.cyl).map(o => {
+  const lum = 0.299 * o.c[0] + 0.587 * o.c[1] + 0.114 * o.c[2];
+  return { t: o.t, box: o.box, cyl: o.cyl, dark: lum < 0.22, name: o.name || '' };
+});
+const arenaSolidMeshes = [];
+arena.traverse(o => { if (o.isMesh) arenaSolidMeshes.push(o); });
+const lidarG = new THREE.Group(); scene.add(lidarG);
+const lidarMapG = new THREE.Group(); arena.add(lidarMapG);
+const lidarHitCells = new Map(), lidarFreeCells = new Map();
+const trailPts = [];
+let trailLine = null;
+const voxHitGeo = new THREE.BoxGeometry(22, 22, 54);
+const voxHitMatDark = new THREE.MeshLambertMaterial({ color: 0xff2d55, emissive: 0x550818, transparent: true, opacity: 0.90 });
+const voxHitMatWall = new THREE.MeshLambertMaterial({ color: 0xff8c1a, emissive: 0x441a00, transparent: true, opacity: 0.85 });
+const voxFreeGeo = new THREE.PlaneGeometry(23, 23);
+const voxFreeMat = new THREE.MeshBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.26, side: THREE.DoubleSide, depthWrite: false });
+const hitOrbGeo = new THREE.SphereGeometry(5.5, 10, 10);
+const hitOrbMat = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
+const camOrbMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
+
+function clearLidarMap() {
+  lidarMapG.clear();
+  lidarHitCells.clear();
+  lidarFreeCells.clear();
+  trailPts.length = 0;
+  trailLine = null;
+}
+function raycastArena2D(ox, oy, dx, dy, maxR, zCheck, useDarkCap) {
+  let bestT = maxR, hitDark = false, didHit = false;
+  for (let i = 0; i < ARENA_OBS.length; i++) {
+    const o = ARENA_OBS[i];
+    if (o.box) {
+      const hz = o.box[2] * 0.5;
+      if (zCheck < o.t[2] - hz - 2 || zCheck > o.t[2] + hz + 2) continue;
+      const hx = o.box[0] * 0.5, hy = o.box[1] * 0.5;
+      const minX = o.t[0] - hx, maxX = o.t[0] + hx, minY = o.t[1] - hy, maxY = o.t[1] + hy;
+      let tmin = 0, tmax = bestT;
+      if (Math.abs(dx) < 1e-8) { if (ox < minX || ox > maxX) continue; }
+      else {
+        let t1 = (minX - ox) / dx, t2 = (maxX - ox) / dx;
+        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+        tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+        if (tmin > tmax) continue;
+      }
+      if (Math.abs(dy) < 1e-8) { if (oy < minY || oy > maxY) continue; }
+      else {
+        let t1 = (minY - oy) / dy, t2 = (maxY - oy) / dy;
+        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+        tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+        if (tmin > tmax) continue;
+      }
+      if (tmin > 1 && tmin < bestT) {
+        if (useDarkCap && o.dark && tmin > 420) continue; // realistic VL53L0X matte-black range cap!
+        bestT = tmin; hitDark = o.dark; didHit = true;
+      }
+    } else if (o.cyl) {
+      const hz = o.cyl[1] * 0.5;
+      if (zCheck < o.t[2] - hz - 2 || zCheck > o.t[2] + hz + 2) continue;
+      const fx = ox - o.t[0], fy = oy - o.t[1], r = o.cyl[0];
+      const b = 2 * (fx * dx + fy * dy), c = fx * fx + fy * fy - r * r;
+      const disc = b * b - 4 * c;
+      if (disc < 0) continue;
+      const t1 = (-b - Math.sqrt(disc)) * 0.5;
+      if (t1 > 1 && t1 < bestT) {
+        if (useDarkCap && o.dark && t1 > 420) continue;
+        bestT = t1; hitDark = o.dark; didHit = true;
+      }
+    }
+  }
+  return { dist: bestT, hit: didHit, dark: hitDark };
+}
+function addMapHit(wx, wy, dark) {
+  const gx = Math.round(wx / 25), gy = Math.round(wy / 25), key = gx + ',' + gy;
+  if (lidarHitCells.has(key)) return;
+  const m = new THREE.Mesh(voxHitGeo, dark ? voxHitMatDark : voxHitMatWall);
+  m.position.set(gx * 25, gy * 25, 28);
+  lidarMapG.add(m);
+  lidarHitCells.set(key, m);
+}
+function addMapFree(wx, wy) {
+  const gx = Math.round(wx / 25), gy = Math.round(wy / 25), key = gx + ',' + gy;
+  if (lidarFreeCells.has(key) || lidarHitCells.has(key)) return;
+  const m = new THREE.Mesh(voxFreeGeo, voxFreeMat);
+  m.position.set(gx * 25, gy * 25, 1.4);
+  lidarMapG.add(m);
+  lidarFreeCells.set(key, m);
+}
+function setSensorOnlyMode(only) {
+  for (const m of arenaSolidMeshes) {
+    m.material.transparent = only;
+    m.material.opacity = only ? 0.08 : 1.0;
+    m.material.depthWrite = !only;
+  }
+}
+function updateLidar() {
+  lidarG.clear();
+  window._lidarHud = '';
+  const show = $('showLidar') && $('showLidar').checked && arena.visible && window._robotPose && +expl.value < 2;
+  lidarG.visible = show;
+  lidarMapG.visible = show;
+  if (!show) { setSensorOnlyMode(false); return; }
+  setSensorOnlyMode($('lidarOnly') && $('lidarOnly').checked);
+
+  const p = window._robotPose;
+  const yawR = p.yaw * D, cy = Math.cos(yawR), sy = Math.sin(yawR);
+  const wx0 = p.x * 1000, wy0 = p.y * 1000;
+  const toWorld = (rx, ry) => [wx0 + cy * rx - sy * ry, wy0 + sy * rx + cy * ry];
+
+  // Record breadcrumb trail in arena frame
+  const lastT = trailPts.length ? trailPts[trailPts.length - 1] : null;
+  if (!lastT || Math.hypot(wx0 - lastT.x, wy0 - lastT.y) > 15) {
+    trailPts.push(new THREE.Vector3(wx0, wy0, 3.5));
+    if (trailLine) lidarMapG.remove(trailLine);
+    if (trailPts.length >= 2) {
+      trailLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(trailPts),
+        new THREE.LineBasicMaterial({ color: 0xfacc15 }));
+      lidarMapG.add(trailLine);
+    }
+  }
+
+  // 1. 8x Real VL53L0X Laser Beams (z = 45 mm, honoring 42 cm matte-black cap & 120 cm white wall cap)
+  const tofs = (variant === 'option3' && G.tof3) ? G.tof3 : (G.tof2 || []);
+  const zT = G.tofZ || 45;
+  let minTof = 9999;
+  for (const [nm, sx, sy0, tyaw] of tofs) {
+    const rad = tyaw * D, rdx = Math.cos(rad), rdy = Math.sin(rad);
+    const [sox, soy] = toWorld(sx, sy0);
+    const wdx = cy * rdx - sy * rdy, wdy = sy * rdx + cy * rdy;
+    const res = raycastArena2D(sox, soy, wdx, wdy, 1200, zT, true);
+    const ex = sx + rdx * res.dist, ey = sy0 + rdy * res.dist;
+    const col = res.hit ? (res.dist < 160 ? 0xff2222 : 0xff6b2b) : 0x22d3ee;
+    lidarG.add(new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(sx, sy0, zT), new THREE.Vector3(ex, ey, zT)]),
+      new THREE.LineBasicMaterial({ color: col })
+    ));
+    if (res.hit) {
+      minTof = Math.min(minTof, res.dist);
+      const orb = new THREE.Mesh(hitOrbGeo, hitOrbMat);
+      orb.position.set(ex, ey, zT);
+      lidarG.add(orb);
+      const lbl = label(Math.round(res.dist / 10) + 'cm', 30);
+      lbl.position.set(ex, ey, zT + 14);
+      lidarG.add(lbl);
+      addMapHit(sox + wdx * res.dist, soy + wdy * res.dist, res.dark);
+    }
+    for (let s = 50; s < res.dist - 25; s += 35) addMapFree(sox + wdx * s, soy + wdy * s);
+  }
+
+  // 2. 20-Ray OV3660 Camera Virtual LiDAR Fan (-33..+33 deg around current Camera Pan!)
+  const panDeg = $('pan') ? +$('pan').value : 0;
+  const NRAY = 20, HALF_FOV = 33.0, MAX_CAM = 680.0;
+  const camDists = [], camAngs = [];
+  const fanPts = [];
+  for (let i = 0; i < NRAY; i++) {
+    const aDeg = panDeg - HALF_FOV + (2 * HALF_FOV) * (i + 0.5) / NRAY;
+    const aRad = aDeg * D, rdx = Math.cos(aRad), rdy = Math.sin(aRad);
+    const [sox, soy] = toWorld(40, 0);
+    const wdx = cy * rdx - sy * rdy, wdy = sy * rdx + cy * rdy;
+    const res = raycastArena2D(sox, soy, wdx, wdy, MAX_CAM, 25, false); // camera sees black cubes cleanly at full 68 cm!
+    camDists.push(res.dist); camAngs.push(aDeg);
+    const ex = 40 + rdx * res.dist, ey = rdy * res.dist;
+    fanPts.push(new THREE.Vector3(40, 0, 5), new THREE.Vector3(ex, ey, 5));
+    if (res.hit) {
+      const orb = new THREE.Mesh(hitOrbGeo, camOrbMat);
+      orb.scale.set(0.65, 0.65, 0.65);
+      orb.position.set(ex, ey, 10);
+      lidarG.add(orb);
+      addMapHit(sox + wdx * res.dist, soy + wdy * res.dist, res.dark);
+    }
+    for (let s = 80; s < res.dist - 20; s += 32) addMapFree(sox + wdx * s, soy + wdy * s);
+  }
+  lidarG.add(new THREE.LineSegments(
+    new THREE.BufferGeometry().setFromPoints(fanPts),
+    new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 })
+  ));
+
+  // 3. Widest Passable Corridor (>= 180 mm) matching esp32cam/src/vision_cv.cpp!
+  const stepRad = (2 * HALF_FOV * D) / NRAY;
+  let bestScore = -1, bestAng = panDeg, bestDepth = 0, bestI = 0, bestW = 1;
+  for (let i = 0; i < NRAY; i++) {
+    let minD = camDists[i];
+    for (let j = i; j < NRAY; j++) {
+      minD = Math.min(minD, camDists[j]);
+      const span = (j - i + 1) * stepRad * minD;
+      if (span >= 180) {
+        const mid = 0.5 * (camAngs[i] + camAngs[j]);
+        const score = minD - Math.abs(mid - panDeg) * 1.5;
+        if (score > bestScore) { bestScore = score; bestAng = mid; bestDepth = minD; bestI = i; bestW = j - i + 1; }
+      }
+    }
+  }
+  if (bestDepth > 120) {
+    const ar = bestAng * D, halfW = 75;
+    const nx = -Math.sin(ar) * halfW, ny = Math.cos(ar) * halfW;
+    const gx = 40 + Math.cos(ar) * bestDepth, gy = Math.sin(ar) * bestDepth;
+    const cVerts = new Float32Array([
+      40 + nx, ny, 3.0,  40 - nx, -ny, 3.0,  gx - nx, gy - ny, 3.0,
+      40 + nx, ny, 3.0,  gx - nx, gy - ny, 3.0,  gx + nx, gy + ny, 3.0,
+    ]);
+    const cg = new THREE.BufferGeometry();
+    cg.setAttribute('position', new THREE.BufferAttribute(cVerts, 3));
+    lidarG.add(new THREE.Mesh(cg, new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.34, side: THREE.DoubleSide, depthWrite: false })));
+    lidarG.add(new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(40, 0, 12), new THREE.Vector3(gx, gy, 12)]),
+      new THREE.LineBasicMaterial({ color: 0x4ade80 })
+    ));
+    window._lidarHud = 'LiDAR Best Gap: ' + (bestAng >= 0 ? '+' : '') + bestAng.toFixed(0) + '° (' + Math.round(bestDepth / 10) + 'cm) · Map: ' + lidarHitCells.size + ' voxels';
+  } else {
+    window._lidarHud = 'LiDAR Tight! Min ToF: ' + Math.round(minTof / 10) + 'cm · Map: ' + lidarHitCells.size + ' voxels';
+  }
+}
+VIEWS.lidar = [[-220, -55, 195], [270, 0, 45]];
+$('showLidar').onchange = () => {
+  if ($('showLidar').checked && !arena.visible) { $('scn').value = 'start'; setScene('start'); setView('lidar'); }
+  else apply();
+};
+$('lidarOnly').onchange = apply;
+$('btnLidarT1').onclick = () => { clearLidarMap(); $('showLidar').checked = true; $('scn').value = 'start'; setScene('start'); setView('lidar'); };
+$('btnLidarT2').onclick = () => { clearLidarMap(); $('showLidar').checked = true; $('scn').value = 'maze'; setScene('maze'); setView('lidar'); };
+$('btnLidarPov').onclick = () => { if (!arena.visible) { $('scn').value = 'start'; setScene('start'); } setView('lidar'); };
+$('btnClearMap').onclick = () => { clearLidarMap(); apply(); };
+"""
+    tpl = tpl.replace(
+        "function placeArena(x, y, yawDeg) {   // robot pose in the arena -> the arena moves the other way\n"
+        "  const a = -yawDeg * D, c = Math.cos(a), s = Math.sin(a), X = x * 1000, Y = y * 1000;\n"
+        "  arena.rotation.z = a;\n"
+        "  arena.position.set(-(c * X - s * Y), -(s * X + c * Y), 0);\n"
+        "}",
+        "function placeArena(x, y, yawDeg) {   // robot pose in the arena -> the arena moves the other way\n"
+        "  window._robotPose = { x, y, yaw: yawDeg };\n"
+        "  const a = -yawDeg * D, c = Math.cos(a), s = Math.sin(a), X = x * 1000, Y = y * 1000;\n"
+        "  arena.rotation.z = a;\n"
+        "  arena.position.set(-(c * X - s * Y), -(s * X + c * Y), 0);\n"
+        "}",
+        1,
+    )
+    tpl = tpl.replace(
+        "document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => setView(b.dataset.view));",
+        "document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => setView(b.dataset.view));\n" + lidar_js,
+        1,
+    )
+    tpl = tpl.replace(
+        "  if (on) {\n    const sc = SCENES[k]; placeArena(...sc.pose);",
+        "  if (on) {\n    if (typeof clearLidarMap === 'function') clearLidarMap();\n    const sc = SCENES[k]; placeArena(...sc.pose);",
+        1,
+    )
+    # Hide lidarG & lidarMapG inside the bottom-right ESP32-CAM PiP so PiP stays a clean raw camera feed!
+    tpl = tpl.replace(
+        "const prevVis = viewG.visible, prevLim = limitBox.visible, prevRul = ruler.visible;\n"
+        "    viewG.visible = false; limitBox.visible = false; ruler.visible = false;",
+        "const prevVis = viewG.visible, prevLim = limitBox.visible, prevRul = ruler.visible, prevLid = lidarG.visible, prevMap = lidarMapG.visible;\n"
+        "    viewG.visible = false; limitBox.visible = false; ruler.visible = false; lidarG.visible = false; lidarMapG.visible = false;",
+        1,
+    )
+    tpl = tpl.replace(
+        "viewG.visible = prevVis; limitBox.visible = prevLim; ruler.visible = prevRul;",
+        "viewG.visible = prevVis; limitBox.visible = prevLim; ruler.visible = prevRul; lidarG.visible = prevLid; lidarMapG.visible = prevMap;",
+        1,
+    )
 
     # Fix raycasting click-to-name so hidden tab meshes aren't picked!
     tpl = tpl.replace(

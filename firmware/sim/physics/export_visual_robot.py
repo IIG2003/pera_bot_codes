@@ -45,11 +45,12 @@ def bbox_geom(name: str, m, mass_kg: float, group: int = 3) -> str:
 
 
 def main():
-    # Competition travel pose: carry lift (-20 deg -> +25 mm ground clearance), jaws CLOSED (compact 48 mm width!),
+    # Competition travel pose: carry lift (-20 deg -> +25 mm ground clearance), jaws at BLOCK WIDTH (ALPHA_GRIP):
+    # closed jaws sit in the front ToF's cone (34 of 81 rays see them at 52 mm); at block width ds_f is clear.
     # Mars Rover camera tilted at 34 deg forward scan.
     theta = -20.0
     r = opt2.bar_pos2(theta)
-    a_deg = og.ALPHA_CLOSED
+    a_deg = og.ALPHA_GRIP
 
     m_base = opt.make_base_opt('C')
     m_deck = opt2.make_option2_deck2('C')

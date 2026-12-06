@@ -227,6 +227,15 @@ SECTIONS
   } >DTCMRAM
   PROVIDE( __non_tls_bss_start = ADDR(.bss) );
 
+  /* Big work buffers (Trial 1 planner maps, ~115 KB): the 512 KB AXI SRAM. Not cleared by the startup code:
+     their owners fill them (Section1Planner::reset()). Use PB_AXI_BSS in the code. */
+  .axi_bss (NOLOAD) : ALIGN(8)
+  {
+    *(.axi_bss)
+    *(.axi_bss*)
+    . = ALIGN(8);
+  } >RAM
+
   PROVIDE( __bss_start = __tbss_start );
   PROVIDE( __bss_size = __bss_end - __bss_start );
 

@@ -32,6 +32,13 @@ struct Result {
     int16_t  line_err = 0;   // -80..+80
     int16_t  line_angle = 0; // far.x - near.x
     char     path_state[20] = "STRAIGHT";
+
+    // Dedicated Lower-Center Floor Tile ROI Classifier (Trials 1 & 2: RED / BLUE / GREEN / BLACK / WHITE / UNKNOWN)
+    char     floor_color[12] = "UNKNOWN";
+
+    // Perspective & Barrel-Curvature-Corrected Free-Space Gap Finder (Trial 1: fits >= 18 cm robot width!)
+    int16_t  gap_deg = 0;  // Best steering angle (-35..+35 deg, + = Left CCW, - = Right CW)
+    int16_t  gap_cm  = 0;  // Bottleneck clear depth along best >= 18 cm corridor (0..90 cm; 0 = blocked)
 };
 
 struct WbGains {
