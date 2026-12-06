@@ -250,7 +250,7 @@ COL.update({'perf_green': '#1f7a46', 'pad': '#c6cbd1', 'hole': '#121416', 'solde
             'w_gnd': '#1b1b1b', 'w_5v': '#e0262b', 'w_3v3': '#f08a00', 'w_mot': '#ff5a4a', 'w_enc': '#f07fb0',
             'w_uart': '#9b7bff', 'w_i2c4': '#38c172', 'w_i2c1': '#2fb6c9', 'w_servo': '#e3c22e', 'w_joy': '#4f8dff',
             'w_xshut': '#19a7a0', 'w_qtr': '#f0a33d', 'bms_pcb': '#1f8f3e', 'lead_black': '#1b1b1b',
-            'led_rgb': '#f4f4f4', 'lead_yellow': '#f2c200', 'lead_blue': '#1f5fd6', 'lead_red': '#d62828', 'pot_blue': '#2f6fd6', 'cap_grey': '#3b3f46', 'glass': '#0c0d10', 'oled_blue': '#4fb3ff', 'oled_yellow': '#ffd23f'})
+            'led_rgb': '#00e5ff', 'lead_yellow': '#f2c200', 'lead_blue': '#1f5fd6', 'lead_red': '#d62828', 'pot_blue': '#2f6fd6', 'cap_grey': '#3b3f46', 'glass': '#0c0d10', 'oled_blue': '#4fb3ff', 'oled_yellow': '#ffd23f'})
 
 
 def hole_uv(h):
