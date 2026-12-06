@@ -41,6 +41,7 @@ AXLE_X, AXLE_Z = 8.0, 21.5
 #   gearbox 9 mm + motor can 15 mm (= 24 mm), 2 x M1.6 holes 9 mm apart on the gearbox face,
 #   encoder PCB 10.5 mm wide, overhangs the 10 mm side by 2.5 mm, JST-SH 6P sticks out 3.6 mm,
 #   Ø9.12 magnet disc, encoder section ~5.8 mm.
+CRADLE_BOSS_R, CRADLE_BOSS_H, CRADLE_CB_D = 3.7, 2.5, 2.8   # floor boss under each cradle screw, counterbore depth
 MOTOR_W, MOTOR_H = 12.0, 10.0      # N20 cross-section: Ø12 can with flats top and bottom (10 mm)
 GEARBOX_L, CAN_L = 9.0, 15.0       # gearbox, motor can (24 mm together, per drawing)
 ENDCAP_L, ENC_PCB_T, MAGNET_L = 0.8, 1.0, 4.0
@@ -293,9 +294,14 @@ def make_base(layout='A'):
                               + [[lx + u, s * (BY + 6), WALL_TOP - 3] for u in (-4, 4)]
                               + [[lx + u, y0, WALL_TOP - 9] for u in (-4, 4)]))
             cuts.append(cyl(lx, s * LUG_Y, WALL_TOP - 12, WALL_TOP + 1, M3_TAP / 2))
-    # motor cradles and caster: countersunk from inside, nuts underneath + M5 stud hole for RB0265 caster
+    # motor cradles: pan-head screws from inside, sunk flush in a counterbore (a 2.5 mm boss under the floor
+    # keeps 2.7 mm of plastic below the head; the cradle has a pocket for it) because the BMS and TB6612 sit
+    # over them. Caster: pan heads on the floor (nothing above). Nuts underneath + M5 stud hole for the RB0265.
+    for x, y in CRADLE_HOLES:
+        solid.append(cyl(x, y, DECK_Z0 - CRADLE_BOSS_H, DECK_Z0 + 0.1, CRADLE_BOSS_R, 24))
+        cuts.append(cyl(x, y, DECK_Z1 - CRADLE_CB_D, DECK_Z1 + 1, 3.1, 24))
     for x, y in CRADLE_HOLES + CASTER_HOLES:
-        cuts.append(csk(x, y, DECK_Z1))
+        cuts.append(cyl(x, y, DECK_Z1 - 20, DECK_Z1 + 1, M3 / 2))
     cuts.append(cyl(CASTER_X, 0.0, DECK_Z0 - 1.0, DECK_Z1 + 1.0, 2.7, 24))
     # line sensor board: M3 slots at x = 31.4 (spacing 30..45 mm, nominal 37 mm) + 11-pin wire pass-through
     for s in (1, -1):
@@ -325,7 +331,8 @@ def make_cradle():
     channel = box(AXLE_X - MOTOR_W / 2 - 0.15, AXLE_X + MOTOR_W / 2 + 0.15, y0 - 1, y1 + 1,
                   AXLE_Z - MOTOR_H / 2 - 0.1, DECK_Z0 + 1)
     holes = [cyl(AXLE_X + sx, yh, zb - 1, DECK_Z0 + 1, M3 / 2) for sx in (-11.2, 11.2)]
-    return body - union([channel] + holes + nuts)
+    pockets = [cyl(AXLE_X + sx, yh, DECK_Z0 - CRADLE_BOSS_H - 0.3, DECK_Z0 + 1, CRADLE_BOSS_R + 0.3, 24) for sx in (-11.2, 11.2)]
+    return body - union([channel] + holes + nuts + pockets)
 
 
 # ------------------------------------------------------------------ caster (RB0265 12D M5 spacer mount)
@@ -384,7 +391,8 @@ def make_deck2(layout='A'):
         cuts.append(slot(-40, s * 48, -26, s * 48, z0 - 1, z1 + 1, 3))
         cuts.append(slot(0, s * 48, 8, s * 48, z0 - 1, z1 + 1, 3))
     cuts += deck_cuts(layout)
-    return solid - union(cuts)
+    from layouts import deck_adds
+    return union([solid] + deck_adds(layout)) - union(cuts)
 
 
 def tof_module(sx, sy, yaw, kind='vl53v2'):

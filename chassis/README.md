@@ -90,12 +90,14 @@ Print settings: PLA or PETG, 0.2 mm layers, 3 walls, 25–30 % infill, no suppor
 
 ## Screws and hardware
 
-The viewer's parts list has every piece. For buying, `firmware/tools/circuit/shopping.html` merges them into seven bulk items (M3×20 and M3×10 cut down to the shorter lengths, M3 nuts, M3 nylocs, M2×8 self-tapping, two standoff lengths) with exact counts. The table below is an older summary; where it differs, the viewer and the shopping page are right.
+The viewer's parts list has every piece. For buying, `firmware/tools/circuit/shopping.html` merges them into seven bulk items (M3×20 and M3×10 cut down to the shorter lengths, M3 nuts, M3 nylocs, M2×8 self-tapping, two standoff lengths) with exact counts. Where this table differs, the viewer and the shopping page are right.
 
 | Where | What |
 |---|---|
 | Deck → base | 4 × M3×10 into the side lugs (self-tapping) |
-| Motor cradles, caster | M3×16 / M3×8 countersunk from inside the base, nuts in the hex pockets |
+| Motor cradles | M3×16 pan head (cut from M3×20) sunk in a floor counterbore, nut in the cradle's hex pocket |
+| Caster | M3×10 pan head on the floor, nuts in the hex pockets |
+| OLED, joystick | Straight into posts printed on the deck: M2×8 (OLED), M3×10 (joystick) |
 | Masts, camera tower → deck | M3×10 from under the deck, nuts on top |
 | Mast pivots | 3 × M3×20 + spacer + nyloc (the 4th pivot is the MG90S shaft) |
 | Carriage pivots | 4 × M3×10 + nyloc |

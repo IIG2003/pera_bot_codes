@@ -249,9 +249,36 @@ def main():
                       '<div class="row"><label>Electronics</label>\n    <select id="lay" style="display:none"></select>', 1)
 
     # 2. Add the 3-tab switcher + FEA summary card right below the subtitle in #panel
-    tab_html = """<div class="sub">Drag to orbit, scroll to zoom, right-drag to pan. Click a part to name it.</div>
-  <div id="feaCard"></div>"""
+    # page switcher (same pages as the circuit tools' bar) instead of the long text cards; the
+    # build notes fold into a closed "About this build" drawer
+    tab_html = """<nav id="pbnav" aria-label="PeraBots pages"></nav>
+  <div class="sub">Drag to orbit, scroll to zoom, right-drag to pan. Click a part to name it.</div>
+  <details id="aboutBox"><summary>About this build</summary>
+    <div id="feaCard"></div><div class="sub" id="layNote"></div></details>"""
     tpl = tpl.replace('<div class="sub">Drag to orbit, scroll to zoom, right-drag to pan. Click a part to name it.</div>', tab_html, 1)
+    tpl = tpl.replace('    <div class="sub" id="layNote" style="margin:4px 0 0"></div>\n', '', 1)
+    nav_css = """
+  #pbnav { display:flex; flex-wrap:wrap; gap:4px; margin:2px 0 10px; }
+  #pbnav a { font-size:13px; text-decoration:none; color:var(--text); border:1px solid var(--line);
+    border-radius:6px; padding:6px 9px; }
+  #pbnav a:hover { border-color:currentColor; }
+  #pbnav a[aria-current=page] { background:#ff7a00; border-color:#ff7a00; color:#15181d; }
+  #aboutBox { margin:8px 0 4px; } #aboutBox summary { cursor:pointer; font-weight:600; font-size:13px; }
+  #aboutBox #feaCard { margin-top:6px; }
+</style>"""
+    tpl = tpl.replace('</style>', nav_css, 1)
+    nav_js = """<script>
+(() => {   // circuit pages live in tools/circuit: ../../ from cad/ (or firmware/cad/), ../firmware/ from the repo root
+  const path = decodeURIComponent(location.pathname);
+  const base = /\/cad\/[^/]+\/[^/]*$/.test(path) ? '../../tools/circuit/' : '../firmware/tools/circuit/';
+  const pages = [['#', '3D assembly', true], [base + 'index.html', 'Wiring map'], [base + 'schematic.html', 'Schematic'],
+                 [base + 'perfboard.html', 'Dot board'], [base + 'shopping.html', 'Shopping list']];
+  document.getElementById('pbnav').innerHTML = pages.map(([h, t, cur]) =>
+    '<a href="' + h + '"' + (cur ? ' aria-current="page"' : '') + '>' + t + '</a>').join('');
+})();
+</script>
+</body>"""
+    tpl = tpl.replace('</body>', nav_js, 1)
 
     # 2b. Wire Optimus geared 4-bar parallel kinematics into Three.js scene & apply()
     tpl = tpl.replace(

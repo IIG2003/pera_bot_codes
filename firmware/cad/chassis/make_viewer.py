@@ -21,7 +21,7 @@ from fasteners import Kit, screw, nut, standoff, washer
 from layouts import LAYOUTS, ITEMS, layout_parts, layout_fasteners
 from make_chassis import (OUT, make_base, make_deck2, make_cradle, make_caster, bought_parts, frame,
                           tof_module, tof_header, TOF_CONN, line_sensor_module,
-                          WALL_TOP, TOP_T, TOF, TOF_SPECS, TOF_Z, TOF_MOD_T, DECK_Z0, DECK_Z1,
+                          WALL_TOP, TOP_T, TOF, TOF_SPECS, TOF_Z, TOF_MOD_T, DECK_Z0, DECK_Z1, CRADLE_CB_D,
                           LINE_HOLE_X, LINE_HOLE_Y, LINE_Z0, LINE_T,
                           LUG_X, LUG_Y, CRADLE_HOLES, CASTER_HOLES, MAST_HOLES, AXLE_Z, MOTOR_H)
 
@@ -121,10 +121,10 @@ def chassis_fasteners(kit):
     zb = AXLE_Z - MOTOR_H / 2 - 2.8
     for x, y in CRADLE_HOLES:
         g = 'motor cradle L' if y > 0 else 'motor cradle R'
-        kit.add(g, 'M3 x 16 mm countersunk screw', screw((x, y, DECK_Z1), (0, 0, -1), 'M3', 16, csk=True))
+        kit.add(g, 'M3 x 16 mm screw', screw((x, y, DECK_Z1 - CRADLE_CB_D), (0, 0, -1), 'M3', 16))   # head flush in the counterbore
         kit.add(g, 'M3 nut', nut((x, y, zb), (0, 0, 1)))
     for x, y in CASTER_HOLES:
-        kit.add('caster', 'M3 x 8 mm countersunk screw', screw((x, y, DECK_Z1), (0, 0, -1), 'M3', 8, csk=True))
+        kit.add('caster', 'M3 x 10 mm screw', screw((x, y, DECK_Z1), (0, 0, -1), 'M3', 10))
         kit.add('caster', 'M3 nut', nut((x, y, DECK_Z0 - 4), (0, 0, 1)))
     for x, y in MAST_HOLES:
         g = 'lift mast L' if y > 0 else 'lift mast R'

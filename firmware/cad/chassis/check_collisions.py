@@ -89,6 +89,8 @@ def is_expected_fastener_mate(fastener_name: str, part_name: str) -> bool:
         return True
     if fastener_name.startswith('fastener [module clamps]:') and 'self-tapping into the deck' in fastener_name and part_name == 'electronics deck':
         return True
+    if fastener_name.startswith('fastener [OLED / joystick mounting]:') and 'printed post' in fastener_name and part_name == 'electronics deck':
+        return True
     if fastener_name.startswith('fastener [XL4015 mounting]:') and 'self-tapping into the boss' in fastener_name and part_name == 'base':
         return True
     if fastener_name == 'fastener [camera]: M2 x 6 mm self-tapping screw (servo bag / horn)' and part_name in (

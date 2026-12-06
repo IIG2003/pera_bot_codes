@@ -141,6 +141,8 @@ def make_deck2_opt(layout='A'):
             all_holes.append((lx, s * ch.LUG_Y))
     for hx, hy in all_holes:
         keep.append(cyl(hx, hy, z0 - 1, z1 + 1, 7.2, 24))
+    for hx, hy, _ in lay.ui_mounts(layout):                # OLED / joystick printed posts
+        keep.append(cyl(hx, hy, z0 - 1, z1 + 1, 5.5, 24))
     # 4. Solid margins around wire slots, button/LED holes, and battery tie slots
     keep.append(slot(-18, 0, 0, 0, z0 - 1, z1 + 1, 10.5))
     for s in (1, -1):

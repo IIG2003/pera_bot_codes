@@ -18,7 +18,7 @@ import math
 
 import numpy as np
 
-from make_chassis import M, box, cyl, union, slot, WALL_TOP, TOP_T, DECK_Z1, M3
+from make_chassis import M, box, cyl, union, slot, WALL_TOP, TOP_T, DECK_Z1, M3, M3_TAP, M2_TAP
 from fasteners import screw, standoff, zip_tie
 
 DECK = WALL_TOP + TOP_T            # top of the electronics deck
@@ -203,7 +203,8 @@ def joystick_model():     # MD1073 5-way joystick + SET / RST, 45 x 26 mm, 4 x M
 
 
 JOY_HOLES = [(6.5, 3.0), (42.0, 3.0), (6.5, 23.0), (42.0, 23.0)]   # measure yours: the header sits at the left edge
-UI_STANDOFF = 6.0                  # OLED / joystick sit on 6 mm standoffs on the deck
+UI_STANDOFF = 6.0                  # OLED / joystick sit on 6 mm printed posts on the deck
+UI_POST_R = {'M2': 2.6, 'M3': 3.25}  # post radius: OLED (M2 holes) / joystick (M3 holes)
 
 
 def ky016_model():         # KY-016 RGB LED module (Tronic.lk MD0596), 19 x 15 mm, 4 pins out of the short edge
@@ -550,12 +551,18 @@ def stm32_holes(L):
 def deck_cuts(L):
     z0, z1 = WALL_TOP - 1, DECK + 1
     cuts = [cyl(x, y, z0, z1, M3 / 2) for x, y in stm32_holes(L)]
-    cuts += [cyl(x, y, z0, z1, (2.4 if sz == 'M2' else M3) / 2) for x, y, sz in ui_mounts(L)]
+    cuts += [cyl(x, y, DECK - 2.6, DECK + UI_STANDOFF + 1, (M2_TAP if sz == 'M2' else M3_TAP) / 2, 16)
+             for x, y, sz in ui_mounts(L)]                  # pilot holes down the printed posts
     for _, _, sc in clamps(L):                               # pilot holes for clamps screwed into the deck
         cuts += [cyl(x, y, DECK - 2.5, DECK + 1, PILOT_R[sz], 16) for x, y, _, sz, lvl in sc if lvl == 'deck']
     if L in ('A', 'C'):
         cuts.append(slot(-18, 0, 0, 0, z0, z1, 7))                       # wires up from the base
     return cuts
+
+
+def deck_adds(L):
+    """Solids added to the printed deck: the OLED / joystick posts (no bought standoffs)."""
+    return [cyl(x, y, DECK - 0.5, DECK + UI_STANDOFF, UI_POST_R[sz], 24) for x, y, sz in ui_mounts(L)]
 
 
 def base_cuts(L):
@@ -573,7 +580,7 @@ def base_cuts(L):
 
 def xl_holes(L):
     """Robot xy of the XL4015 corner holes that get a boss in layout L. A hole within 6.5 mm of a motor-cradle
-    screw (countersunk in the floor) is skipped: a boss there would bury that screw. 3 screws hold the board."""
+    screw (pan head on the floor) is skipped: a boss there would bury that screw. 3 screws hold the board."""
     from make_chassis import AXLE_X, CRADLE_Y
     yh = sum(CRADLE_Y) / 2
     cradle = [(AXLE_X + dx, s_ * yh) for dx in (-11.2, 11.2) for s_ in (1, -1)]
@@ -610,11 +617,11 @@ def layout_fasteners(L, kit):
         kit.add(g, f'M3 x {st:.0f} mm standoff (female-female)', standoff(x, y, DECK, zs))
         kit.add(g, 'M3 x 6 mm screw', screw((x, y, zs + t), (0, 0, -1), 'M3', 6))
         kit.add(g, 'M3 x 6 mm screw', screw((x, y, WALL_TOP), (0, 0, 1), 'M3', 6))
-    for x, y, sz in ui_mounts(L):
-        kit.add('OLED / joystick mounting', f'{sz} x {UI_STANDOFF:.0f} mm standoff', standoff(x, y, DECK, DECK + UI_STANDOFF, sz))
-        kit.add('OLED / joystick mounting', f'{sz} x 6 mm screw', screw((x, y, WALL_TOP), (0, 0, 1), sz, 6))
+    for x, y, sz in ui_mounts(L):                         # straight into the printed posts
         t_mod = 1.2 if sz == 'M2' else 1.6
-        kit.add('OLED / joystick mounting', f'{sz} x 4 mm screw', screw((x, y, DECK + UI_STANDOFF + t_mod), (0, 0, -1), sz, 4))
+        lbl = ('M2 x 8 mm screw (self-tapping into the printed post)' if sz == 'M2'
+               else 'M3 x 10 mm screw (self-tapping into the printed post)')
+        kit.add('OLED / joystick mounting', lbl, screw((x, y, DECK + UI_STANDOFF + t_mod), (0, 0, -1), sz, 8 if sz == 'M2' else 10))
 
 
 UI_HOLES.update({oled_model: (OLED_HOLES, 'M2'), joystick_model: (JOY_HOLES, 'M3')})
@@ -633,6 +640,7 @@ CLAMP_SPEC = {
     ky016_model:  dict(along='x', at=13.0, h=0.6, screw='M2', w=3.5),   # narrow bar along the edge past the LED + header
 }
 CLAMP_W, CLAMP_T, CLAMP_LIP = 6.0, 2.0, 1.5
+CLAMP_SCREW_L = {'M2': 8, 'M3': 10}                # the bulk-kit lengths
 CLAMP_FOOT = {'M3': 6.5, 'M2': 4.5}                  # foot length along the bar: room for the screw head
 PILOT_R = {'M3': 1.3, 'M2': 0.8}                     # self-tapping pilot hole radius in the PLA floor
 PCB_T = 1.6
@@ -657,7 +665,11 @@ def clamp_local(maker):
     if spec['along'] == 'y':
         sc = [(b, a) for a, b in sc]
     holes = union([cyl(x, y, -1, zt + 1, (M3 / 2 if spec['screw'] == 'M3' else 1.1) + 0.1, 16) for x, y in sc])
-    return union(parts) - holes, [(x, y, zt) for x, y in sc]
+    # one screw length per size (M2 x 8, M3 x 10, 2.5 mm into the floor): a taller clamp gets its feet stepped down
+    seat = min(zt, CLAMP_SCREW_L[spec['screw']] - 2.5)
+    if seat < zt:
+        holes = union([holes, blk(-foot - 1, -0.3, seat, zt + 1), blk(span + 0.3, span + foot + 1, seat, zt + 1)])
+    return union(parts) - holes, [(x, y, seat) for x, y in sc]
 
 
 def clamps(L):

@@ -58,8 +58,10 @@ tr.got td:not(.ck){color:var(--soft)}tr.got .item{text-decoration:line-through}
 .hide{display:none}
 @media print{.bar .ctl,.price-col input{display:none}body{background:#fff;color:#000}.bar{position:static}.card,.tile{border-color:#bbb;break-inside:avoid}}
 </style>
+<style id="pbnav-css">.pbnav{display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:6px max(3vw,16px);background:#15181d;border-bottom:1px solid #2f353e;font:500 14px/1.2 "IBM Plex Sans",system-ui,sans-serif}.pbnav b{color:#9aa3af;font-weight:600;margin-right:8px;letter-spacing:.02em}.pbnav a{color:#e6e9ee;text-decoration:none;padding:8px 12px;border-radius:6px;min-height:36px;display:inline-flex;align-items:center}.pbnav a:hover{background:#2a2f37}.pbnav a[aria-current=page]{background:#ff7a00;color:#15181d}.pbnav a:focus-visible{outline:3px solid #2f6bff;outline-offset:1px}@media print{.pbnav{display:none}}</style>
 </head>
 <body>
+<nav class="pbnav" aria-label="PeraBots pages"><b>PeraBots</b><a href="../../cad/chassis_optimized/robot_assembly.html">3D assembly</a><a href="index.html">Wiring map</a><a href="schematic.html">Schematic</a><a href="perfboard.html">Dot board</a><a href="shopping.html" aria-current=page>Shopping list</a></nav>
 <header class="bar">
   <div>
     <h1>Shopping list</h1>
@@ -78,9 +80,9 @@ tr.got td:not(.ck){color:var(--soft)}tr.got .item{text-decoration:line-through}
   <div id="groups"></div>
   <section class="card">
     <h2>Screws: buy two lengths, cut the rest</h2>
-    <p>The 3D model uses eleven M3 and five M2 lengths. Buy long screws in bulk and cut them down instead. Thread a nut on first, cut with the stripping-pliers bolt cutter or a hacksaw, file the end, then unscrew the nut: it reforms the first thread.</p>
+    <p>The 3D model uses seven M3 and two M2 lengths. Buy long screws in bulk and cut them down instead. Thread a nut on first, cut with the stripping-pliers bolt cutter or a hacksaw, file the end, then unscrew the nut: it reforms the first thread.</p>
     <div class="cut" id="cut"></div>
-    <p class="note">The countersunk motor-cradle and caster screws and the M2 OLED / joystick standoffs are still in the 3D model. Switching them to pan heads in counterbores and to printed posts is the next model change; until then buy the short extras flagged <span class="tag">until model update</span>.</p>
+    <p class="note">The OLED and joystick screw straight into posts printed on the deck, and the motor-cradle screws sink into counterbores in the floor, so no countersunk screws or small standoffs are needed.</p>
   </section>
 </main>
 <script>
@@ -131,16 +133,14 @@ const GROUPS = [
   {item:'10 kΩ resistor', qty:1, buy:5, code:'', uses:'TB6612 STBY pull-down', tags:[]},
   {item:'Heat-shrink tube assortment', qty:1, buy:1, code:'', uses:'Power joints, soldered ToF leads', tags:[]},
  ]},
- {id:'fix', title:'Screws, nuts and standoffs', note:'Seven bulk items cover the whole robot. Quantities include about 30 % spare. The servo-bag screws come free with the servos.', rows:[
+ {id:'fix', title:'Screws, nuts and standoffs', note:'Seven bulk items cover the whole robot: no countersunk screws, no odd lengths. Quantities include spares. The servo-bag screws come free with the servos.', rows:[
   {item:'M3 × 20 pan-head screw', qty:19, buy:25, code:'', uses:'Hand gear pivots ×4, lift spacers ×3; cut to 16 (motor cradles ×4), 14 (jaws ×4), 12 (lift ears ×4)', tags:['bulk']},
-  {item:'M3 × 10 pan-head screw', qty:48, buy:60, code:'', uses:'ToF ×3, camera tower + pivot ×4, masts ×4, deck lugs ×4; cut to 8 (ToF ×10), 6 (×19: carrier, line sensor, XL4015, OLED / joystick), 4 (×4)', tags:['bulk']},
+  {item:'M3 × 10 pan-head screw', qty:46, buy:55, code:'', uses:'ToF ×3, camera tower + pivot ×4, masts ×4, deck lugs ×4, caster ×2, joystick posts ×4; cut to 8 (ToF ×10) and 6 (×15: dot board, line sensor, XL4015)', tags:['bulk']},
   {item:'M3 hex nut', qty:27, buy:40, code:'', uses:'Every nut trap in the base, deck and towers', tags:['bulk']},
   {item:'M3 nyloc nut', qty:15, buy:20, code:'', uses:'Everything that pivots: hand gears, jaws, lift ears', tags:['bulk']},
-  {item:'M2 × 8 self-tapping screw', qty:15, buy:30, code:'', uses:'Module clamps ×6 (the two M2 × 9 floor clamps take M2 × 8 too), servo tabs ×6, tilt horn + hand pinion ×3 (cut to 6, or use the servo-bag screws)', tags:['bulk']},
+  {item:'M2 × 8 self-tapping screw', qty:19, buy:30, code:'', uses:'Module clamps ×6, OLED posts ×4, servo tabs ×6; tilt horn + hand pinion ×3 (cut to 6, or use the servo-bag screws)', tags:['bulk']},
   {item:'M3 × 10 standoff, female-female', qty:4, buy:6, code:'', uses:'Dot board (carrier) above the deck', tags:[]},
   {item:'M3 × 15 standoff, female-female', qty:2, buy:4, code:'', uses:'Line sensor board under the deck', tags:[]},
-  {item:'M3 × 16 + M3 × 8 countersunk screw', qty:6, buy:6, code:'', uses:'Motor cradles ×4 (M3 × 16), caster ×2 (M3 × 8). Or cut pan heads from the bulk screws once the model uses counterbores', tags:['tmp']},
-  {item:'M3 × 6 standoff ×4, M2 × 6 standoff ×4, M2 × 4 ×4, M2 × 6 ×4', qty:16, buy:16, code:'', uses:'OLED (M2) and joystick (M3) mounts, until they sit on printed posts', tags:['tmp']},
  ]},
  {id:'print', title:'3D printing', note:'Printable set: chassis_optimized/*.stl (13) + optimus_gripper/*.stl (8). The camera case snaps shut: no screws.', rows:[
   {item:'PETG filament 1 kg', qty:1, buy:1, code:'', uses:'All 21 printed parts, with plenty left for reprints', tags:[]},
@@ -150,14 +150,13 @@ const GROUPS = [
 // The cut-down plan shown under the tables (model length → buy as)
 const CUTS = [
  ['M3 × 20', 'as is', '7 (hand gear pivots, lift spacers)'],
- ['M3 × 16', 'cut from M3 × 20', '4 (motor cradles: countersunk until the model update)'],
+ ['M3 × 16', 'cut from M3 × 20', '4 (motor cradles: heads sink in the floor counterbores)'],
  ['M3 × 14', 'cut from M3 × 20', '4 (jaw pivots)'],
  ['M3 × 12', 'cut from M3 × 20', '4 (lift ears)'],
- ['M3 × 10', 'as is', '15 (ToF, camera tower / pivot, masts, deck lugs)'],
- ['M3 × 8', 'cut from M3 × 10', '10 (ToF sensors; +2 countersunk caster screws)'],
- ['M3 × 6', 'cut from M3 × 10', '19 (carrier board, line sensor, XL4015 bosses, joystick)'],
- ['M3 × 4', 'cut from M3 × 10', '4 (joystick standoffs)'],
- ['M2 × 8 self-tapping', 'as is', '12 (module clamps incl. the two M2 × 9, servo tabs)'],
+ ['M3 × 10', 'as is', '21 (ToF, camera tower / pivot, masts, deck lugs, caster, joystick posts)'],
+ ['M3 × 8', 'cut from M3 × 10', '10 (ToF sensors)'],
+ ['M3 × 6', 'cut from M3 × 10', '15 (dot board standoffs, line sensor, XL4015 bosses)'],
+ ['M2 × 8 self-tapping', 'as is', '16 (module clamps, OLED posts, servo tabs)'],
  ['M2 × 6 self-tapping', 'servo bag, or cut M2 × 8', '3 (tilt horn, hand pinion)'],
 ];
 
