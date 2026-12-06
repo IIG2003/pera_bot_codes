@@ -85,6 +85,8 @@ def is_expected_fastener_mate(fastener_name: str, part_name: str) -> bool:
     ):
         return True
     # Optimus gripper: the servo tab screws cut their thread in the printed servo shelf
+    if 'servo tab screw' in fastener_name and part_name == 'optimus grip servo (MG90S)':
+        return True                       # through the servo's tab (tabs modelled without their holes, outside the body)
     if fastener_name.startswith('fastener [gripper]:') and part_name == 'optimus base' and 'servo tab screw' in fastener_name:
         return True
     # printed module clamps: screws cut their own thread in the floor's pilot hole

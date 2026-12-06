@@ -419,12 +419,16 @@ def make_top_bridge() -> m3d.Manifold:
 def grip_servo_body() -> m3d.Manifold:
     """Single MG90S/SG90 grip servo mounted ON TOP of the deck, body pointing OUTWARD (+y)
     so it clears the OV3660 camera, top bridge, AND 50 mm competition cube/cylinder!
+    Includes the real 2.5 mm thick mounting ears resting flush on the red servo shelf.
     """
     sv_y0 = Y_PIN - claw.SV_SHAFT
     sv_y1 = sv_y0 + claw.SV_L
     bot_z = Z_GEAR_Z0 + Z_GEAR_T + 1.8       # shaft face meets pinion top hub cleanly
-    return box(X_PIN - claw.SV_W / 2, X_PIN + claw.SV_W / 2, sv_y0, sv_y1,
+    body = box(X_PIN - claw.SV_W / 2, X_PIN + claw.SV_W / 2, sv_y0, sv_y1,
                bot_z, bot_z + claw.SV_H)
+    tabs = box(X_PIN - claw.SV_W / 2, X_PIN + claw.SV_W / 2, sv_y0 - 4.7, sv_y1 + 4.7,
+               Z_TOP_Z0 + 3.0, Z_TOP_Z0 + 5.5)
+    return union([body, tabs])
 
 
 def optimus_carriage_fasteners() -> list[tuple[str, m3d.Manifold]]:
@@ -448,12 +452,13 @@ def optimus_carriage_fasteners() -> list[tuple[str, m3d.Manifold]]:
         out.append((f'M3 nut (master {tag}, captive)', nut([X_MAS, s * Y_MAS, z_top - NUT['M3'][1] - 0.2], [0, 0, 1], 'M3')))
         out.append((f'M3×16 pivot bolt (idler {tag})', screw([X_IDL, s * Y_IDL, z_top], [0, 0, -1], 'M3', 16.0)))
         out.append((f'M3 nut (idler {tag}, captive)', nut([X_IDL, s * Y_IDL, z_bot + NUT['M3'][1] + 0.2], [0, 0, -1], 'M3')))
-    # 3. 2x M2x8 MG90S tab screws: heads on the 2.5 mm servo tabs that rest on the shelf
+    # 3. 2x M2x8 MG90S tab screws + M2 nuts seated flush under the 3 mm red shelf
     sv_y0 = Y_PIN - claw.SV_SHAFT - 0.25
     sv_y1 = sv_y0 + claw.SV_L + 0.5
     sv_tab_yc = 0.5 * (sv_y0 + sv_y1)
     for dy in (-claw.SV_TAB_HOLES / 2, claw.SV_TAB_HOLES / 2):
         out.append(('M2×8 servo tab screw', screw([X_PIN, sv_tab_yc + dy, Z_TOP_Z0 + 3.0 + 2.5], [0, 0, -1], 'M2', 8.0)))
+        out.append(('M2 nut (servo tab)', nut([X_PIN, sv_tab_yc + dy, Z_TOP_Z0], [0, 0, -1], 'M2')))
     out.append(('M2×6 pinion shaft screw', screw([X_PIN, Y_PIN, Z_GEAR_Z0], [0, 0, 1], 'M2', 6.0)))
     return out
 

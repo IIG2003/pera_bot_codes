@@ -32,6 +32,7 @@ import make_camera as cam
 import make_chassis as ch
 import make_claw as claw
 import make_optimus_gripper as og
+import make_option2_cam as opt2
 import make_optimized as opt
 import make_viewer as mv
 from fasteners import Kit
@@ -217,17 +218,86 @@ def build_parts():
             fasteners=[f'{label} × {n}' for label, n in sorted(counts.items())],
         )
 
+    # Keep Optimus Hand parts + tag side-arm & low-cam parts as 'optimus' only, and add Option 2 Center Backhoe + Top Cam!
+    center_cam_names = {'camera tower', 'camera pivot (topology optimized)', 'camera tilt servo (SG90)'}
     keep = lambda v: v is None or v == 'optimus' or (isinstance(v, list) and 'optimus' in v)
-    parts = [dict(p_, variant=None) for p_ in parts if keep(p_.get('variant'))]   # one build: Optimus Hand
+    filtered = []
+    for p_ in parts:
+        if not keep(p_.get('variant')):
+            continue
+        nm = p_['name'].lower()
+        is_opt1_only = (
+            p_.get('group') in ('tilt', 'link')
+            or p_['name'] in center_cam_names
+            or 'lift mast' in nm
+            or nm.startswith('mast ')
+            or 'lift servo' in nm
+            or 'lift spacer' in nm
+            or 'lift-ear' in nm
+            or 'lift ear' in nm
+            or nm == 'optimus base plate'
+            or nm.startswith('electronics deck')
+            or nm.startswith('screws: lift')
+            or nm.startswith('screws: camera')
+        )
+        filtered.append(dict(p_, variant='optimus' if is_opt1_only else None))
+
+    # Option 2: Dedicated Clean Electronics Deck + Center Backhoe Boom + Compact Wrist + Mars Rover Mast!
+    for L in LAYOUTS:
+        filtered.append(part('Option 2 electronics deck (clean Mars Rover)', opt2.make_option2_deck2(L), PRINTED,
+                             kind='printed', layout=L, ex=explode('electronics deck'), variant='option2'))
+    filtered.append(part('Option 2 backhoe pedestal (center)', opt2.make_backhoe_pedestal(), '#3f74c9', kind='printed',
+                         ex=(0, 0, 48), variant='option2'))
+    filtered.append(part('Option 2 fasteners (pedestal, mast & lift)', opt2.option2_static_fasteners(), STEEL,
+                         kind='fastener', ex=(0, 0, 52), variant='option2'))
+    filtered.append(part('Option 2 backhoe lift servo (MG90S)', opt2.backhoe_lift_servo(), '#2b303a', kind='bought',
+                         ex=(0, -18, 48), variant='option2'))
+    filtered.append(part('Option 2 backhoe boom lower (servo driven)', opt2.make_boom_link(servo=True), '#ff7a00', 'link2', upper=False, kind='printed',
+                         ex=(20, 0, 28), variant='option2'))
+    filtered.append(part('Option 2 backhoe lift horn (MG90S)', opt2.backhoe_lift_horn(), '#f1f5f9', 'link2', upper=False, kind='bought',
+                         ex=(20, -4, 28), variant='option2'))
+    filtered.append(part('Option 2 backhoe boom upper', opt2.make_boom_link(servo=False), '#ff7a00', 'link2', upper=True, kind='printed',
+                         ex=(20, 0, 42), variant='option2'))
+    filtered.append(part('Option 2 compact center wrist', opt2.make_center_wrist(), '#d63638', 'carriage', kind='printed',
+                         ex=explode('claw carriage'), variant='option2'))
+    filtered.append(part('Option 2 wrist M3 pivot bolts & nylocs', opt2.option2_wrist_fasteners(), STEEL, 'carriage',
+                         kind='fastener', ex=explode('claw carriage'), variant='option2'))
+    filtered.append(part('Option 2 pan base (Mars Rover neck)', opt2.make_pan_base(), '#ff7a00', kind='printed',
+                         ex=(0, 0, 56), variant='option2'))
+    filtered.append(part('Option 2 camera pan servo (SG90)', opt2.pan_servo_body(), SG90_COL, kind='bought',
+                         ex=(0, 0, 62), variant='option2'))
+    filtered.append(part('Option 2 pan-tilt yoke (rotating)', opt2.make_top_cam_arch().translate([-opt2.PAN_X, -opt2.PAN_Y, 0]),
+                         '#ff7a00', 'pan2', kind='printed', ex=(0, 0, 70), variant='option2'))
+    filtered.append(part('Option 2 camera tilt servo (SG90)', opt2.top_tilt_servo().translate([-opt2.PAN_X, -opt2.PAN_Y, 0]),
+                         SG90_COL, 'pan2', kind='bought', ex=(0, 0, 70), variant='option2'))
+    # audit: the parts the Option 2 model was missing (screws, pan horn)
+    filtered.append(part('Option 2 lift horn screws', opt2.option2_boom_fasteners(), STEEL, 'link2', upper=False,
+                         kind='fastener', ex=(20, -4, 28), variant='option2'))
+    filtered.append(part('Option 2 pan servo horn', opt2.pan_horn().translate([-opt2.PAN_X, -opt2.PAN_Y, 0]), '#f2f2f2',
+                         'pan2', kind='bought', ex=(0, 0, 70), variant='option2'))
+    filtered.append(part('Option 2 pan horn + tilt servo screws', opt2.pan_turning_fasteners().translate([-opt2.PAN_X, -opt2.PAN_Y, 0]),
+                         STEEL, 'pan2', kind='fastener', ex=(0, 0, 70), variant='option2'))
+    filtered.append(part('Option 2 pan servo ear screws', opt2.pan_servo_ear_screws(), STEEL, kind='fastener',
+                         ex=(0, 0, 62), variant='option2'))
+    filtered.append(part('Option 2 camera horn screws', ch.union([m for _, m in cam.tilt_fasteners()]), STEEL, 'tilt2',
+                         kind='fastener', ex=(10, 0, 78), variant='option2'))
+    for n, m, c in cam.tilt_parts():
+        filtered.append(part(f'Option 2 {n} (pan-tilt)', m, c, 'tilt2',
+                             kind='printed' if n in ('camera pocket', 'camera cover') else 'bought',
+                             ex=(10, 0, 78), variant='option2'))
+    parts = filtered
     return parts, bom
 
 
 def main():
     parts, bom = build_parts()
     geo = dict(
-        camAxis=[cam.AX, cam.AZ], lens=list(cam.LENS), lensY=cam.LENS_Y, hfov=cam.HFOV, aspect=cam.ASPECT,
+        camAxis=[cam.AX, cam.AZ], camAxis2=[opt2.AX2, opt2.AZ2], panAxis=[opt2.PAN_X, opt2.PAN_Y, opt2.PAN_Z],
+        lens=list(cam.LENS), lensY=cam.LENS_Y, hfov=cam.HFOV, aspect=cam.ASPECT,
         tiltFar=cam.TILT_FAR, tiltLine=cam.TILT_LINE, tiltMax=cam.TILT_MAX,
         piv=[claw.PIV_X, claw.PIV_Z], linkH=claw.LINK_H, linkL=claw.LINK_L, cOff=list(claw.C_OFF),
+        backhoe=dict(piv=[opt2.PIV2_X, opt2.PIV2_Z], linkH=opt2.LINK_H2, linkL=opt2.LINK_L2, cOff=list(opt2.C_OFF_2),
+                     thetaD=opt2.THETA2_D),
         linkY=claw.LINK_Y[0], hinge=list(claw.HINGE),
         thetaD=claw.THETA_D, thetaU=claw.THETA_U,
         fingerOpen=math.degrees(claw.FINGER_OPEN), fingerClosed=math.degrees(claw.FINGER_CLOSED),
@@ -242,9 +312,9 @@ def main():
     # Enhance the proven Three.js template from make_viewer.py with 3 tabs: Normal | Optimized | Optimus Gripper
     tpl = mv.TEMPLATE
     # 1. Add tab bar CSS + FEA badge CSS
-    tab_css = """  .tabs { display:grid; grid-template-columns:1fr 1fr 1fr; gap:4px; background:var(--bg); padding:3px;
-    border-radius:8px; border:1px solid var(--line); margin:8px 0 6px; }
-  .tab { font:inherit; font-size:11.5px; font-weight:600; padding:6px 4px; border-radius:6px; border:0;
+    tab_css = """  .tabs { display:grid; grid-template-columns:1fr 1fr; gap:4px; background:var(--bg); padding:3px;
+    border-radius:8px; border:1px solid var(--line); margin:6px 0 8px; }
+  .tab { font:inherit; font-size:12px; font-weight:600; padding:6px 6px; border-radius:6px; border:0;
     background:transparent; color:var(--muted); cursor:pointer; text-align:center; }
   .tab.active { background:var(--accent); color:#ffffff; }
   #feaCard { background:var(--bg); border:1px solid var(--line); border-radius:7px; padding:7px 9px;
@@ -266,6 +336,10 @@ def main():
     # page switcher (same pages as the circuit tools' bar) instead of the long text cards; the
     # build notes fold into a closed "About this build" drawer
     tab_html = """<nav id="pbnav" aria-label="PeraBots pages"></nav>
+  <div class="tabs" role="tablist">
+    <button class="tab" id="tabOptimus" data-variant="optimus" role="tab">Current Build</button>
+    <button class="tab active" id="tabOption2" data-variant="option2" role="tab">Option 2: Mars Rover</button>
+  </div>
   <div class="sub">Drag to orbit, scroll to zoom, right-drag to pan. Click a part to name it.</div>
   <details id="aboutBox"><summary>About this build</summary>
     <div id="feaCard"></div><div class="sub" id="layNote"></div></details>"""
@@ -294,15 +368,261 @@ def main():
 </script>
 </body>"""
     tpl = tpl.replace('</body>', nav_js, 1)
-    # top cover checkbox, next to the electronics toggle
+    # top cover + claw shadow + live camera POV checkboxes, plus Short lift (+14 mm) button
     lab = '<label><input type="checkbox" id="showBoards" checked> Electronics</label>'
     assert lab in tpl
     tpl = tpl.replace(lab, '<label><input type="checkbox" id="showCover" checked> Top cover</label>\n    ' + lab, 1)
+    vlab = '<label><input type="checkbox" id="showView" checked> Camera view on the floor</label>'
+    assert vlab in tpl
+    tpl = tpl.replace(
+        vlab,
+        vlab + '\n    <label><input type="checkbox" id="showShadow" checked> Claw shadow on floor (<span style="color:#ff3b3b">red = blocked</span>)</label>'
+        '\n    <label><input type="checkbox" id="showPip" checked> Live Camera POV (PiP)</label>',
+        1,
+    )
+    tpl = tpl.replace(
+        '<button data-lift="up">Raised</button><button data-lift="down">Lowered</button>',
+        '<button data-lift="up">Raised</button><button data-lift="short">Short (+14 mm)</button><button data-lift="down">Lowered</button>',
+        1,
+    )
+    tpl = tpl.replace(
+        "lift.value = b.dataset.lift === 'up' ? G.thetaU : G.thetaD; apply(); });",
+        "lift.value = b.dataset.lift === 'up' ? G.thetaU : b.dataset.lift === 'short' ? -30 : G.thetaD; apply(); });",
+        1,
+    )
+    tpl = tpl.replace(
+        'tilt.value = G.tiltLine; lift.value = G.thetaU; fing.value = G.fingerClosed;',
+        'tilt.value = G.tiltLine; lift.value = -30; fing.value = G.fingerClosed;',
+        1,
+    )
+    # PiP border overlay in bottom-right corner
+    tpl = tpl.replace(
+        '<div id="info">Camera at line-following tilt, claw raised</div>',
+        '<div id="info">Camera at line-following tilt, claw short lift</div>\n'
+        '<div id="pipBox" style="position:fixed;right:16px;bottom:16px;width:240px;height:180px;'
+        'border:2px solid #22aa55;border-radius:8px;pointer-events:none;box-shadow:0 4px 16px rgba(0,0,0,.45);">'
+        '<div id="pipLbl" style="position:absolute;top:4px;left:6px;font:600 11px/1.2 system-ui,sans-serif;'
+        'color:#fff;background:rgba(0,0,0,.62);padding:2px 6px;border-radius:4px;">ESP32-CAM POV (OV3660)</div></div>',
+        1,
+    )
 
-    # 2b. Wire Optimus geared 4-bar parallel kinematics into Three.js scene & apply()
+    # Add Camera Pan (-90..+90 deg) slider right below Camera tilt!
+    pan_html = """  <div class="row"><label>Camera tilt <span id="tiltV"></span></label>
+    <input id="tilt" type="range" min="0" max="85" step="0.5">
+    <div class="btns"><button data-tilt="far">Far (34°)</button><button data-tilt="line" id="lineBtn">Line</button><button data-tilt="0">Ahead (0°)</button></div>
+  </div>
+  <div class="row" id="panRow"><label>Camera pan (Mars Rover) <span id="panV">0°</span></label>
+    <input id="pan" type="range" min="-90" max="90" step="1" value="0">
+    <div class="btns"><button data-pan="90">Left (+90°)</button><button data-pan="0">Center (0°)</button><button data-pan="-90">Right (-90°)</button></div>
+  </div>"""
+    tpl = tpl.replace("""  <div class="row"><label>Camera tilt <span id="tiltV"></span></label>
+    <input id="tilt" type="range" min="0" max="85" step="0.5">
+    <div class="btns"><button data-tilt="far">Far (34°)</button><button data-tilt="line" id="lineBtn">Line</button><button data-tilt="0">Ahead (0°)</button></div>
+  </div>""", pan_html, 1)
+
+    # 2b. Wire Optimus geared 4-bar parallel kinematics + Option 2 Center Backhoe Boom + Pan-Tilt Camera + Floor Occlusion Shadow + Live Camera POV
     tpl = tpl.replace(
         'const tiltGs = [], fingers = [], links = [], meshes = [], printed = [], exps = [], items = [];',
-        'const tiltGs = [], fingers = [], optRots = [], optJaws = [], links = [], meshes = [], printed = [], exps = [], items = [];',
+        'const tiltGs = [], fingers = [], optRots = [], optJaws = [], links = [], links2 = [], meshes = [], printed = [], exps = [], items = [];\n'
+        'const panG = new THREE.Group(); if (G.panAxis) panG.position.set(G.panAxis[0], G.panAxis[1], 0); scene.add(panG);',
+        1,
+    )
+    tpl = tpl.replace(
+        """  } else if (p.group === 'link') {
+    const h = new THREE.Group(); h.position.set(G.piv[0], p.side * G.linkY, G.piv[1] + (p.upper ? G.linkH : 0)); h.add(m); ex.add(h); scene.add(ex);
+    links.push(h);""",
+        """  } else if (p.group === 'link') {
+    const h = new THREE.Group(); h.position.set(G.piv[0], p.side * G.linkY, G.piv[1] + (p.upper ? G.linkH : 0)); h.add(m); ex.add(h); scene.add(ex);
+    links.push(h);
+  } else if (p.group === 'link2') {
+    const h = new THREE.Group(); h.position.set(G.backhoe.piv[0], 0, G.backhoe.piv[1] + (p.upper ? G.backhoe.linkH : 0)); h.add(m); ex.add(h); scene.add(ex);
+    links2.push(h);""",
+        1,
+    )
+    tpl = tpl.replace(
+        'carriage.position.set(G.piv[0] + G.linkL * Math.cos(r) - G.cOff[0], 0, G.piv[1] + G.linkL * Math.sin(r) - G.cOff[1]);',
+        "const bh = (typeof variant !== 'undefined' && variant === 'option2' && G.backhoe) ? G.backhoe : { piv: G.piv, linkL: G.linkL, cOff: G.cOff };\n"
+        "  const rb = (bh === G.backhoe && bh.thetaD !== undefined) ? Math.max(r, bh.thetaD * Math.PI / 180) : r;   // Option 2 boom stops at -43 deg (ds_f screw)\n"
+        "  carriage.position.set(bh.piv[0] + bh.linkL * Math.cos(rb) - bh.cOff[0], 0, bh.piv[1] + bh.linkL * Math.sin(rb) - bh.cOff[1]);",
+        1,
+    )
+    tpl = tpl.replace(
+        'links.forEach(h => h.rotation.y = -r);',
+        'links.forEach(h => h.rotation.y = -r);\n  links2.forEach(h => h.rotation.y = -(G.backhoe && G.backhoe.thetaD !== undefined ? Math.max(r, G.backhoe.thetaD * Math.PI / 180) : r));',
+        1,
+    )
+    tpl = tpl.replace(
+        """  if (p.group === 'tilt') {
+    const t = new THREE.Group(); t.position.set(G.camAxis[0], 0, G.camAxis[1]); t.add(m); ex.add(t); scene.add(ex); tiltGs.push(t);""",
+        """  if (p.group === 'tilt') {
+    const t = new THREE.Group(); t.position.set(G.camAxis[0], 0, G.camAxis[1]); t.add(m); ex.add(t); scene.add(ex); tiltGs.push(t);
+  } else if (p.group === 'pan2') {
+    ex.add(m); panG.add(ex);
+  } else if (p.group === 'tilt2') {
+    const t = new THREE.Group(); t.position.set(G.camAxis2[0] - G.panAxis[0], -G.panAxis[1], G.camAxis2[1]); t.add(m); ex.add(t); panG.add(ex); tiltGs.push(t);""",
+        1,
+    )
+    tpl = tpl.replace(
+        'function rayDir(t, u, v) {\n  const th = Math.tan(G.hfov / 2), tv = th / G.aspect, x = 1, y = -u * th, z = v * tv;\n  const d = new THREE.Vector3(x * Math.cos(t) + z * Math.sin(t), y, -x * Math.sin(t) + z * Math.cos(t));\n  return d.normalize();\n}',
+        'const Z_AX = new THREE.Vector3(0, 0, 1);\nfunction rayDir(t, u, v, panRad = 0) {\n  const th = Math.tan(G.hfov / 2), tv = th / G.aspect, x = 1, y = -u * th, z = v * tv;\n  const d = new THREE.Vector3(x * Math.cos(t) + z * Math.sin(t), y, -x * Math.sin(t) + z * Math.cos(t));\n  if (panRad) d.applyAxisAngle(Z_AX, panRad);\n  return d.normalize();\n}',
+        1,
+    )
+    tpl = tpl.replace(
+        'const lens = new THREE.Vector3(G.camAxis[0] + LX * Math.cos(t) + LZ * Math.sin(t), G.lensY, G.camAxis[1] - LX * Math.sin(t) + LZ * Math.cos(t));',
+        "const isO2 = (typeof variant !== 'undefined' && variant === 'option2' && G.camAxis2);\n"
+        "  const ca = isO2 ? G.camAxis2 : G.camAxis;\n"
+        "  const panRad = (isO2 && $('pan')) ? (+$('pan').value * D) : 0;\n"
+        "  const lx0 = ca[0] + LX * Math.cos(t) + LZ * Math.sin(t), ly0 = G.lensY, lz0 = ca[1] - LX * Math.sin(t) + LZ * Math.cos(t);\n"
+        "  const dxp = isO2 ? (lx0 - G.panAxis[0]) : 0, dyp = isO2 ? (ly0 - G.panAxis[1]) : 0;\n"
+        "  const lens = isO2 ? new THREE.Vector3(G.panAxis[0] + dxp * Math.cos(panRad) - dyp * Math.sin(panRad), G.panAxis[1] + dxp * Math.sin(panRad) + dyp * Math.cos(panRad), lz0)\n"
+        "                    : new THREE.Vector3(lx0, ly0, lz0);",
+        1,
+    )
+    tpl = tpl.replace(
+        'const d = rayDir(t, u, v), hz = Math.hypot(d.x, d.y);',
+        'const d = rayDir(t, u, v, panRad), hz = Math.hypot(d.x, d.y);',
+        1,
+    )
+    # Inject real-time red claw-occlusion shadow projection onto the green floor FOV patch
+    old_uv_end = """  for (const c of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]]) {
+    viewG.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([lens, hit(c)]),
+      new THREE.LineBasicMaterial({ color: 0x22aa55, transparent: true, opacity: c[0] === 0 ? 0.9 : 0.4 })));
+  }
+}"""
+    new_uv_end = """  for (const c of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]]) {
+    viewG.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([lens, hit(c)]),
+      new THREE.LineBasicMaterial({ color: 0x22aa55, transparent: true, opacity: c[0] === 0 ? 0.9 : 0.4 })));
+  }
+  window._occPct = 0;
+  window._camPose = { lens: lens.clone(), look: rayDir(t, 0, 0, panRad) };
+  if ($('showShadow') && $('showShadow').checked && items.length) {
+    scene.updateMatrixWorld(true);
+    const occBoxes = [];
+    for (const { p, ex } of items) {
+      if (!ex.visible) continue;
+      if (p.group === 'tilt' || p.group === 'tilt2' || p.group === 'pan2' || p.kind === 'fastener') continue;
+      const nm = (p.name || '').toLowerCase();
+      if (nm.includes('cam') || nm.includes('top tilt') || nm.includes('pan')) continue;
+      ex.traverse(o => {
+        if (o.isMesh && o.visible && o.geometry) {
+          if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+          occBoxes.push({ inv: o.matrixWorld.clone().invert(), box: o.geometry.boundingBox });
+        }
+      });
+    }
+    const wRay = new THREE.Ray(), lRay = new THREE.Ray(), hitV = new THREE.Vector3();
+    const nu = 18, nv = 12;
+    const verts = [];
+    let blocked = 0, total = 0;
+    for (let i = 0; i < nu; i++) {
+      const u0 = -1 + 2 * i / nu, u1 = -1 + 2 * (i + 1) / nu, um = 0.5 * (u0 + u1);
+      for (let j = 0; j < nv; j++) {
+        const v0 = -1 + 2 * j / nv, v1 = -1 + 2 * (j + 1) / nv, vm = 0.5 * (v0 + v1);
+        const d = rayDir(t, um, vm, panRad);
+        const fPt = hit([um, vm]);
+        const fDist = lens.distanceTo(fPt);
+        total++;
+        wRay.set(lens, d);
+        let hitAny = false;
+        for (let k = 0; k < occBoxes.length; k++) {
+          lRay.copy(wRay).applyMatrix4(occBoxes[k].inv);
+          if (lRay.intersectBox(occBoxes[k].box, hitV)) {
+            const dist = hitV.distanceTo(lRay.origin);
+            if (dist >= 14 && dist <= fDist - 1) { hitAny = true; break; }
+          }
+        }
+        if (hitAny) {
+          blocked++;
+          const p00 = hit([u0, v0]), p10 = hit([u1, v0]), p11 = hit([u1, v1]), p01 = hit([u0, v1]);
+          verts.push(
+            p00.x, p00.y, 0.75, p10.x, p10.y, 0.75, p11.x, p11.y, 0.75,
+            p00.x, p00.y, 0.75, p11.x, p11.y, 0.75, p01.x, p01.y, 0.75
+          );
+        }
+      }
+    }
+    window._occPct = total ? Math.round(100 * blocked / total) : 0;
+    if (verts.length) {
+      const sg = new THREE.BufferGeometry();
+      sg.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+      const sm = new THREE.MeshBasicMaterial({ color: 0xff2828, transparent: true, opacity: 0.58, side: THREE.DoubleSide, depthWrite: false });
+      viewG.add(new THREE.Mesh(sg, sm));
+    }
+  }
+}"""
+    assert old_uv_end in tpl, 'Could not find updateView end in make_viewer.py TEMPLATE'
+    tpl = tpl.replace(old_uv_end, new_uv_end, 1)
+    # Show blocked % in #info and wire showShadow/showPip checkboxes + PiP camera render
+    tpl = tpl.replace(
+        "$('info').textContent = 'Camera at ' + mode + ', claw ' + (th > 40 ? 'raised' : th < -40 ? 'lowered' : 'moving');",
+        "$('info').textContent = 'Camera at ' + mode + ', claw ' + (th > 40 ? 'raised' : th < -40 ? 'lowered' : th <= -25 ? 'short lift' : 'moving')"
+        " + ($('showShadow') && $('showShadow').checked ? '  ·  ' + (window._occPct || 0) + '% floor view blocked by claw/chassis' : '');",
+        1,
+    )
+    tpl = tpl.replace(
+        'tiltGs.forEach(g => g.rotation.y = t * D);',
+        "tiltGs.forEach(g => g.rotation.y = t * D);\n"
+        "  const pv = $('pan') ? +$('pan').value : 0;\n"
+        "  panG.rotation.z = pv * D;\n"
+        "  if ($('panV')) $('panV').textContent = (pv > 0 ? '+' : '') + pv + '°';",
+        1,
+    )
+    tpl = tpl.replace(
+        "[tilt, lift, fing, expl].forEach(e => e.addEventListener('input', apply));",
+        "let _rafApply = 0;\nconst schedApply = () => { if (!_rafApply) _rafApply = requestAnimationFrame(() => { _rafApply = 0; apply(); }); };\n"
+        "[tilt, $('pan'), lift, fing, expl].filter(Boolean).forEach(e => e.addEventListener('input', schedApply));\n"
+        "document.querySelectorAll('[data-pan]').forEach(b => b.onclick = () => { $('pan').value = +b.dataset.pan; apply(); });\n"
+        "// Keyboard teleop controls: Arrows = Pan/Tilt camera, W/S = Lift arm, A/D = Open/Close jaws, C = Center\n"
+        "addEventListener('keydown', e => {\n"
+        "  if (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;\n"
+        "  const clamp = (el, d) => { el.value = Math.max(+el.min, Math.min(+el.max, +el.value + d)); };\n"
+        "  let used = true;\n"
+        "  if (e.key === 'ArrowLeft' && $('pan')) clamp($('pan'), +5);\n"
+        "  else if (e.key === 'ArrowRight' && $('pan')) clamp($('pan'), -5);\n"
+        "  else if (e.key === 'ArrowUp') clamp(tilt, -3);\n"
+        "  else if (e.key === 'ArrowDown') clamp(tilt, +3);\n"
+        "  else if (e.key === 'w' || e.key === 'W') clamp(lift, +4);\n"
+        "  else if (e.key === 's' || e.key === 'S') clamp(lift, -4);\n"
+        "  else if (e.key === 'a' || e.key === 'A') clamp(fing, +4);\n"
+        "  else if (e.key === 'd' || e.key === 'D') clamp(fing, -4);\n"
+        "  else if (e.key === 'c' || e.key === 'C') { if ($('pan')) $('pan').value = 0; tilt.value = G.tiltLine; }\n"
+        "  else used = false;\n"
+        "  if (used) { e.preventDefault(); schedApply(); }\n"
+        "});",
+        1,
+    )
+    tpl = tpl.replace(
+        "$('showView').onchange = apply;",
+        "$('showView').onchange = apply;\n$('showShadow').onchange = apply;\n$('showPip').onchange = () => { $('pipBox').style.display = $('showPip').checked ? 'block' : 'none'; };",
+        1,
+    )
+    tpl = tpl.replace(
+        '(function loop() { requestAnimationFrame(loop); controls.update(); renderer.render(scene, camera); })();',
+        """const pipCam = new THREE.PerspectiveCamera(2 * Math.atan(Math.tan(G.hfov / 2) / G.aspect) * 180 / Math.PI, G.aspect, 12, 3000);
+pipCam.up.set(0, 0, 1);
+(function loop() {
+  requestAnimationFrame(loop);
+  controls.update();
+  const w = innerWidth, h = innerHeight;
+  renderer.setScissorTest(false);
+  renderer.setViewport(0, 0, w, h);
+  renderer.render(scene, camera);
+  if ($('showPip') && $('showPip').checked && window._camPose) {
+    const pw = 240, ph = 180, pad = 16;
+    const { lens, look } = window._camPose;
+    pipCam.position.copy(lens).addScaledVector(look, 10);
+    pipCam.lookAt(lens.clone().addScaledVector(look, 300));
+    const prevVis = viewG.visible, prevLim = limitBox.visible, prevRul = ruler.visible;
+    viewG.visible = false; limitBox.visible = false; ruler.visible = false;
+    renderer.setScissorTest(true);
+    renderer.setScissor(w - pw - pad, pad, pw, ph);
+    renderer.setViewport(w - pw - pad, pad, pw, ph);
+    renderer.clearDepth();
+    renderer.render(scene, pipCam);
+    renderer.setScissorTest(false);
+    viewG.visible = prevVis; limitBox.visible = prevLim; ruler.visible = prevRul;
+  }
+})();""",
         1,
     )
     tpl = tpl.replace(
@@ -364,8 +684,15 @@ function vis() {
   const list = (t, a) => '<b>' + t + '</b><ul>' + a.map(x => '<li>' + x + '</li>').join('') + '</ul>';
   $('bom').innerHTML = list('Printed', b.printed) + list('Bought', b.electronics) + list('Screws, nuts, standoffs, ties', b.fasteners);
 }"""
-    new_vis = """let hw = false, variant = 'optimus';
+    new_vis = """let hw = false, variant = 'option2';
 function renderFeaCard(L) {
+  if (variant === 'option2') {
+    $('feaCard').innerHTML =
+      '<b>Option 2: Mars Rover — Center Backhoe Arm + Single-Column Mast</b><br>' +
+      'Single-column Mastcam-Z neck at (40, 0, 126) mm (zero goalpost legs!)<br>' +
+      'Center double-shear backhoe boom (no ±63 mm side arms) · <b>0 collisions</b>';
+    return;
+  }
   if (variant === 'optimus') {
     $('feaCard').innerHTML =
       '<b>Optimus Geared 4-Bar Parallel Hand</b><br>' +
@@ -406,7 +733,7 @@ function vis() {
     if (p.kind === 'elec') v = v && showE;
     if (p.kind === 'fastener') v = v && showS;
     if (p.name === 'top cover' || p.name === 'screws: top cover') v = v && $('showCover').checked && !hw;
-    if (hw && (p.group === 'carriage' || p.group === 'finger' || p.group === 'link' || p.group === 'opt_rot' || p.group === 'opt_jaw')) v = false;
+    if (hw && (p.group === 'carriage' || p.group === 'finger' || p.group === 'link' || p.group === 'link2' || p.group === 'opt_rot' || p.group === 'opt_jaw')) v = false;
     ex.visible = v;
   }
   const b = BOM[L];
@@ -421,6 +748,7 @@ document.querySelectorAll('.tab').forEach(btn => btn.onclick = () => {
   variant = btn.dataset.variant;
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b === btn));
   vis();
+  apply();
 });"""
     assert old_vis in tpl, 'Could not find vis() block in make_viewer.py TEMPLATE'
     tpl = tpl.replace(old_vis, new_vis, 1)
