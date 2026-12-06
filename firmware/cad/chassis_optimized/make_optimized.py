@@ -215,9 +215,16 @@ def make_base_opt(layout='A'):
     for s in (1, -1):
         y0s, y1s = sorted((s * 20.0, s * 32.0))
         keep.append(box(-11.0, 3.0, y0s, y1s, z0 - 1, z1 + 1))
-    # 6. Layout A floor electronics & battery rails
-    if layout == 'A':
-        for name, maker, x0m, y0m, zm, rot in lay.ITEMS['A']:
+    # 5b. Solid floor round every module-clamp screw (self-tapping into a pilot hole needs material)
+    for _, _, sc in lay.clamps(layout):
+        for x, y, _, _, lvl in sc:
+            if lvl == 'floor':
+                keep.append(box(x - 4.5, x + 4.5, y - 4.5, y + 4.5, z0 - 1, z1 + 1))
+    for x, y in lay.xl_holes(layout):                  # XL4015 bosses stand on solid floor
+        keep.append(box(x - 5.0, x + 5.0, y - 5.0, y + 5.0, z0 - 1, z1 + 1))
+    # 6. Floor electronics & battery rails (layouts A and C)
+    if layout in ('A', 'C'):                 # layouts with electronics on the floor
+        for name, maker, x0m, y0m, zm, rot in lay.ITEMS[layout]:
             if zm != 'floor':
                 continue
             res = maker()
@@ -390,9 +397,9 @@ def optimized_printed_parts(layout='A'):
 
 def export_all_stls():
     """Export the complete standalone set of optimized STLs into chassis_optimized/."""
-    print(f'Exporting topology-optimized STLs to {OUT}/ (original chassis/ STLs untouched)...')
+    print(f'Exporting the printable set (optimized chassis, layout C) to {OUT}/; Optimus gripper parts: optimus_gripper/')
     summary = []
-    for L in ('A', 'B'):
+    for L in ('C',):                          # the one electronics layout
         b_opt, b_orig = make_base_opt(L), ch.make_base(L)
         d_opt, d_orig = make_deck2_opt(L), ch.make_deck2(L)
         for name, m_opt, m_orig in ((f'base_{L}', b_opt, b_orig), (f'electronics_deck_{L}', d_opt, d_orig)):
@@ -405,9 +412,6 @@ def export_all_stls():
     shared = [
         ('motor_cradle', ch.make_cradle(), ch.make_cradle(), False),
         ('caster', ch.make_caster(), ch.make_caster(), True),
-        ('claw_carriage', make_carriage_opt(), claw.make_carriage(), True),
-        ('claw_finger_left', make_finger_opt(1), claw.make_finger(1), False),
-        ('claw_finger_right', make_finger_opt(-1), claw.make_finger(-1), False),
         ('lift_link', make_link_opt(False).rotate([90, 0, 0]), claw.make_link(False).rotate([90, 0, 0]), False),
         ('lift_link_servo', make_link_opt(True).rotate([90, 0, 0]), claw.make_link(True).rotate([90, 0, 0]), False),
         ('lift_mast_left', make_mast_opt(1).rotate([-90, 0, 0]), claw.make_mast(1).rotate([-90, 0, 0]), False),

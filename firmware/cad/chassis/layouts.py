@@ -1,10 +1,8 @@
-"""Electronics layouts: where each bought module sits, and the holes it needs.
+"""Electronics layout of the robot: where each bought module sits, and the holes it needs.
 
-Two layouts to choose from (the 3D viewer switches between them):
-  A  low centre of gravity: battery, BMS, buck converters and motor driver
-     inside the base; STM32, I/O expander and IMU on the deck.
-  B  everything on the deck: easy to reach and rewire, base holds only the
-     motors and wiring. Centre of gravity about 25 mm higher.
+One layout: the 7 x 9 cm dot-board controller on the deck (built hole for hole from
+firmware/tools/circuit/board_dot.json); TB6612, one XL4015 CC/CV, the BMS and the battery
+in the base; MPU-6050, OLED, joystick on the deck; KY-016 status LED plugged into the dot board.
 
 Module sizes are the usual ones for the parts in docs/BILL_OF_MATERIALS.md
 (low-cost version). The STM32H743 board is the DevEBox STM32H7XX-M:
@@ -13,7 +11,7 @@ the hole and part positions here are scaled from its photo (+-1 mm), so measure
 your board and correct STM32_HOLES if they differ.
 
 Modules without mounting holes (buck, motor driver, BMS, IMU, expander) are
-held with double-sided foam tape. The battery holder uses 2 cable ties.
+held with double-sided foam tape. The battery holder needs no ties: it retains its cells itself.
 Robot frame as in make_chassis.py: x forward, y left, z up, mm.
 """
 import math
@@ -97,6 +95,37 @@ def tb6612_model():        # TB6612FNG breakout, 20.3 x 20.3 mm, pins up
                   [(1.27, 1.27, 8, 'x'), (1.27, 19.03, 8, 'x')])
 
 
+def xl4015_model():        # Tronic.lk MD0788: XL4015 5A CC/CV buck (red), 52 x 26.5 x 14 mm, 4 x M3 corner holes
+    """XL4015 CC/CV step-down, modelled from the seller photo (red board).
+    IN: 2-pin blue screw terminal (5.08 mm) at one corner + 470 uF / 35 V cap; OUT: terminal at the diagonally
+    opposite corner + 470 uF / 35 V cap. Copper toroid inductor in the middle, CV + CC trimmers (3296) beside the
+    input cap, XL4015 (TO-263) and Schottky diode under the toroid. 4 corner holes (measure yours)."""
+    L, W, t = 52.0, 26.5, 1.6
+    out = {'pcb_red': box(0, L, 0, W, 0, t) - union([cyl(x, y, -1, t + 1, 1.6, 16) for x, y in XL_HOLES])}
+    def terminal(x0, y0, opening):                          # 10.2 x 7.5 x 10 mm, 2 screws on top, wire entry
+        body = box(x0, x0 + 10.2, y0, y0 + 7.5, t, t + 10.0)
+        mouths = union([box(x0 + 1.0 + k * 5.08, x0 + 4.0 + k * 5.08, y0 - 1 if opening < 0 else y0 + 5.5,
+                            y0 + 2.0 if opening < 0 else y0 + 8.5, t + 1.5, t + 5.0) for k in range(2)])
+        screws = union([cyl(x0 + 2.55 + k * 5.08, y0 + 3.75, t + 9.0, t + 10.1, 1.5, 16) for k in range(2)])
+        return body - mouths - screws, union([cyl(x0 + 2.55 + k * 5.08, y0 + 3.75, t + 9.0, t + 9.6, 1.4, 16) for k in range(2)])
+    tin, sin = terminal(5.6, 18.5, +1)                      # input: wires enter from the long edge
+    tout, sout = terminal(36.0, 0.5, -1)                    # output: diagonally opposite corner
+    out['terminal'] = union([tin, tout])
+    out['metal'] = union([sin, sout])
+    out['cap_grey'] = union([cyl(9.5, 9.0, t, t + 10.5, 4.0, 28), cyl(44.0, 18.0, t, t + 10.5, 4.0, 28)])   # 470 uF 35 V
+    out['metal'] = union([out['metal'], cyl(9.5, 9.0, t + 10.5, t + 10.6, 3.4, 28), cyl(44.0, 18.0, t + 10.5, t + 10.6, 3.4, 28)])
+    out['copper'] = cyl(29.0, 18.6, t, t + 7.0, 7.0, 40) - cyl(29.0, 18.6, t - 1, t + 8, 3.0, 24)          # toroid
+    out['pot_blue'] = union([box(x, x + 4.8, 1.5, 11.0, t, t + 10.0) for x in (15.0, 20.2)])               # CV / CC
+    out['chips'] = union([box(26.0, 35.5, 1.5, 9.0, t, t + 4.5),            # XL4015 (TO-263)
+                          box(37.5, 42.5, 10.0, 13.5, t, t + 2.3),          # Schottky diode
+                          box(12.5, 14.5, 14.0, 15.2, t, t + 0.8)])        # LEDs / small parts
+    return out, (L, W)
+
+
+XL_HOLES = [(2.5, 2.5), (49.5, 2.5), (2.5, 24.0), (49.5, 24.0)]   # measure yours: corner holes, M3
+XL_BOSS_H = 8.0                    # printed bosses lift it over the right encoder board + its wires (up to FLOOR + 7.1)
+
+
 def pcf_model():           # PCF8574 I/O expander, 41 x 20 mm
     return module(41, 20, 'pcb_blue', [('chips', (11, 31, 6.7, 13.3, 4.5))],
                   [(1.27, 3.8, 5, 'y'), (39.7, 3.8, 5, 'y')])
@@ -106,263 +135,304 @@ def mpu_model():           # MPU-6050 GY-521, 21 x 16 mm
     return module(21, 16, 'pcb_blue', [('chips', (8.5, 12.5, 7, 11, 1.0))], [(1.6, 1.27, 8, 'x')])
 
 
-def bms_model():           # 2S BMS
-    return module(40, 16, 'pcb_green', [('chips', (5, 11, 5, 11, 1.2)), ('chips', (16, 34, 4, 12, 1.0))])
+def bms_model():           # Tronic.lk MD0909: Li-ion 2S 20A BMS with balanced charging (green, ~48 x 20 mm)
+    """MD0909 2S 20A balanced BMS, laid out from the seller photo. No header pins: wires solder to its pads.
+    Pads: 8.4V = B+ (top left), 0V = B- (bottom left), 4.2V = BM (right edge), P- / P+ (charge / discharge, right).
+    Leads: B+ red and B- black leave the left end towards the cells; BM yellow, P- blue and P+ red leave the
+    bottom edge (towards the power switch / bucks), away from the TB6612."""
+    L, W, t = BMS_SIZE
+    out = {'bms_pcb': box(0, L, 0, W, 0, t)}
+    chips = [box(x, x + 9.0, y, y + 7.0, t, t + 2.3) for x in (9.5, 19.5) for y in (2.0, 10.5)]   # 4 x DPAK MOSFET
+    chips += [box(31.0, 35.0, 6.0, 12.0, t, t + 1.0)]                                          # protection IC + parts
+    chips += [box(x, x + 6.3, 15.8, 18.6, t, t + 0.6) for x in (6.0, 37.0)]                   # 2 x "430" balance R (2512)
+    out['chips'] = union(chips)
+    out['pad'] = union([box(x0, x1, y0, y1, t, t + 0.08) for x0, x1, y0, y1 in BMS_PADS.values()])
+    leads = {}
+    for name, (x0, x1, y0, y1) in BMS_PADS.items():
+        yc, xc = (y0 + y1) / 2, (x0 + x1) / 2
+        key = {'B+': 'lead_red', 'B-': 'lead_black', 'BM': 'lead_yellow', 'P-': 'lead_blue', 'P+': 'lead_red'}[name]
+        if name in ('B+', 'B-'):
+            m = box(-6.0, xc, yc - 0.9, yc + 0.9, t + 0.08, t + 1.9)
+        else:
+            dx = {'BM': 0.0, 'P-': 1.0, 'P+': -1.0}[name]           # P- / P+ leads side by side, P- over the P+ pad
+            m = box(xc + dx - 0.8, xc + dx + 0.8, -6.0, yc, t + 0.08 + (0.0 if name == 'BM' else 1.9),
+                    t + 1.9 + (0.0 if name == 'BM' else 1.9))
+        leads.setdefault(key, []).append(m)
+    out.update({k: union(v) for k, v in leads.items()})
+    return out, (L, W)
+
+
+BMS_SIZE = (48.0, 20.0, 1.6)
+BMS_PADS = {'B+': (0.6, 4.4, 14.6, 18.4), 'B-': (0.6, 4.4, 1.6, 5.4),          # 8.4V / 0V
+            'BM': (44.0, 47.4, 8.3, 11.7),                                       # 4.2V
+            'P-': (38.6, 42.0, 11.6, 15.0), 'P+': (38.6, 42.0, 5.0, 8.4)}         # charge / discharge (- / +)
 
 
 def button_model():
     return {'chips': box(0, 12, 0, 12, 0, 3.5), 'cap': cyl(6, 6, 3.5, 7.5, 3.5, 24)}, (12, 12)
 
 
+def oled_model():         # 0.96" SSD1306 128x64 I2C module (DM0025), 27 x 27 mm, 4 x M2 holes
+    L, W, t = 27.0, 27.0, 1.2
+    holes = union([cyl(x, y, -1, t + 1, 1.1) for x, y in OLED_HOLES])
+    out = {'pcb_blue': box(0, L, 0, W, 0, t) - holes}
+    out['glass'] = box(0.15, 26.85, 4.0, 22.9, t, t + 1.4)                       # panel, header edge = +y (top)
+    out['oled_blue'] = box(2.6, 24.4, 8.0, 16.2, t + 1.4, t + 1.45)              # rows 16-63 (blue)
+    out['oled_yellow'] = box(2.6, 24.4, 16.2, 18.9, t + 1.4, t + 1.45)           # rows 0-15 (yellow band, top)
+    b, p = header_pins(13.5 - 1.5 * PITCH, 25.4, 4, 'x', z=t)                    # VCC GND SCL SDA
+    out['headers'], out['pins'] = b, p
+    return out, (L, W)
+
+
+OLED_HOLES = [(2.0, 2.0), (25.0, 2.0), (2.0, 25.0), (25.0, 25.0)]
+
+
+def joystick_model():     # MD1073 5-way joystick + SET / RST, 45 x 26 mm, 4 x M3 holes, 8-pin right-angle header
+    L, W, t = 45.0, 26.0, 1.6
+    holes = union([cyl(x, y, -1, t + 1, 1.6) for x, y in JOY_HOLES])
+    out = {'pcb_blue': box(0, L, 0, W, 0, t) - holes}
+    ys = [W / 2 + (k - 3.5) * PITCH for k in range(8)]                          # COM UP DWN LFT RHT MID SET RST
+    out['headers'] = box(0.2, 2.7, ys[0] - 1.27, ys[-1] + 1.27, t, t + 2.5)
+    out['pins'] = union([box(-6.0, 2.7, y - PIN / 2, y + PIN / 2, t + 0.95, t + 1.59) for y in ys])   # bent out sideways
+    out['chips'] = union([box(16.0, 26.0, 8.0, 18.0, t, t + 5.0),               # 5-way switch body
+                          box(33.0, 39.0, 3.0, 9.0, t, t + 3.5), box(33.0, 39.0, 17.0, 23.0, t, t + 3.5)])   # SET, RST
+    out['holder'] = cyl(21.0, 13.0, t + 5.0, t + 12.0, 3.0, 24)                  # knob
+    out['cap'] = cyl(36.0, 6.0, t + 3.5, t + 5.0, 1.8, 16)
+    out['led_green'] = cyl(36.0, 20.0, t + 3.5, t + 5.0, 1.8, 16)
+    return out, (L, W)
+
+
+JOY_HOLES = [(6.5, 3.0), (42.0, 3.0), (6.5, 23.0), (42.0, 23.0)]   # measure yours: the header sits at the left edge
+UI_STANDOFF = 6.0                  # OLED / joystick sit on 6 mm standoffs on the deck
+
+
+def ky016_model():         # KY-016 RGB LED module (Tronic.lk MD0596), 19 x 15 mm, 4 pins out of the short edge
+    """KY-016: black PCB, 5 mm RGB LED (common cathode), 3 x 150 ohm, 4 pins sticking out of one short edge (in plane).
+    Pins: R G B - (cable to JLED on the dot board)."""
+    L, W, t = 19.0, 15.0, 1.6
+    out = {'pcb_black': box(0, L, 0, W, 0, t)}
+    out['led_rgb'] = union([cyl(11.0, 6.5, t, t + 1.0, 2.9, 28), cyl(11.0, 6.5, t + 1.0, t + 6.4, 2.5, 28),
+                            M.sphere(2.5, 28).translate([11.0, 6.5, t + 6.4])])
+    out['chips'] = union([box(4.0, 6.0, y, y + 1.2, t, t + 0.6) for y in (2.0, 4.5, 7.0)])    # resistors
+    ys = [6.0 + (k - 1.5) * PITCH for k in range(4)]
+    out['headers'] = box(0.0, 2.5, ys[0] - 1.27, ys[-1] + 1.27, t, t + 2.5)                       # on top of the board
+    out['pins'] = union([box(-6.0, 2.5, y - PIN / 2, y + PIN / 2, t + 1.25 - PIN / 2, t + 1.25 + PIN / 2) for y in ys])
+    return out, (L, W)
+
+
 def led_model(col):
     return {col: cyl(2.5, 2.5, 0, 8.6, 2.5, 24)}, (5, 5)
 
 
-# ------------------------------------------------------------------ carrier PCB (pcb/perabots-carrier, pcb/view_pcb_3d.py)
-# 76 x 78 mm, 3 x 0.6 mm pressed (1.8 mm). Local frame: u along 76 mm (robot x, u = 76 is the front edge),
-# v along 78 mm (robot y), z up, z = 0 at the underside of the carrier.
-# TOP:    DevEBox STM32H743 on J2 / J3 (2 x 22 female), MPU-6050 on J4, sensor, motor, UI and servo connectors.
-# BOTTOM: TB6612FNG (U2) and 2 x MP1584 (U3 5 V logic, U4 5 V servos) soldered upside down on short pin headers.
-# On the robot the ESP32-CAM stays in the tilting camera pocket (its ribbon cable is too short to reach a board on
-# the deck), so the carrier carries J5, a 4-pin JST-XH lead to it, plus the 470 uF reservoir C1 next to J5.
-CARRIER_SIZE = (76.0, 78.0)
-CARRIER_T = 1.8
-CARRIER_HOLES = [(4.0, 4.0), (72.0, 4.0), (4.0, 74.0), (72.0, 74.0)]
-CARRIER_STANDOFF = 10.0            # M3 x 10 mm hex standoffs (bottom modules hang down at most 8.1 mm)
+# ------------------------------------------------------------------ carrier: 7 x 9 cm dot board
+# The controller board is hand-built on a 7 x 9 cm double-sided prototype board (24 x 30 holes, 2.54 mm).
+# Its exact design (every socket, header pin, tinned rail, solder bridge and jumper, by hole) comes from
+# firmware/tools/circuit/board_dot.json, exported from the layout page tools/circuit/perfboard.html
+# (node firmware/tools/circuit/export_board.js), so the robot model and the build sheet are the same board.
+#
+# Local frame: u along the 70 mm side (robot x, u = 0 at the rear), v along the 90 mm side (robot y),
+# z up, z = 0 at the underside. Seen from above the board looks exactly like the page's top view,
+# rotated: page column A is the rear edge, page row 1 is the robot's left edge.
+import json as _json
+from pathlib import Path as _Path
+
+_BOARD_JSON = _Path(__file__).resolve().parent.parent / 'firmware' / 'tools' / 'circuit' / 'board_dot.json'
+DOT = _json.loads(_BOARD_JSON.read_text())
+_B = DOT['board']
+CARRIER_SIZE = (float(_B['w_mm']), float(_B['h_mm']))       # 70 x 90
+CARRIER_T = 1.6
+CARRIER_HOLES = [(3.0, 3.0), (_B['w_mm'] - 3.0, 3.0), (3.0, _B['h_mm'] - 3.0), (_B['w_mm'] - 3.0, _B['h_mm'] - 3.0)]
+CARRIER_STANDOFF = 10.0            # M3 x 10 mm: only solder joints and jumper wires underneath
 FEMALE_H = 8.5                     # 2.54 mm female header height
-STM_U = 28.0                       # STM32 centre line (u); J2 / J3 at STM_U -/+ 17.65
-STM_V0 = 39.0 - 34.0               # STM32 68 mm board starts here (v)
-J_U = {'J2': STM_U - 17.65, 'J3': STM_U + 17.65}
-J_OUT = {'J2': -1, 'J3': 1}        # odd pins on the outer row
+_LET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 
-# DevEBox STM32H7XX-M header pin-out (pins 1..44), same as tools/circuit/index.html
-J2_PINS = ['+5V', '+5V', '3V3', '3V3', 'GND', 'GND', 'PD9', 'PD8', 'PD11', 'PD10', 'PD13', 'PD12', 'PD15', 'PD14', 'PC7', 'PC6',
-           'PC9', 'PC8', 'PA9', 'PA8', 'PA11', 'PA10', 'PA15', 'PA12', 'PC11', 'PC10', 'PD0', 'PC12', 'PD2', 'PD1', 'PD4', 'PD3',
-           'PD6', 'PD5', 'PB3', 'PD7', 'PB5', 'PB4', 'PB7', 'PB6', 'PB9', 'PB8', 'PE1', 'PE0']
-J3_PINS = ['3V3', '3V3', 'GND', 'GND', 'VDDA', 'VREF+', 'PB15', 'PB14', 'PB13', 'PB12', 'PB11', 'PB10', 'PE15', 'PE14', 'PE13',
-           'PE12', 'PE11', 'PE10', 'PE9', 'PE8', 'PE7', 'PB2', 'PB1', 'PB0', 'PC5', 'PC4', 'PA7', 'PA6', 'PA5', 'PA4', 'PA3', 'PA2',
-           'PA1', 'PA0', 'PC3', 'PC2', 'PC1', 'PC0', 'PC13', 'PE6', 'PE5', 'PE4', 'PE3', 'PE2']
+COL.update({'perf_green': '#1f7a46', 'pad': '#c6cbd1', 'hole': '#121416', 'solder': '#d9dde2',
+            'w_gnd': '#1b1b1b', 'w_5v': '#e0262b', 'w_3v3': '#f08a00', 'w_mot': '#ff5a4a', 'w_enc': '#f07fb0',
+            'w_uart': '#9b7bff', 'w_i2c4': '#38c172', 'w_i2c1': '#2fb6c9', 'w_servo': '#e3c22e', 'w_joy': '#4f8dff',
+            'w_xshut': '#19a7a0', 'w_qtr': '#f0a33d', 'bms_pcb': '#1f8f3e', 'lead_black': '#1b1b1b',
+            'led_rgb': '#00e5ff', 'lead_yellow': '#f2c200', 'lead_blue': '#1f5fd6', 'lead_red': '#d62828', 'pot_blue': '#2f6fd6', 'cap_grey': '#3b3f46', 'glass': '#0c0d10', 'oled_blue': '#4fb3ff', 'oled_yellow': '#ffd23f'})
 
-# connector pin names, in pin order
-CONN = {
-    'J4': ['VCC', 'GND', 'SCL', 'SDA', 'XDA', 'XCL', 'AD0', 'INT'],
-    'J5': ['5V', 'GND', 'TX', 'RX'],
-    'J6': ['3V3', 'GND', 'SCL', 'SDA'] + [f'XS{k}' for k in range(1, 9)],
-    'J7': ['5V', 'GND', 'IR'] + [f'D{k}' for k in range(1, 9)],
-    'J8': ['M1', 'M2', 'VCC', 'GND', 'C1', 'C2'],
-    'J9': ['M1', 'M2', 'VCC', 'GND', 'C1', 'C2'],
-    'J10': ['VCC', 'GND', 'SCL', 'SDA'],
-    'J11': ['COM', 'UP', 'DWN', 'LFT', 'RHT', 'MID', 'SET', 'RST'],
-    'TB1': ['VBAT', 'GND'],
-    'U2': ['VM', 'VCC', 'GND', 'AO1', 'AO2', 'BO2', 'BO1', 'GND2', 'PWMA', 'AIN2', 'AIN1', 'STBY', 'BIN1', 'BIN2', 'PWMB', 'GND3'],
-    'U3': ['IN+', 'IN-', 'OUT+', 'OUT-'],
-    'U4': ['IN+', 'IN-', 'OUT+', 'OUT-'],
-    'C1': ['+', '-'],
-    'R1': ['1', '2'],
-}
-TB_U, TB_V = 8.5, 10.5             # U2 TB6612FNG min corner (underside)
-BUCK_AT = {'U3': (8.5, 36.0), 'U4': (8.5, 55.0)}
+
+def hole_uv(h):
+    """Board coordinates (u, v) of a hole name such as 'C8' (no mirroring: seen from above = page top view)."""
+    c, r = _LET.index(h[0]), int(h[1:]) - 1
+    return _B['x0_mm'] + c * _B['pitch'], _B['h_mm'] - (_B['y0_mm'] + r * _B['pitch'])
+
+
+def _wire_key(net):
+    if net == 'GND': return 'w_gnd'
+    if net == '+5V': return 'w_5v'
+    if net in ('+3V3', '+3V3T', 'MCU3V3'): return 'w_3v3'
+    for pre, k in (('MOT', 'w_mot'), ('ENC', 'w_enc'), ('UART', 'w_uart'), ('I2C4', 'w_i2c4'), ('I2C1', 'w_i2c1'),
+                   ('SERVO', 'w_servo'), ('JOY', 'w_joy'), ('XSHUT', 'w_xshut'), ('QTR', 'w_qtr')):
+        if net.startswith(pre): return k
+    return 'w_gnd'
+
+
+def _group(net):
+    if net == 'GND': return 'gnd'
+    if net in ('+5V', '+3V3', '+3V3T', 'MCU3V3'): return 'power'
+    for pre, g in (('MOT', 'motor'), ('ENC', 'encoder'), ('UART', 'uart'), ('I2C4', 'i2c'), ('I2C1', 'tof'), ('XSHUT', 'tof'),
+                   ('QTR', 'qtr'), ('JOY', 'ui'), ('SERVO', 'servo')):
+        if net.startswith(pre): return g
+    return 'other'
 
 
 def carrier_pins():
-    """{(ref, pin): (u, v, side)} for every pad the carrier's nets use. side: +1 top, -1 bottom."""
+    """{(ref, pin): (u, v, side)}: DevEBox socket pins ('J2', '7') and connector pins ('JM', 'AIN1')."""
     P = {}
-    for J, names in (('J2', J2_PINS), ('J3', J3_PINS)):
-        for n in range(1, 45):
-            r, odd = (n - 1) // 2, n % 2 == 1
-            u = J_U[J] + (J_OUT[J] if odd else -J_OUT[J]) * PITCH / 2
-            P[(J, str(n))] = (u, STM_V0 + 6.06 + PITCH / 2 + r * PITCH, 1)
-    for k, n in enumerate(CONN['J4']):
-        P[('J4', n)] = (53.0 + 1.6 + k * PITCH, 12.5 + PITCH / 2, 1)
-    for k, n in enumerate(CONN['J5']):
-        P[('J5', n)] = (58.9, 41.45 + k * 2.5, 1)
-    for k, n in enumerate(CONN['J6']):
-        P[('J6', n)] = (73.0, 36.0 + k * PITCH, 1)
-    for k, n in enumerate(CONN['J7']):
-        P[('J7', n)] = (73.0 - PITCH, 36.0 + k * PITCH, 1)
-    for J, v0 in (('J8', 67.5), ('J9', 5.5)):
-        for k, n in enumerate(CONN[J]):
-            P[(J, n)] = (63.0, v0 + k * 1.0, 1)
-    for k, n in enumerate(CONN['J10']):
-        P[('J10', n)] = (3.0, 58.0 + k * PITCH, 1)
-    for k, n in enumerate(CONN['J11']):
-        P[('J11', n)] = (3.0, 22.0 + k * PITCH, 1)
-    for r, sv in enumerate(('S1', 'S2', 'S3')):
-        for k, n in enumerate(('GND', 'V+', 'SIG')):
-            P[('J12', f'{sv} {n}')] = (1.6 + r * PITCH, 46.0 + k * PITCH, 1)
-    P[('TB1', 'VBAT')] = (3.9, 9.0 + 2.54, 1)
-    P[('TB1', 'GND')] = (3.9, 9.0 + 2.54 + 5.08, 1)
-    for k, n in enumerate(CONN['U2']):
-        row = k // 8
-        P[('U2', n)] = (TB_U + PITCH / 2 + (k % 8) * PITCH, TB_V + (PITCH / 2 if row == 0 else 20.3 - PITCH / 2), -1)
-    for U, (u0, v0) in BUCK_AT.items():
-        P[(U, 'IN+')] = (u0 + 1.5, v0 + 15.5, -1)
-        P[(U, 'IN-')] = (u0 + 1.5, v0 + 1.5, -1)
-        P[(U, 'OUT+')] = (u0 + 20.5, v0 + 15.5, -1)
-        P[(U, 'OUT-')] = (u0 + 20.5, v0 + 1.5, -1)
-    P[('C1', '+')] = (54.75, 33.5, 1)
-    P[('C1', '-')] = (57.25, 33.5, 1)
-    P[('R1', '1')] = (TB_U + 21.6, TB_V + 18.0, -1)
-    P[('R1', '2')] = (TB_U + 21.6, TB_V + 15.0, -1)
+    for s_ in DOT['sockets']:
+        u, v = hole_uv(s_['hole'])
+        P[(s_['ref'], str(s_['pin']))] = (u, v, 1)
+    for h in DOT['headers']:
+        for p in h['pins']:
+            u, v = hole_uv(p['hole'])
+            P[(h['ref'], p['label'])] = (u, v, 1)
     return P
 
 
-def _jp(pin):
-    """J2 / J3 pad of an STM32 pin name, e.g. 'PD8' -> ('J2', '8')."""
-    if pin in J2_PINS:
-        return ('J2', str(J2_PINS.index(pin) + 1))
-    return ('J3', str(J3_PINS.index(pin) + 1))
-
-
 def carrier_nets():
-    """[(net, group, [(ref, pin), ...])]: the carrier's netlist."""
-    G = lambda *refs: list(refs)
-    nets = [
-        ('VBAT 7.4 V', 'power', G(('TB1', 'VBAT'), ('U2', 'VM'), ('U3', 'IN+'), ('U4', 'IN+'))),
-        ('+5V logic', 'power', G(('U3', 'OUT+'), ('J2', '1'), ('J2', '2'), ('J5', '5V'), ('C1', '+'), ('J7', '5V'))),
-        ('+5V servo', 'power', G(('U4', 'OUT+'), ('J12', 'S1 V+'), ('J12', 'S2 V+'), ('J12', 'S3 V+'))),
-        ('3V3', 'power', G(('J2', '3'), ('J2', '4'), ('J3', '1'), ('J3', '2'), ('U2', 'VCC'), ('J4', 'VCC'), ('J6', '3V3'),
-                           ('J8', 'VCC'), ('J9', 'VCC'), ('J10', 'VCC'))),
-        ('GND', 'gnd', G(('TB1', 'GND'), ('U2', 'GND'), ('U2', 'GND2'), ('U2', 'GND3'), ('U3', 'IN-'), ('U3', 'OUT-'),
-                         ('U4', 'IN-'), ('U4', 'OUT-'), ('J2', '5'), ('J2', '6'), ('J3', '3'), ('J3', '4'), ('J4', 'GND'),
-                         ('J4', 'AD0'), ('J5', 'GND'), ('C1', '-'), ('J6', 'GND'), ('J7', 'GND'), ('J8', 'GND'), ('J9', 'GND'),
-                         ('J10', 'GND'), ('J11', 'COM'), ('J12', 'S1 GND'), ('J12', 'S2 GND'), ('J12', 'S3 GND'), ('R1', '2'))),
-    ]
-    for sig, mcu in (('AIN1', 'PD8'), ('AIN2', 'PD9'), ('BIN1', 'PD10'), ('BIN2', 'PD11'), ('PWMA', 'PD14'), ('PWMB', 'PD15')):
-        nets.append((f'{sig} {mcu}', 'motor', G(_jp(mcu), ('U2', sig))))
-    nets.append(('STBY PD12', 'motor', G(_jp('PD12'), ('U2', 'STBY'), ('R1', '1'))))
-    for o, j, p in (('AO1', 'J8', 'M1'), ('AO2', 'J8', 'M2'), ('BO1', 'J9', 'M1'), ('BO2', 'J9', 'M2')):
-        nets.append((f'Motor {o}', 'motor', G(('U2', o), (j, p))))
-    for name, mcu, j, p in (('Left enc C1', 'PC6', 'J8', 'C1'), ('Left enc C2', 'PC7', 'J8', 'C2'),
-                            ('Right enc C1', 'PA8', 'J9', 'C1'), ('Right enc C2', 'PA9', 'J9', 'C2')):
-        nets.append((f'{name} {mcu}', 'encoder', G(_jp(mcu), (j, p))))
-    nets.append(('I2C4 SCL PB6', 'i2c', G(_jp('PB6'), ('J4', 'SCL'), ('J10', 'SCL'))))
-    nets.append(('I2C4 SDA PB7', 'i2c', G(_jp('PB7'), ('J4', 'SDA'), ('J10', 'SDA'))))
-    nets.append(('I2C1 SCL PB8', 'tof', G(_jp('PB8'), ('J6', 'SCL'))))
-    nets.append(('I2C1 SDA PB9', 'tof', G(_jp('PB9'), ('J6', 'SDA'))))
-    for k, mcu in enumerate(('PB2', 'PE8', 'PE10', 'PE12', 'PE14', 'PB10', 'PB12', 'PB14')):
-        nets.append((f'XSHUT T{k + 1} {mcu}', 'tof', G(_jp(mcu), ('J6', f'XS{k + 1}'))))
-    for k, mcu in enumerate(('PC0', 'PC2', 'PA0', 'PA2', 'PA4', 'PA6', 'PC4', 'PB0')):
-        nets.append((f'QTR D{k + 1} {mcu}', 'qtr', G(_jp(mcu), ('J7', f'D{k + 1}'))))
-    nets.append(('QTR IR PE6', 'qtr', G(_jp('PE6'), ('J7', 'IR'))))
-    nets.append(('UART2 TX PD5', 'uart', G(_jp('PD5'), ('J5', 'TX'))))
-    nets.append(('UART2 RX PD6', 'uart', G(_jp('PD6'), ('J5', 'RX'))))
-    for key, mcu in (('UP', 'PB15'), ('DWN', 'PB13'), ('LFT', 'PB11'), ('RHT', 'PE15'), ('MID', 'PE13'), ('SET', 'PE11'),
-                     ('RST', 'PE9')):
-        nets.append((f'Joystick {key} {mcu}', 'ui', G(_jp(mcu), ('J11', key))))
-    for sv, mcu, what in (('S1', 'PB4', 'lift'), ('S2', 'PB5', 'grip'), ('S3', 'PB1', 'tilt')):
-        nets.append((f'Servo {what} {mcu}', 'servo', G(_jp(mcu), ('J12', f'{sv} SIG'))))
-    return nets
+    """[(net, group, [(ref, pin), ...])]: the board's netlist, from the same data as the build sheet."""
+    nets = {}
+    for s_ in DOT['sockets']:
+        if s_['net']:
+            nets.setdefault(s_['net'], []).append((s_['ref'], str(s_['pin'])))
+    for h in DOT['headers']:
+        for p in h['pins']:
+            if p['net']:
+                nets.setdefault(p['net'], []).append((h['ref'], p['label']))
+    return [(n, _group(n), refs) for n, refs in nets.items()]
 
 
 # (ref, title, value, side, tier, info)
 CARRIER_PARTS = [
-    ('PCB', 'Carrier PCB', '76 x 78 mm, 3 x 0.6 mm pressed (1.8 mm)', 0, 0,
-     '4 x M3 holes at 4 mm from the corners, on M3 x 10 mm standoffs on the deck.'),
-    ('U1', 'DevEBox STM32H743VIT6 board', '68 x 40 mm', 1, 2, 'Plugs into J2 / J3. microSD, USB and K1 / K2 stay reachable.'),
-    ('J2', '2 x 22 female header (J2)', '2.54 mm, 8.5 mm', 1, 1, 'STM32 header J2: drive train, I2C buses, UART2, servos.'),
-    ('J3', '2 x 22 female header (J3)', '2.54 mm, 8.5 mm', 1, 1, 'STM32 header J3: ToF XSHUT, QTR, joystick.'),
-    ('U5', 'MPU-6050 (GY-521)', '21 x 16 mm', 1, 2, 'Gyro for odometry on I2C4, address 0x68, near the axle line.'),
-    ('J4', '1 x 8 female header (J4)', 'MPU-6050 socket', 1, 1, 'Holds the GY-521 flat, 10.3 mm above the carrier.'),
-    ('J5', 'JST-XH 4P (J5)', 'ESP32-CAM link', 1, 1, '5 V, GND, PD5 TX -> IO14, PD6 RX <- IO13. Lead to the tilting camera.'),
-    ('C1', '470 uF 16 V electrolytic (C1)', '8 x 12 mm', 1, 1, 'Reservoir for the ESP32-CAM 5 V feed (TX bursts).'),
-    ('J6', '1 x 12 header (J6)', 'ToF bus', 1, 1, '3V3, GND, I2C1 PB8 / PB9, XSHUT T1..T8 to the 8 VL53L0X.'),
-    ('J7', '1 x 11 header (J7)', 'QTR-8RC', 1, 1, '5 V, GND, IR PE6, D1..D8 to the line array.'),
-    ('J8', 'JST-SH 6P (J8)', 'left motor', 1, 1, 'Takes the RB0267 harness as it comes: M1 M2 VCC GND C1 C2.'),
-    ('J9', 'JST-SH 6P (J9)', 'right motor', 1, 1, 'Takes the RB0267 harness as it comes: M1 M2 VCC GND C1 C2.'),
-    ('J10', '1 x 4 header (J10)', 'OLED', 1, 1, 'SSD1306 on I2C4 (shared with the gyro), 3V3.'),
-    ('J11', '1 x 8 header (J11)', 'joystick', 1, 1, 'MD1073 5-way joystick, COM to GND, internal pull-ups.'),
-    ('J12', '3 x 3 header (J12)', 'servos', 1, 1, 'S1 lift PB4, S2 grip PB5, S3 camera tilt PB1. Power from U4.'),
-    ('TB1', '2P screw terminal 5.08 mm (TB1)', 'battery in', 1, 1, 'From the BMS and power switch in the base.'),
-    ('U2', 'TB6612FNG module', '20.3 x 20.3 mm', -1, 1, 'Dual H-bridge, VM from VBAT, logic 3V3, 20 kHz PWM.'),
-    ('U3', 'MP1584 buck (5 V logic)', '22 x 17 mm', -1, 1, 'Feeds the STM32 5 V pin, QTR and the ESP32-CAM (J5).'),
-    ('U4', 'MP1584 buck (5 V servos)', '22 x 17 mm', -1, 1, 'Feeds J12 only, so servo stalls cannot brown out the logic.'),
-    ('R1', '10 k pull-down (R1)', '0805', -1, 1, 'Holds STBY low while the STM32 resets or is flashed.'),
+    ('PCB', 'Prototype board', '7 x 9 cm double-sided, 24 x 30 holes, 2.54 mm', 0, 0,
+     '4 corner holes (drill to 3.2 mm) on M3 x 10 mm standoffs. Build sheet: tools/circuit/perfboard.html.'),
+    ('U1', 'DevEBox STM32H743VIT6 board', '68 x 40 mm', 1, 2, 'Plugs into J2 / J3.'),
+    ('J2', '2 x 22 female header (J2)', 'holes E1-F22', 1, 1, 'STM32 header J2.'),
+    ('J3', '2 x 22 female header (J3)', 'holes S1-T22', 1, 1, 'STM32 header J3 (13 holes inside from F to S).'),
+] + [(h['ref'], f"{h['name']} ({h['ref']})", f"{len(h['pins'])} pins, {h['pins'][0]['hole']}-{h['pins'][-1]['hole']}", 1, 1, h['note'])
+     for h in DOT['headers']] + [
+    ('W', 'Bottom wiring', f"{sum(1 for l in DOT['links'] if l['kind'] == 'bus')} tinned rails, "
+                           f"{sum(1 for l in DOT['links'] if l['kind'] == 'bridge')} solder bridges, "
+                           f"{sum(1 for l in DOT['links'] if l['kind'] == 'jumper')} insulated jumpers", -1, 1,
+     'All on the underside; the build sheet lists every one by hole.'),
 ]
 
-CARRIER_CONTENTS = ['carrier PCB 76 x 78 mm (3 x 0.6 mm pressed)', 'DevEBox STM32H743 board (on J2 / J3)',
-                    'MPU-6050 IMU (on J4)', 'TB6612FNG motor driver (U2, underside)', 'buck 5 V logic (MP1584, U3, underside)',
-                    'buck 5 V servos (MP1584, U4, underside)', '2x22 female header x 2', 'JST-SH 6P socket x 2 (motors)',
-                    'JST-XH 4P (ESP32-CAM link)', '470 uF 16 V capacitor', '10 k resistor (STBY pull-down)',
-                    '2P 5.08 mm screw terminal (battery)', 'headers: 1x12 ToF, 1x11 QTR, 1x8 joystick, 1x4 OLED, 3x3 servos']
+# DevEBox header pin-outs (pins 1..44), from the same data
+J2_PINS = [s_['mcu'] for s_ in sorted((x for x in DOT['sockets'] if x['ref'] == 'J2'), key=lambda x: x['pin'])]
+J3_PINS = [s_['mcu'] for s_ in sorted((x for x in DOT['sockets'] if x['ref'] == 'J3'), key=lambda x: x['pin'])]
+
+# connector pin names, in pin order (circuit page)
+CONN = {h['ref']: [p['label'] for p in h['pins']] for h in DOT['headers']}
+CONN.update({'J2': [str(n) for n in range(1, 45)], 'J3': [str(n) for n in range(1, 45)]})
+
+CARRIER_CONTENTS = ['dot board 7 x 9 cm (24 x 30 holes)', 'DevEBox STM32H743 board (on J2 / J3)', '2x22 female header x 2',
+                    '2x AMS1117-3.3 module (UA aux sensors, UT ToF) in 1x3 female sockets',
+                    'KY-016 RGB status LED standing in JLED (1x4 female)',
+                    'male pin headers: ' + ', '.join(h['ref'] for h in DOT['headers'] if not h.get('female')),
+                    'tinned wire rails + insulated jumpers (underside)']
 
 
-def _flip(m, u0, v0):
-    """A module upside down under the carrier on 2.5 mm pin headers: component side faces down."""
-    return m.mirror([0, 0, 1]).translate([u0, v0, -2.5])
+def cyl_y(x, y, z, length, r, n=28):
+    """Cylinder along y from (x, y, z), length may be negative."""
+    y0 = min(y, y + length)
+    return M.cylinder(abs(length), r, r, n).rotate([-90, 0, 0]).translate([x, y0, z])
 
 
 def carrier_components():
-    """[(ref, colour key, solid)] in the carrier frame. Several entries can share a ref (one per colour)."""
+    """[(ref, colour key, solid)] in the board frame, built hole by hole from board_dot.json."""
     t = CARRIER_T
-    P = carrier_pins()
+    W, H = CARRIER_SIZE
     out = []
     add = lambda ref, key, m: out.append((ref, key, m))
-    holes = union([cyl(x, y, -1, t + 1, 1.7) for x, y in CARRIER_HOLES])
-    add('PCB', 'carrier_pcb', box(0, 76, 0, 78, 0, t) - holes)
-    pads = [cyl(x, y, t, t + 0.05, 3.0) - cyl(x, y, t - 1, t + 1, 1.7) for x, y in CARRIER_HOLES]
-    pads += [cyl(x, y, -0.05, 0, 3.0) - cyl(x, y, -1, 1, 1.7) for x, y in CARRIER_HOLES]
-    for (ref, pin), (u, v, side) in P.items():
-        if ref in ('J8', 'J9'):
-            continue                                                   # SMD socket: no through pads
-        z0 = t if side > 0 else -0.05
-        pads.append(cyl(u, v, z0, z0 + 0.05, 0.85, 12))
-    add('PCB', 'copper', union(pads))
-    # J2 / J3 and the STM32 on top
-    for J in ('J2', 'J3'):
-        ju, y0 = J_U[J], STM_V0 + 6.06
-        add(J, 'headers', box(ju - PITCH, ju + PITCH, y0, y0 + 22 * PITCH, t + 0.05, t + FEMALE_H))
+    mount = union([cyl(x, y, -1, t + 1, 1.6) for x, y in CARRIER_HOLES])
+    add('PCB', 'perf_green', box(0, W, 0, H, 0, t) - mount)
+    # every hole: tinned pad on both sides + the dark hole
+    pads, darks = [], []
+    for c in range(_B['cols']):
+        for r in range(_B['rows']):
+            u, v = hole_uv(_LET[c] + str(r + 1))
+            pads += [cyl(u, v, t, t + 0.05, 0.9, 10), cyl(u, v, -0.05, 0, 0.9, 10)]
+            darks += [cyl(u, v, t + 0.05, t + 0.07, 0.5, 8), cyl(u, v, -0.07, -0.05, 0.5, 8)]
+    add('PCB', 'pad', union(pads))
+    add('PCB', 'hole', union(darks))
+    # DevEBox sockets J2 (E/F) and J3 (S/T), rows 1-22
+    for J, (c0, c1) in (('J2', ('E', 'F')), ('J3', ('S', 'T'))):
+        u0, v0 = hole_uv(c0 + '1')
+        u1, v1 = hole_uv(c1 + '22')
+        add(J, 'headers', box(u0 - 1.27, u1 + 1.27, v1 - 1.27, v0 + 1.27, t + 0.07, t + FEMALE_H))
+    # DevEBox on the sockets: its pin rows (x = 7.33..60.67 along the board) over rows 1..22, centred between J2 and J3
     st = stm32_model()
     z_st = t + FEMALE_H + 2.5
-    rot = lambda m: m.rotate([0, 0, 90]).translate([STM_U + 20.0, STM_V0, z_st])
-    male = [box(J_U[J] - PITCH, J_U[J] + PITCH, STM_V0 + 6.06, STM_V0 + 6.06 + 22 * PITCH, t + FEMALE_H, z_st) for J in J_U]
-    add('U1', 'headers', union(male))
+    ue, v_row1 = hole_uv('E1')
+    ut, _ = hole_uv('T1')
+    cu = (ue + ut) / 2 - 20.0
+    place = lambda m: m.rotate([0, 0, -90]).translate([cu, v_row1 + 7.33, z_st])      # (x, y) -> (y + cu, v1 + 7.33 - x)
+    _, v22 = hole_uv('E22')
+    add('U1', 'headers', union([box(uu - 1.27, uu + 1.27 + PITCH, v22 - 1.27, v_row1 + 1.27, t + FEMALE_H, z_st)
+                                for uu in (hole_uv('E1')[0], hole_uv('S1')[0])]))
     for k in ('pcb_black', 'chips', 'metal'):
-        add('U1', k, rot(st[k]))
-    # MPU-6050 on J4
-    mpu, _ = mpu_model()
-    add('J4', 'headers', box(53.0 + 1.6 - PITCH / 2, 53.0 + 1.6 + 7.5 * PITCH, 12.5, 12.5 + PITCH, t + 0.05, t + FEMALE_H))
-    add('U5', 'pcb_blue_mod', mpu['pcb_blue'].translate([53.0, 12.5, t + FEMALE_H]))
-    add('U5', 'chips', mpu['chips'].translate([53.0, 12.5, t + FEMALE_H]))
-    # J5 JST-XH 4P (opening to the front) + C1
-    add('J5', 'jst', box(56.0, 61.75, 40.0, 52.4, t + 0.05, t + 7.0) - box(57.0, 62.5, 41.0, 51.4, t + 1.0, t + 6.0))
-    add('J5', 'pins', union([box(58.6, 59.2, P[('J5', n)][1] - 0.3, P[('J5', n)][1] + 0.3, t + 1.05, t + 5.5)
-                              for n in CONN['J5']]))
-    add('C1', 'elcap', cyl(56.0, 33.5, t + 0.05, t + 12.0, 4.0, 32))
-    add('C1', 'metal', cyl(56.0, 33.5, t + 12.0, t + 12.3, 3.4, 32))
-    # pin header rows: J6, J7, J10, J11 (vertical), J12 (3 x 3)
-    for J, along in (('J6', 'y'), ('J7', 'y'), ('J10', 'y'), ('J11', 'y')):
-        u, v, _ = P[(J, CONN[J][0])]
-        b, p = header_pins(u, v, len(CONN[J]), along, z=t + 0.05)
-        add(J, 'headers', b); add(J, 'pins', p)
-    bs, ps = [], []
-    for r in range(3):
-        b, p = header_pins(1.6 + r * PITCH, 46.0, 3, 'y', z=t + 0.05)
-        bs.append(b); ps.append(p)
-    add('J12', 'headers', union(bs)); add('J12', 'pins', union(ps))
-    # J8 / J9 JST-SH 6P side-entry sockets (8.0 x 4.25 x 2.9 mm), openings face the front edge
-    for J, v0 in (('J8', 66.0), ('J9', 4.0)):
-        add(J, 'jst', box(62.0, 66.25, v0, v0 + 8.0, t + 0.05, t + 2.95) - box(63.0, 66.6, v0 + 0.6, v0 + 7.4, t + 0.5, t + 2.5))
-        add(J, 'pins', union([box(61.2, 61.95, v0 + 1.25 + k - 0.15, v0 + 1.25 + k + 0.15, t + 0.06, t + 0.3) for k in range(6)]))
-    # TB1 screw terminal
-    v0 = 9.0
-    term = box(0.3, 7.5, v0, v0 + 10.16, t + 0.05, t + 10.0) - union([cyl(3.9, v0 + 2.54 + k * 5.08, t + 7.5, t + 11, 1.4, 16)
-                                                                       for k in range(2)])
-    add('TB1', 'terminal', term)
-    add('TB1', 'metal', union([cyl(3.9, v0 + 2.54 + k * 5.08, t + 8.6, t + 9.6, 1.1, 16) for k in range(2)]))
-    # underside: U2, U3, U4 upside down on pins, R1
-    tb, tbs = tb6612_model()
-    add('U2', 'pcb_red_mod', _flip(tb['pcb_red'], TB_U, TB_V))
-    add('U2', 'chips', _flip(tb['chips'], TB_U, TB_V))
-    add('U2', 'headers', union([box(TB_U + 0.2, TB_U + tbs[0] - 0.2, TB_V + y - 1.27, TB_V + y + 1.27, -2.5, -0.06)
-                                for y in (PITCH / 2, 20.3 - PITCH / 2)]))
-    bk, bks = buck_model()
-    for U, (u0, v0) in BUCK_AT.items():
-        add(U, 'pcb_blue_mod', _flip(bk['pcb_blue'], u0, v0))
-        add(U, 'chips', _flip(bk['chips'], u0, v0))
-        add(U, 'metal', _flip(bk['metal'], u0, v0))
-        add(U, 'pins', union([cyl(u0 + x, v0 + y, -2.49, -0.06, 0.5, 10) for x in (1.5, 20.5) for y in (1.5, 15.5)]))
-    add('R1', 'chips', box(TB_U + 20.9, TB_U + 22.3, TB_V + 14.6, TB_V + 18.4, -0.5, -0.06))
+        add('U1', k, place(st[k]))
+    # female 1x3 sockets with an AMS1117-3.3 module (MD0493) standing in each: blue PCB ~10.5 x 11.5 mm in the
+    # plane of its pin row, SOT-223 regulator on the face away from the board centre
+    for h in DOT['headers']:
+        if not h.get('female'):
+            continue
+        uvs = [hole_uv(p['hole']) for p in h['pins']]
+        us, vv = [u for u, _ in uvs], uvs[0][1]
+        u0, u1 = min(us) - 1.27, max(us) + 1.27
+        add(h['ref'], 'headers', box(u0, u1, vv - 1.27, vv + 1.27, t + 0.07, t + FEMALE_H))
+        zc = t + FEMALE_H + 2.5
+        uc = (min(us) + max(us)) / 2
+        face = 1.0 if vv > CARRIER_SIZE[1] / 2 else -1.0                        # parts face the nearer board edge
+        if h.get('module') == 'ky016':                       # KY-016 standing in its socket, LED away from the DevEBox
+            z0 = t + FEMALE_H + 0.1                          # PCB bottom edge (pins 6 mm into the socket)
+            add(h['ref'], 'pins', union([box(u - PIN / 2, u + PIN / 2, vv - PIN / 2, vv + PIN / 2, t + FEMALE_H - 6.0, z0 + 2.5) for u in us]))
+            ul = lambda y: uc + (y - 6.0)                    # KY local y (across) -> u; local x (along) -> z
+            ky_hole = cyl_y(ul(12.2), vv + 3.0, z0 + 16.4, -4.0, 1.55, 20)     # M3 hole at the far end (photo)
+            add(h['ref'], 'pcb_black', box(ul(0.0), ul(15.0), vv + 0.45, vv + 2.05, z0, z0 + 19.0) - ky_hole)
+            add(h['ref'], 'headers', box(min(us) - 1.27, max(us) + 1.27, vv - 2.05, vv + 0.45, z0, z0 + 2.5))
+            led_c = (ul(6.5), z0 + 11.0)
+            add(h['ref'], 'led_rgb', union([cyl_y(led_c[0], vv + 0.45, led_c[1], -1.0, 2.9), cyl_y(led_c[0], vv - 0.55, led_c[1], -5.4, 2.5),
+                                            M.sphere(2.5, 28).translate([led_c[0], vv - 5.95, led_c[1]])]))
+            add(h['ref'], 'chips', union([box(ul(y), ul(y + 1.2), vv - 0.15, vv + 0.45, z0 + 4.0, z0 + 6.0) for y in (2.0, 4.5, 7.0)]))
+            continue
+        add(h['ref'], 'pins', union([box(u - PIN / 2, u + PIN / 2, vv - PIN / 2, vv + PIN / 2, t + FEMALE_H - 6.0, zc) for u in us]))
+        add(h['ref'], 'pcb_blue_mod', box(uc - 5.25, uc + 5.25, vv - 0.6, vv + 0.6, zc, zc + 11.5))
+        add(h['ref'], 'chips', box(uc - 3.25, uc + 3.25, vv + face * 0.6, vv + face * 2.2, zc + 3.0, zc + 9.5) if face > 0
+            else box(uc - 3.25, uc + 3.25, vv - 2.2, vv - 0.6, zc + 3.0, zc + 9.5))
+    # male pin headers, one per pin, exactly at their holes
+    for h in DOT['headers']:
+        if h.get('female'):
+            continue
+        bs, ps = [], []
+        for p in h['pins']:
+            u, v = hole_uv(p['hole'])
+            b, pin = header_pins(u, v, 1, 'x', z=t + 0.07, tail=0.0)
+            bs.append(b); ps.append(pin)
+        add(h['ref'], 'headers', union(bs)); add(h['ref'], 'pins', union(ps))
+    # underside: solder joints, tinned rails, solder bridges, insulated jumpers
+    used = {s_['hole'] for s_ in DOT['sockets']} | {p['hole'] for h in DOT['headers'] for p in h['pins']}
+    joints = [cyl(*hole_uv(hh), -0.9, -0.07, 0.95, 10) for hh in used]
+    rails, wires = [], {}
+    for L_ in DOT['links']:
+        pts = [hole_uv(hh) for hh in L_['holes']]
+        if L_['kind'] == 'board':
+            continue
+        for (ua, va), (ub, vb) in zip(pts, pts[1:]):
+            lo_u, hi_u, lo_v, hi_v = min(ua, ub), max(ua, ub), min(va, vb), max(va, vb)
+            if L_['kind'] in ('bus', 'bridge'):
+                w = 0.3 if L_['kind'] == 'bus' else 0.75
+                rails.append(box(lo_u - w, hi_u + w, lo_v - w, hi_v + w, -0.6 if L_['kind'] == 'bus' else -0.8, -0.07))
+            else:
+                wires.setdefault(_wire_key(L_['net']), []).append(box(lo_u - 0.45, hi_u + 0.45, lo_v - 0.45, hi_v + 0.45, -1.9, -1.0))
+        if L_['kind'] == 'jumper':
+            for (u, v) in (pts[0], pts[-1]):
+                wires.setdefault(_wire_key(L_['net']), []).append(box(u - 0.3, u + 0.3, v - 0.3, v + 0.3, -1.0, -0.9))
+    add('W', 'solder', union(joints + rails))
+    for k, ms in wires.items():
+        add('W', k, union(ms))
     return out
 
 
@@ -376,48 +446,32 @@ def carrier_model():
 
 # ------------------------------------------------------------------ layouts
 LAYOUTS = {
-    'C': dict(label='C: carrier PCB (recommended)',
-              note='One 76 x 78 mm carrier PCB on the deck: STM32H743 + MPU-6050 on top, TB6612FNG and both MP1584 bucks '
-                   'underneath. Battery and BMS stay low in the base. The ESP32-CAM stays in the tilting pocket and '
-                   'plugs into the carrier with one JST-XH lead.'),
-    'A': dict(label='A: low centre of gravity',
-              note='Battery, BMS, buck converters and motor driver inside the base. STM32H743 and IMU on the deck (no PCF8574 needed).'),
-    'B': dict(label='B: everything on the deck',
-              note='All electronics on the deck: easy to reach and rewire. The base holds only the motors and wiring.'),
+    'C': dict(label='Dot-board controller',
+              note='The 7 x 9 cm dot board on the deck (tools/circuit/perfboard.html, hole for hole): DevEBox STM32H743 '
+                   'in two 2 x 22 sockets, every sensor / motor / UI cable on male headers round the edge. '
+                   'TB6612FNG, one XL4015 CC/CV (all 5 V: logic + servos) and the BMS sit in the base, the '
+                   'MPU-6050 on the deck; all plug in by cable (JM, JPWR, JI2C). The ESP32-CAM stays in the tilting pocket (JCAM + JCP).'),
 }
 
-CARRIER_X0, CARRIER_Y0 = -64.0, -39.0     # carrier min corner on the deck (front edge at x = 12)
+CARRIER_X0, CARRIER_Y0 = -58.0, -45.0     # dot board min corner on the deck (70 x 90: x -58..12, y -45..45;
+                                          # rear holes at x = -55 clear the base's back wall)
 
 # (name, model, x0, y0, z0 or level, rotation deg): x0, y0 = PCB min corner after rotating
 COMMON = [
-    ('start button', button_model, 30.5, 54.3, 'deck', 0),
-    ('calibrate button', button_model, 17.5, 54.3, 'deck', 0),
-    ('blue LED', lambda: led_model('led_blue'), 20.0, 66.5, 'deck', 0),
-    ('green LED', lambda: led_model('led_green'), 28.0, 66.5, 'deck', 0),
+    # start / calibrate are menu items on the OLED (joystick), no separate buttons
+    # the RGB status LED (KY-016) plugs straight into JLED on the dot board (carrier_components), no deck mount
 ]
 ITEMS = {
     'C': [
         ('2x18650 battery holder', battery_model, -50, -20.5, 'floor', 0),
-        ('2S BMS', bms_model, -46, 30, 'floor', 0),
+        ('2S BMS', bms_model, -50, 27.25, 'floor', 0),    # MD0909 2S 20A balanced; clamp feet clear holder + wall
+        ('TB6612FNG motor driver', tb6612_model, 3.0, 31.5, 'floor', 0),  # clamp feet clear the BMS and the ToF braces
+        ('buck 5 V (XL4015 CC/CV, MD0788)', xl4015_model, -32, -47.8, FLOOR + XL_BOSS_H, 0),   # MD0788 on 4 bosses
+        ('MPU-6050 IMU', mpu_model, -40, -66, 'deck', 0),                # on the deck: rotation is the same anywhere
         ('carrier PCB', carrier_model, CARRIER_X0, CARRIER_Y0, 'carrier', 0),
-    ] + COMMON,
-    'A': [
-        ('2x18650 battery holder', battery_model, -50, -20.5, 'floor', 0),
-        ('2S BMS', bms_model, -46, 30, 'floor', 0),
-        ('TB6612FNG motor driver', tb6612_model, 4, 30, 'floor', 0),
-        ('buck 5 V logic (MP1584)', buck_model, -46, -47, 'floor', 0),
-        ('buck 5 V servos (MP1584)', buck_model, -18, -47, 'floor', 0),
-        ('STM32H743 board', stm32_model, -58, -34, 'stm32', 90),
-        ('MPU-6050 IMU', mpu_model, -16, -40, 'deck', 0),
-    ] + COMMON,
-    'B': [
-        ('2x18650 battery holder', battery_model, -65, -20.5, 'deck', 0),
-        ('2S BMS', bms_model, -48, -8, DECK + 20, 0),
-        ('STM32H743 board', stm32_model, -55, 28, 'stm32', 180),
-        ('buck 5 V logic (MP1584)', buck_model, -60, -43, 'deck', 0),
-        ('buck 5 V servos (MP1584)', buck_model, -44, -69, 'deck', 0),
-        ('TB6612FNG motor driver', tb6612_model, -35, -45.5, 'deck', 0),
-        ('MPU-6050 IMU', mpu_model, 18, -71, 'deck', 0),
+        # UI: joystick on the left strip next to the buttons / LEDs, OLED on the right strip; both cable to the board
+        ('5-way joystick (MD1073)', joystick_model, -28.5, 48.0, DECK + UI_STANDOFF, 0),
+        ('OLED 0.96" SSD1306', oled_model, -12.5, -73.0, DECK + UI_STANDOFF, -90),
     ] + COMMON,
 }
 
@@ -452,7 +506,7 @@ def _placed(L):
 
 def layout_parts(L):
     """[(name, solid, colour)] of every module in layout L, robot coordinates."""
-    out = []
+    out = [(n, m, '#e8e2d0') for n, m, _ in clamps(L)]          # printed module clamps (natural PLA)
     for name, parts, pt, man in _placed(L):
         for k, m in parts.items():
             out.append((f'{name} ({k})', man(m), COL[k]))
@@ -474,6 +528,21 @@ def board_mount(L):
     return [], 0.0, 0.0
 
 
+UI_HOLES = {}   # filled after the makers exist
+
+
+def ui_mounts(L):
+    """[(x, y, screw size)] robot xy of the OLED / joystick mounting holes in layout L."""
+    out = []
+    for name, maker, x0, y0, z, rot in ITEMS[L]:
+        if maker in UI_HOLES:
+            holes, size = UI_HOLES[maker]
+            _, (Lm, Wm) = maker()
+            pt, _ = _transform(rot, (Lm, Wm), x0, y0, _level(z))
+            out += [(*pt(x, y)[:2], size) for x, y in holes]
+    return out
+
+
 def stm32_holes(L):
     return board_mount(L)[0]
 
@@ -481,28 +550,59 @@ def stm32_holes(L):
 def deck_cuts(L):
     z0, z1 = WALL_TOP - 1, DECK + 1
     cuts = [cyl(x, y, z0, z1, M3 / 2) for x, y in stm32_holes(L)]
-    cuts += [cyl(23.5, 60.3, z0, z1, 2.0), cyl(36.5, 60.3, z0, z1, 2.0)]      # button wires
-    cuts += [cyl(22.5, 69.0, z0, z1, 1.2), cyl(30.5, 69.0, z0, z1, 1.2)]      # LED legs
+    cuts += [cyl(x, y, z0, z1, (2.4 if sz == 'M2' else M3) / 2) for x, y, sz in ui_mounts(L)]
+    for _, _, sc in clamps(L):                               # pilot holes for clamps screwed into the deck
+        cuts += [cyl(x, y, DECK - 2.5, DECK + 1, PILOT_R[sz], 16) for x, y, _, sz, lvl in sc if lvl == 'deck']
     if L in ('A', 'C'):
         cuts.append(slot(-18, 0, 0, 0, z0, z1, 7))                       # wires up from the base
-    if L == 'B':
-        for x in (-54, -2):                                              # battery cable ties
-            for s in (1, -1):
-                cuts.append(box(x - 2, x + 2, s * 23 - 1.5, s * 23 + 1.5, z0, z1))
     return cuts
 
 
 def base_cuts(L):
-    cuts = []
-    if L in ('A', 'C'):
-        for x in (-35, 12):                                              # battery cable ties
-            for s in (1, -1):
-                cuts.append(box(x - 2, x + 2, s * 23 - 1.5, s * 23 + 1.5, FLOOR - 4, FLOOR + 1))
+    from make_chassis import ENC_SLOT_X, ENC_SLOT_ABS_Y
+    # encoder slots: the motors' encoder boards stick up through the floor plate (all layouts)
+    cuts = [box(ENC_SLOT_X[0], ENC_SLOT_X[1], s * ENC_SLOT_ABS_Y[0], s * ENC_SLOT_ABS_Y[1], FLOOR - 4, FLOOR + 1) if s > 0
+            else box(ENC_SLOT_X[0], ENC_SLOT_X[1], -ENC_SLOT_ABS_Y[1], -ENC_SLOT_ABS_Y[0], FLOOR - 4, FLOOR + 1)
+            for s in (1, -1)]
+    # no battery cable-tie slots: the 2x18650 holder retains its cells (inward corner lips)
+    for _, _, sc in clamps(L):                               # 2.6 mm pilot holes for the clamp screws
+        cuts += [cyl(x, y, FLOOR - 2.5, FLOOR + 1, PILOT_R[sz], 16) for x, y, _, sz, lvl in sc if lvl == 'floor']
+    cuts += [cyl(x, y, FLOOR - 2.0, FLOOR + XL_BOSS_H + 1, 1.3, 16) for x, y in xl_holes(L)]   # boss pilot holes
     return cuts
 
 
+def xl_holes(L):
+    """Robot xy of the XL4015 corner holes that get a boss in layout L. A hole within 6.5 mm of a motor-cradle
+    screw (countersunk in the floor) is skipped: a boss there would bury that screw. 3 screws hold the board."""
+    from make_chassis import AXLE_X, CRADLE_Y
+    yh = sum(CRADLE_Y) / 2
+    cradle = [(AXLE_X + dx, s_ * yh) for dx in (-11.2, 11.2) for s_ in (1, -1)]
+    out = []
+    for name, maker, x0, y0, z, rot in ITEMS[L]:
+        if maker is xl4015_model:
+            _, size = maker()
+            pt, _ = _transform(rot, size, x0, y0, 0)
+            for x, y in XL_HOLES:
+                px, py = pt(x, y)[:2]
+                if all(math.hypot(px - cx, py - cy) >= 6.5 for cx, cy in cradle):
+                    out.append((px, py))
+    return out
+
+
+def base_adds(L):
+    """Solids added to the printed base for layout L: the XL4015's 4 bosses (Ø6.5, XL_BOSS_H tall)."""
+    return [cyl(x, y, FLOOR - 0.5, FLOOR + XL_BOSS_H, 3.25, 24) for x, y in xl_holes(L)]
+
+
 def layout_fasteners(L, kit):
-    """Add layout L's screws, standoffs and cable ties to a fasteners.Kit."""
+    """Add layout L's screws and standoffs to a fasteners.Kit."""
+    for name, _, sc in clamps(L):
+        for x, y, zt, sz, lvl in sc:
+            ln = round(zt - _level(lvl) + 2.5)
+            kit.add('module clamps', f'{sz} x {ln} mm screw (self-tapping into the {"floor" if lvl == "floor" else "deck"})',
+                    screw((x, y, zt), (0, 0, -1), sz, ln))
+    for x, y in xl_holes(L):
+        kit.add('XL4015 mounting', 'M3 x 6 mm screw (self-tapping into the boss)', screw((x, y, FLOOR + XL_BOSS_H + 1.6), (0, 0, -1), 'M3', 6))
     holes, st, t = board_mount(L)
     zs = DECK + st
     g = 'carrier mounting' if L == 'C' else 'STM32 mounting'
@@ -510,9 +610,63 @@ def layout_fasteners(L, kit):
         kit.add(g, f'M3 x {st:.0f} mm standoff (female-female)', standoff(x, y, DECK, zs))
         kit.add(g, 'M3 x 6 mm screw', screw((x, y, zs + t), (0, 0, -1), 'M3', 6))
         kit.add(g, 'M3 x 6 mm screw', screw((x, y, WALL_TOP), (0, 0, 1), 'M3', 6))
-    if L in ('A', 'C'):
-        for x in (-35, 12):
-            kit.add('battery ties', 'cable tie 3.6 mm', zip_tie(x, -21.8, 21.8, FLOOR - 3, FLOOR + 20))
-    else:
-        for x in (-54, -2):
-            kit.add('battery ties', 'cable tie 3.6 mm', zip_tie(x, -21.8, 21.8, WALL_TOP, DECK + 20))
+    for x, y, sz in ui_mounts(L):
+        kit.add('OLED / joystick mounting', f'{sz} x {UI_STANDOFF:.0f} mm standoff', standoff(x, y, DECK, DECK + UI_STANDOFF, sz))
+        kit.add('OLED / joystick mounting', f'{sz} x 6 mm screw', screw((x, y, WALL_TOP), (0, 0, 1), sz, 6))
+        t_mod = 1.2 if sz == 'M2' else 1.6
+        kit.add('OLED / joystick mounting', f'{sz} x 4 mm screw', screw((x, y, DECK + UI_STANDOFF + t_mod), (0, 0, -1), sz, 4))
+
+
+UI_HOLES.update({oled_model: (OLED_HOLES, 'M2'), joystick_model: (JOY_HOLES, 'M3')})
+
+
+# ------------------------------------------------------------------ printed clamps for modules without mounting holes
+# A bar across the module (6 mm wide, 2 mm thick) with a foot on each side screwed into the floor (M3 self-tapping
+# into a 2.6 mm pilot hole, 2.5 mm deep) and a lip on each side that presses only on the bare PCB edge (1.5 mm).
+#   along: 'x' = the bar spans the module's length (lips on its short edges), 'y' = spans its width.
+#   at:    where the bar crosses (mm along the other axis, module frame).  h: tallest part under the bar (mm).
+CLAMP_SPEC = {
+    tb6612_model: dict(along='x', at=10.15, h=1.2, screw='M2'),   # headers on both long edges: clamp the short edges
+    buck_model:   dict(along='y', at=6.5, h=4.0, screw='M3'),     # over the chip end, lips clear of the 4 corner pads
+    bms_model:    dict(along='y', at=31.5, h=2.3, screw='M2'),    # between the MOSFETs and the P pads, clear of the resistors
+    mpu_model:    dict(along='x', at=10.0, h=1.0, screw='M2'),    # away from the 8-pin header edge
+    ky016_model:  dict(along='x', at=13.0, h=0.6, screw='M2', w=3.5),   # narrow bar along the edge past the LED + header
+}
+CLAMP_W, CLAMP_T, CLAMP_LIP = 6.0, 2.0, 1.5
+CLAMP_FOOT = {'M3': 6.5, 'M2': 4.5}                  # foot length along the bar: room for the screw head
+PILOT_R = {'M3': 1.3, 'M2': 0.8}                     # self-tapping pilot hole radius in the PLA floor
+PCB_T = 1.6
+
+
+def clamp_local(maker):
+    """(clamp solid, [(x, y, top z)] screw positions) in the module's own frame, z = 0 at the floor."""
+    spec = CLAMP_SPEC[maker]
+    _, (Lm, Wm) = maker()
+    zb = PCB_T + spec['h'] + 0.6                            # bar underside: 0.6 mm over the tallest part
+    zt = zb + CLAMP_T
+    foot = CLAMP_FOOT[spec['screw']]
+    span = Lm if spec['along'] == 'x' else Wm
+    cw = spec.get('w', CLAMP_W)
+    a0, a1 = spec['at'] - cw / 2, spec['at'] + cw / 2
+    def blk(s0, s1, z0, z1):                                # s along the bar, a across it
+        return box(s0, s1, a0, a1, z0, z1) if spec['along'] == 'x' else box(a0, a1, s0, s1, z0, z1)
+    parts = [blk(-foot, span + foot, zb, zt),                              # bar
+             blk(-foot, -0.3, 0.0, zt), blk(span + 0.3, span + foot, 0.0, zt),     # feet
+             blk(-0.3, CLAMP_LIP, PCB_T + 0.05, zt), blk(span - CLAMP_LIP, span + 0.3, PCB_T + 0.05, zt)]  # lips
+    sc = [(-foot / 2 - 0.15, spec['at']), (span + foot / 2 + 0.15, spec['at'])]
+    if spec['along'] == 'y':
+        sc = [(b, a) for a, b in sc]
+    holes = union([cyl(x, y, -1, zt + 1, (M3 / 2 if spec['screw'] == 'M3' else 1.1) + 0.1, 16) for x, y in sc])
+    return union(parts) - holes, [(x, y, zt) for x, y in sc]
+
+
+def clamps(L):
+    """[(name, solid in robot coords, [(x, y, z top) screw points])] for layout L's floor modules."""
+    out = []
+    for name, maker, x0, y0, z, rot in ITEMS[L]:
+        if maker in CLAMP_SPEC and (z == 'floor' or (z == 'deck' and L == 'C')):   # deck clamps: layout C only
+            _, size = maker()
+            pt, man = _transform(rot, size, x0, y0, _level(z))
+            m, sc = clamp_local(maker)
+            out.append((f'{name} clamp', man(m), [(*pt(x, y, zt), CLAMP_SPEC[maker]['screw'], z) for x, y, zt in sc]))
+    return out

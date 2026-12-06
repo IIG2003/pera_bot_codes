@@ -249,8 +249,7 @@ def main():
     }
     for k, m in parts.items():
         assert m.status().name == 'NoError' and not m.is_empty(), k
-        stl(m, OUT / f'{k}.stl')
-        b = np.array(m.bounding_box())
+        b = np.array(m.bounding_box())          # STLs: chassis_optimized/make_optimized.py (one printable set)
         print(f'  {k:20s} {np.round(b[3:] - b[:3], 1)} mm  {m.volume() / 1000 * 1.24:.1f} g')
     check()
     render()

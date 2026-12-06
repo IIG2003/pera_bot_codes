@@ -1,5 +1,12 @@
 # Printed chassis, version 2 (wide and low)
 
+> **One build only.** The robot is the topology-optimized chassis + the Optimus geared 4-bar gripper + the
+> dot-board electronics layout. The Normal / Optimized-claw variants and electronics layouts A / B were removed
+> (they remain in git history). Printable STLs: `chassis_optimized/*.stl` + `chassis_optimized/optimus_gripper/*.stl`
+> (regenerate: `python chassis_optimized/make_optimized.py`). Viewer: `python chassis_optimized/make_viewer_tabs.py`
+> (writes both `robot_assembly.html` files). Collision check: `uv run chassis/check_collisions.py --fasteners`.
+
+
 Version 1 had a tall stack of three boards on 10–55 mm standoffs. Version 2 uses the space the rules and the arena allow. The body is wider, the battery and power modules sit low in the base, and the controller boards lie on one flat top deck.
 
 Run the scripts in this order: `python make_chassis.py`, `python make_claw.py`, `python make_camera.py`, `python make_viewer.py`. They need `numpy`, `matplotlib` and `manifold3d`. Each script checks its parts for collisions:
@@ -49,7 +56,7 @@ Both layouts have the start and calibrate buttons and the blue and green LEDs at
 ![camera](camera_preview.png)
 
 The ESP32-CAM's camera cable is short, so the **whole board tilts with the camera**. The board lies sideways in `camera_pocket.stl`:
-- The board has no screw holes. It drops in from the front, and `camera_cover.stl` clamps its two end strips with 2 M2 screws.
+- The board has no screw holes. It sits in a two-piece case with rounded corners that **snaps shut without screws**, after the Mini Pan-Tilt ESP32-CAM case (printables 459191, CC BY-SA 4.0). The board drops into the back shell (`camera_pocket.stl`) from the front, and the front shell (`camera_cover.stl`) clips on with four latch fingers that hook into a groove along both long sides. It clamps the board's two end strips and has a 10 mm camera opening, a flash window and air slots. To open it, lever a finger out with a fingernail.
 - The pocket's right end wall screws to the horn of a **standard 180° SG90**. A continuous-rotation SG90 can't hold an angle, so it won't work here.
 - The SG90 stands in `camera_tower.stl` at the front right of the deck.
 - The header pins point out of the open back half of the pocket, and the wires (Dupont fits) leave backwards over the deck. Leave about 40 mm of slack for the tilt.
@@ -74,7 +81,7 @@ To make room for the 49 mm-wide pocket and its servo, the claw masts and links m
 | `electronics_deck_A.stl` or `_B.stl` | 1 | 110 × 144 mm, prints flat |
 | `motor_cradle.stl` | 2 | Same part both sides |
 | `caster.stl` | 1 | Holds a ½″ steel ball |
-| `camera_tower.stl`, `camera_pocket.stl`, `camera_cover.stl` | 1 each | Tower and pocket lie on their flat faces; the cover prints face-down |
+| `camera_tower.stl`, `camera_pocket.stl`, `camera_cover.stl` | 1 each | Tower and pocket lie on their flat faces; the front shell prints face-down, fingers up |
 | `lift_mast_left.stl`, `lift_mast_right.stl` | 1 each | |
 | `lift_link.stl` × 3, `lift_link_servo.stl` × 1, `lift_spacer.stl` × 3 | | |
 | `claw_carriage.stl`, `claw_finger_left.stl`, `claw_finger_right.stl` | 1 each | |
@@ -83,7 +90,7 @@ Print settings: PLA or PETG, 0.2 mm layers, 3 walls, 25–30 % infill, no suppor
 
 ## Screws and hardware
 
-The viewer's parts list has the full count for each layout (106 pieces). The main ones:
+The viewer's parts list has every piece. For buying, `firmware/tools/circuit/shopping.html` merges them into seven bulk items (M3×20 and M3×10 cut down to the shorter lengths, M3 nuts, M3 nylocs, M2×8 self-tapping, two standoff lengths) with exact counts. The table below is an older summary; where it differs, the viewer and the shopping page are right.
 
 | Where | What |
 |---|---|
@@ -96,7 +103,7 @@ The viewer's parts list has the full count for each layout (106 pieces). The mai
 | VL53L0X modules | 2 × M2×8 + nut each |
 | Line sensor board | 2 × M3 standoffs (14 mm) under the crossbar |
 | STM32 board | 4 × M3×6 standoffs + 8 × M3×6 screws |
-| ESP32-CAM cover | 2 × M2×8 |
+| ESP32-CAM cover | none: snap fit |
 
 ## Controller values
 

@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PeraBots Shopping List</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: the list you take to the shop for one complete robot
+   IDEA similar parts merged into one bulk buy (one screw length cut down, one servo type, one header strip), each row says what it covers
+   LAYOUT toolbar; summary strip; one table per group; tick boxes and prices remembered in this browser; prints clean */
+:root{color-scheme:light dark;--bg:light-dark(#e9ebee,#1a1d22);--ink:light-dark(#15181d,#e6e9ee);--soft:light-dark(#5a626e,#9aa3af);--line:light-dark(#cfd4db,#2f353e);--panel:light-dark(#ffffff,#22262d);--hl:#ff7a00;--ok:#1f8a4c;--warn:#b26a00}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 "IBM Plex Sans",system-ui,sans-serif}
+h1,h2{font-weight:600;letter-spacing:-.01em;margin:0}
+h1{font-size:clamp(24px,3vw,34px);line-height:1.1}
+h2{font-size:18px}
+a{color:inherit}
+.bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-content:space-between;padding:14px max(3vw,16px);background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.bar p{margin:2px 0 0;color:var(--soft);font-size:14px}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+input,button{font:inherit;font-size:16px;color:var(--ink)}
+input[type=search]{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 12px;min-height:44px;width:min(240px,70vw)}
+button{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 14px;min-height:44px;cursor:pointer}
+button:hover{border-color:var(--soft)}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+:focus-visible{outline:3px solid #2f6bff;outline-offset:2px}
+main{padding:20px max(3vw,16px) 60px;display:grid;gap:20px;max-width:1500px;margin:0 auto}
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 16px}
+.tile b{display:block;font:600 26px/1.2 "IBM Plex Mono",monospace}
+.tile span{color:var(--soft);font-size:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px}
+.card>p{margin:4px 0 12px;color:var(--soft)}
+.head{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;justify-content:space-between}
+.head small{color:var(--soft);font-family:"IBM Plex Mono",monospace}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px;table-layout:fixed;min-width:760px}
+col.c0{width:44px}col.c2{width:110px}col.c3,col.c4{width:64px}col.c5{width:110px}col.c6{width:100px}
+th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--line)}
+th{color:var(--soft);font-weight:500;font-size:13px;white-space:nowrap}
+td.n,th.n{text-align:right;font-family:"IBM Plex Mono",monospace;white-space:nowrap}
+td.ck{width:36px}td.ck input{width:20px;height:20px;margin:0}
+tr.got td:not(.ck){color:var(--soft)}tr.got .item{text-decoration:line-through}
+.item{font-weight:600}
+.code{font-family:"IBM Plex Mono",monospace;font-size:13px;white-space:nowrap}
+.tag{display:inline-block;font-size:12px;border:1px solid var(--line);border-radius:999px;padding:0 8px;margin:2px 4px 0 0;color:var(--soft)}
+.tag.have{border-color:var(--ok);color:var(--ok)}
+.tag.bulk{border-color:var(--hl);color:var(--hl)}
+.covers{color:var(--soft);font-size:13px;margin-top:2px}
+.price{width:90px;text-align:right;font:14px "IBM Plex Mono",monospace;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:4px 6px}
+.note{border-left:3px solid var(--hl);padding:8px 12px;background:color-mix(in srgb,var(--hl) 8%,transparent);border-radius:0 6px 6px 0;margin:10px 0 0;font-size:14px}
+.cut{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:12px}
+.cut div{border:1px solid var(--line);border-radius:6px;padding:10px 12px;font-size:14px}
+.cut b{font-family:"IBM Plex Mono",monospace}
+.hide{display:none}
+@media print{.bar .ctl,.price-col input{display:none}body{background:#fff;color:#000}.bar{position:static}.card,.tile{border-color:#bbb;break-inside:avoid}}
+</style>
+</head>
+<body>
+<header class="bar">
+  <div>
+    <h1>Shopping list</h1>
+    <p>Everything to buy for one robot (Optimus Hand + dot-board build). Similar parts are merged into one bulk buy. Ticks and prices stay in this browser. <a href="schematic.html">Schematic</a> · <a href="perfboard.html">Dot board</a></p>
+  </div>
+  <div class="ctl">
+    <input type="search" id="q" placeholder="Filter parts…" aria-label="Filter parts">
+    <button id="todo" aria-pressed="false">Still to buy</button>
+    <button id="copy">Copy list</button>
+    <button onclick="print()">Print</button>
+    <button id="reset">Clear ticks</button>
+  </div>
+</header>
+<main>
+  <section class="sum" id="sum"></section>
+  <div id="groups"></div>
+  <section class="card">
+    <h2>Screws: buy two lengths, cut the rest</h2>
+    <p>The 3D model uses eleven M3 and five M2 lengths. Buy long screws in bulk and cut them down instead. Thread a nut on first, cut with the stripping-pliers bolt cutter or a hacksaw, file the end, then unscrew the nut: it reforms the first thread.</p>
+    <div class="cut" id="cut"></div>
+    <p class="note">The countersunk motor-cradle and caster screws and the M2 OLED / joystick standoffs are still in the 3D model. Switching them to pan heads in counterbores and to printed posts is the next model change; until then buy the short extras flagged <span class="tag">until model update</span>.</p>
+  </section>
+</main>
+<script>
+// ============================== DATA ======================================================
+// qty = what the robot uses; buy = what to buy (spares / pack size). code = tronic.lk code where we checked it.
+// tags: have = you already have it, bulk = merged buy covering several parts, tmp = until model update
+const GROUPS = [
+ {id:'brain', title:'Controller and radio', note:'The two boards everything else plugs into.', rows:[
+  {item:'DevEBox STM32H743VIT6 board', qty:1, buy:1, code:'', uses:'Main controller: motors, sensors, OLED menu, SD log', tags:['have']},
+  {item:'ESP32-CAM (OV3660) + external antenna', qty:1, buy:1, code:'', uses:'Camera head, vision packets and ESP-NOW link', tags:['have']},
+  {item:'ESP32-CAM-MB USB programmer', qty:1, buy:1, code:'', uses:'Flashing the ESP32-CAM (skip if you use a USB-serial adapter)', tags:[]},
+  {item:'microSD card 8–32 GB', qty:1, buy:1, code:'', uses:'DevEBox run log', tags:[]},
+ ]},
+ {id:'sense', title:'Sensors', note:'', rows:[
+  {item:'VL53L0X ToF breakout', qty:8, buy:9, code:'', uses:'8 distance sensors around the robot. GY-530 (4-pin edge) and CJVL53L0XV2 (6-pin edge) both fit: the model has a header pattern for each', tags:['bulk']},
+  {item:'GY-521 MPU-6050', qty:1, buy:1, code:'', uses:'Gyro / accelerometer, I2C 0x68', tags:[]},
+  {item:'Pololu QTR-8RC reflectance array', qty:1, buy:1, code:'', uses:'Line sensor under the front', tags:[]},
+ ]},
+ {id:'motion', title:'Motion', note:'One servo type for the hand: the lift and the grip both use MG90S, so one spare covers both.', rows:[
+  {item:'GA12-N20 50:1 gear motor with Hall encoder', qty:2, buy:2, code:'RB0267', uses:'Left + right drive (43 mm wheel, 139 mm track in the odometry)', tags:[]},
+  {item:'Wheel 43 × 19 mm, 3 mm D-hole', qty:2, buy:2, code:'RB0003', uses:'Drive wheels', tags:[]},
+  {item:'Ball caster 12 mm (M5 stud)', qty:1, buy:1, code:'RB0265', uses:'Front / rear support', tags:[]},
+  {item:'TB6612FNG dual motor driver', qty:1, buy:1, code:'', uses:'Both drive motors', tags:[]},
+  {item:'MG90S metal-gear servo', qty:2, buy:3, code:'', uses:'Hand lift + hand grip (1 spare)', tags:['bulk']},
+  {item:'SG90 servo, 180° (not continuous)', qty:1, buy:1, code:'', uses:'Camera tilt', tags:[]},
+ ]},
+ {id:'power', title:'Power', note:'2S Li-ion → BMS → switch → motor driver and one XL4015 for every 5 V load; two AMS1117 for the two 3.3 V rails.', rows:[
+  {item:'18650 Li-ion cell (same brand and batch)', qty:2, buy:2, code:'', uses:'7.4 V pack', tags:[]},
+  {item:'2 × 18650 battery holder', qty:1, buy:1, code:'', uses:'Pack (no rubber band: the holder clips hold the cells)', tags:[]},
+  {item:'2S 20A balanced BMS (green)', qty:1, buy:1, code:'MD0909', price:350, uses:'Cell protection + balancing (the HW-882 works but has no balancing)', tags:[]},
+  {item:'XL4015 5 A CC/CV buck (red)', qty:1, buy:1, code:'MD0788', price:550, uses:'All 5 V: DevEBox, ESP32-CAM, QTR, 3 servos, both AMS1117', tags:[]},
+  {item:'AMS1117-3.3 module', qty:2, buy:2, code:'MD0493', uses:'3V3 aux rail (TB6612 logic, encoders, MPU, OLED) + 3V3 ToF rail', tags:['have']},
+  {item:'Slide / rocker switch, ≥ 3 A', qty:1, buy:1, code:'', uses:'Main power', tags:[]},
+  {item:'2S 8.4 V Li-ion charger', qty:1, buy:1, code:'', uses:'Charging through the BMS (skip if you charge cells separately)', tags:[]},
+ ]},
+ {id:'ui', title:'Display and controls', note:'', rows:[
+  {item:'0.96" SSD1306 OLED, I2C, yellow/blue', qty:1, buy:1, code:'DM0025', uses:'Diagnostic screen + menu (START, calibrate)', tags:['have']},
+  {item:'5-way joystick + SET + RST module', qty:1, buy:1, code:'MD1073', uses:'Menu keys (replaces the two push buttons)', tags:[]},
+  {item:'KY-016 RGB LED module', qty:1, buy:1, code:'MD0596', uses:'Status light (replaces the two LEDs)', tags:[]},
+ ]},
+ {id:'board', title:'Board and wiring (shared bulk)', note:'Header strips are cut to length: one strip type each covers every socket and header on the board.', rows:[
+  {item:'Double-sided dot board 7 × 9 cm (24 × 30 holes)', qty:1, buy:2, code:'', uses:'Carrier board (1 spare for mistakes)', tags:[]},
+  {item:'Female header 1 × 40, 2.54 mm', qty:4, buy:5, code:'', uses:'DevEBox sockets 4 × 22 pins, AMS1117 sockets 2 × 3, KY-016 socket 1 × 4 (98 pins)', tags:['bulk']},
+  {item:'Male header 1 × 40, 2.54 mm', qty:2, buy:3, code:'', uses:'All 15 board connectors: motors, encoders, camera, servos, I2C, ToF, joystick, QTR, power (69 pins)', tags:['bulk']},
+  {item:'Dupont jumper wires F-F 20 cm, 40 pack', qty:2, buy:2, code:'', uses:'ToF, QTR, MPU, OLED, joystick, ESP32-CAM leads (~70 wires)', tags:['bulk']},
+  {item:'Silicone wire 22 AWG red + black, 2 m each', qty:1, buy:1, code:'', uses:'Battery → BMS → switch → XL4015 → board power', tags:[]},
+  {item:'Solid tinned wire 0.5 mm (or 26–30 AWG wire-wrap)', qty:1, buy:1, code:'', uses:'25 jumpers and 9 bus runs on the board underside', tags:[]},
+  {item:'10 kΩ resistor', qty:1, buy:5, code:'', uses:'TB6612 STBY pull-down', tags:[]},
+  {item:'Heat-shrink tube assortment', qty:1, buy:1, code:'', uses:'Power joints, soldered ToF leads', tags:[]},
+ ]},
+ {id:'fix', title:'Screws, nuts and standoffs', note:'Seven bulk items cover the whole robot. Quantities include about 30 % spare. The servo-bag screws come free with the servos.', rows:[
+  {item:'M3 × 20 pan-head screw', qty:19, buy:25, code:'', uses:'Hand gear pivots ×4, lift spacers ×3; cut to 16 (motor cradles ×4), 14 (jaws ×4), 12 (lift ears ×4)', tags:['bulk']},
+  {item:'M3 × 10 pan-head screw', qty:48, buy:60, code:'', uses:'ToF ×3, camera tower + pivot ×4, masts ×4, deck lugs ×4; cut to 8 (ToF ×10), 6 (×19: carrier, line sensor, XL4015, OLED / joystick), 4 (×4)', tags:['bulk']},
+  {item:'M3 hex nut', qty:27, buy:40, code:'', uses:'Every nut trap in the base, deck and towers', tags:['bulk']},
+  {item:'M3 nyloc nut', qty:15, buy:20, code:'', uses:'Everything that pivots: hand gears, jaws, lift ears', tags:['bulk']},
+  {item:'M2 × 8 self-tapping screw', qty:15, buy:30, code:'', uses:'Module clamps ×6 (the two M2 × 9 floor clamps take M2 × 8 too), servo tabs ×6, tilt horn + hand pinion ×3 (cut to 6, or use the servo-bag screws)', tags:['bulk']},
+  {item:'M3 × 10 standoff, female-female', qty:4, buy:6, code:'', uses:'Dot board (carrier) above the deck', tags:[]},
+  {item:'M3 × 15 standoff, female-female', qty:2, buy:4, code:'', uses:'Line sensor board under the deck', tags:[]},
+  {item:'M3 × 16 + M3 × 8 countersunk screw', qty:6, buy:6, code:'', uses:'Motor cradles ×4 (M3 × 16), caster ×2 (M3 × 8). Or cut pan heads from the bulk screws once the model uses counterbores', tags:['tmp']},
+  {item:'M3 × 6 standoff ×4, M2 × 6 standoff ×4, M2 × 4 ×4, M2 × 6 ×4', qty:16, buy:16, code:'', uses:'OLED (M2) and joystick (M3) mounts, until they sit on printed posts', tags:['tmp']},
+ ]},
+ {id:'print', title:'3D printing', note:'Printable set: chassis_optimized/*.stl (13) + optimus_gripper/*.stl (8). The camera case snaps shut: no screws.', rows:[
+  {item:'PETG filament 1 kg', qty:1, buy:1, code:'', uses:'All 21 printed parts, with plenty left for reprints', tags:[]},
+ ]},
+];
+
+// The cut-down plan shown under the tables (model length → buy as)
+const CUTS = [
+ ['M3 × 20', 'as is', '7 (hand gear pivots, lift spacers)'],
+ ['M3 × 16', 'cut from M3 × 20', '4 (motor cradles: countersunk until the model update)'],
+ ['M3 × 14', 'cut from M3 × 20', '4 (jaw pivots)'],
+ ['M3 × 12', 'cut from M3 × 20', '4 (lift ears)'],
+ ['M3 × 10', 'as is', '15 (ToF, camera tower / pivot, masts, deck lugs)'],
+ ['M3 × 8', 'cut from M3 × 10', '10 (ToF sensors; +2 countersunk caster screws)'],
+ ['M3 × 6', 'cut from M3 × 10', '19 (carrier board, line sensor, XL4015 bosses, joystick)'],
+ ['M3 × 4', 'cut from M3 × 10', '4 (joystick standoffs)'],
+ ['M2 × 8 self-tapping', 'as is', '12 (module clamps incl. the two M2 × 9, servo tabs)'],
+ ['M2 × 6 self-tapping', 'servo bag, or cut M2 × 8', '3 (tilt horn, hand pinion)'],
+];
+
+// ============================== STATE (this browser only) =================================
+const KEY = 'perabots-shopping-v1';
+let st = {}; try { st = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { st = {}; }
+st.got ??= {}; st.price ??= {};
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
+const rid = (g, r) => g.id + ':' + r.item;
+const price = (g, r) => { const v = st.price[rid(g, r)]; return v !== undefined && v !== '' ? +v : (r.price ?? null); };
+const TAGTXT = {have:'you have it', bulk:'merged buy', tmp:'until model update'};
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function render() {
+  const q = document.getElementById('q').value.trim().toLowerCase();
+  const todo = document.getElementById('todo').getAttribute('aria-pressed') === 'true';
+  let lines = 0, got = 0, total = 0, priced = 0, unpriced = 0;
+  document.getElementById('groups').innerHTML = GROUPS.map(g => {
+    let gsum = 0;
+    const rows = g.rows.map(r => {
+      const id = rid(g, r), have = st.got[id] ?? r.tags.includes('have');
+      lines++; if (have) got++;
+      const p = price(g, r);
+      if (!have) { if (p !== null) { total += p * r.buy; priced++; } else unpriced++; }
+      if (p !== null) gsum += p * r.buy;
+      const text = (r.item + ' ' + r.uses + ' ' + r.code).toLowerCase();
+      const hidden = (q && !text.includes(q)) || (todo && have);
+      return `<tr class="${have ? 'got' : ''} ${hidden ? 'hide' : ''}">
+        <td class="ck"><input type="checkbox" data-id="${esc(id)}" ${have ? 'checked' : ''} aria-label="Have ${esc(r.item)}"></td>
+        <td><div class="item">${esc(r.item)}</div><div class="covers">${esc(r.uses)}</div>${r.tags.map(t => `<span class="tag ${t}">${TAGTXT[t]}</span>`).join('')}</td>
+        <td class="code">${r.code ? esc(r.code) : '<span style="color:var(--soft)">–</span>'}</td>
+        <td class="n">${r.qty}</td><td class="n"><b>${r.buy}</b></td>
+        <td class="n price-col"><input class="price" inputmode="numeric" data-p="${esc(id)}" value="${p ?? ''}" placeholder="Rs." aria-label="Unit price ${esc(r.item)}"></td>
+        <td class="n">${p !== null ? (p * r.buy).toLocaleString() : ''}</td></tr>`;
+    }).join('');
+    const vis = !rows.match(/<tr class="[^"]*"/g)?.every(t => t.includes('hide'));
+    return `<section class="card ${vis ? '' : 'hide'}" style="margin-bottom:20px"><div class="head"><h2>${esc(g.title)}</h2><small>${g.rows.length} lines${gsum ? ' · Rs. ' + gsum.toLocaleString() : ''}</small></div>
+      ${g.note ? `<p>${esc(g.note)}</p>` : ''}<div class="scroll"><table><colgroup><col class=c0><col><col class=c2><col class=c3><col class=c4><col class=c5><col class=c6></colgroup><thead><tr><th></th><th>Part · what it covers</th><th>Store code</th><th class="n">Used</th><th class="n">Buy</th><th class="n">Unit Rs.</th><th class="n">Line Rs.</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+  }).join('');
+  document.getElementById('sum').innerHTML =
+    `<div class="tile"><b>${lines}</b><span>lines to shop</span></div>` +
+    `<div class="tile"><b>${got}/${lines}</b><span>ticked as have / bought</span></div>` +
+    `<div class="tile"><b>Rs. ${total.toLocaleString()}</b><span>still to spend, priced lines (${priced})</span></div>` +
+    `<div class="tile"><b>${unpriced}</b><span>lines still to buy without a price yet</span></div>`;
+}
+
+document.getElementById('cut').innerHTML = CUTS.map(([len, how, n]) => `<div><b>${len}</b> · ${how}<br><span style="color:var(--soft)">${n}</span></div>`).join('');
+document.getElementById('groups').addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.id) { st.got[t.dataset.id] = t.checked; save(); render(); }
+  if (t.dataset.p) { const v = t.value.replace(/[^0-9.]/g, ''); st.price[t.dataset.p] = v; save(); render(); }
+});
+document.getElementById('q').addEventListener('input', render);
+document.getElementById('todo').addEventListener('click', e => { const b = e.currentTarget; b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); render(); });
+document.getElementById('reset').addEventListener('click', () => { if (confirm('Clear all ticks? Prices are kept.')) { st.got = {}; save(); render(); } });
+document.getElementById('copy').addEventListener('click', async e => {
+  const out = [];
+  for (const g of GROUPS) {
+    const rows = g.rows.filter(r => !(st.got[rid(g, r)] ?? r.tags.includes('have')));
+    if (!rows.length) continue;
+    out.push('## ' + g.title);
+    for (const r of rows) out.push(`- ${r.buy} × ${r.item}${r.code ? ' [' + r.code + ']' : ''}`);
+  }
+  const txt = out.join('\n');
+  try { await navigator.clipboard.writeText(txt); e.currentTarget.textContent = 'Copied'; }
+  catch (err) { prompt('Copy the list:', txt); }
+  setTimeout(() => document.getElementById('copy').textContent = 'Copy list', 1500);
+});
+render();
+</script>
+</body>
+</html>
