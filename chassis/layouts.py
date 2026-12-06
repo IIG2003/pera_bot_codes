@@ -13,7 +13,7 @@ the hole and part positions here are scaled from its photo (+-1 mm), so measure
 your board and correct STM32_HOLES if they differ.
 
 Modules without mounting holes (buck, motor driver, BMS, IMU, expander) are
-held with double-sided foam tape. The battery holder uses 2 cable ties.
+held with double-sided foam tape. The battery holder needs no ties: it retains its cells itself.
 Robot frame as in make_chassis.py: x forward, y left, z up, mm.
 """
 import math
@@ -486,10 +486,6 @@ def deck_cuts(L):
     cuts += [cyl(22.5, 69.0, z0, z1, 1.2), cyl(30.5, 69.0, z0, z1, 1.2)]      # LED legs
     if L in ('A', 'C'):
         cuts.append(slot(-18, 0, 0, 0, z0, z1, 7))                       # wires up from the base
-    if L == 'B':
-        for x in (-54, -2):                                              # battery cable ties
-            for s in (1, -1):
-                cuts.append(box(x - 2, x + 2, s * 23 - 1.5, s * 23 + 1.5, z0, z1))
     return cuts
 
 
@@ -499,15 +495,12 @@ def base_cuts(L):
     cuts = [box(ENC_SLOT_X[0], ENC_SLOT_X[1], s * ENC_SLOT_ABS_Y[0], s * ENC_SLOT_ABS_Y[1], FLOOR - 4, FLOOR + 1) if s > 0
             else box(ENC_SLOT_X[0], ENC_SLOT_X[1], -ENC_SLOT_ABS_Y[1], -ENC_SLOT_ABS_Y[0], FLOOR - 4, FLOOR + 1)
             for s in (1, -1)]
-    if L in ('A', 'C'):
-        for x in (-35, 12):                                              # battery cable ties
-            for s in (1, -1):
-                cuts.append(box(x - 2, x + 2, s * 23 - 1.5, s * 23 + 1.5, FLOOR - 4, FLOOR + 1))
+    # no battery cable-tie slots: the 2x18650 holder retains its cells (inward corner lips)
     return cuts
 
 
 def layout_fasteners(L, kit):
-    """Add layout L's screws, standoffs and cable ties to a fasteners.Kit."""
+    """Add layout L's screws and standoffs to a fasteners.Kit."""
     holes, st, t = board_mount(L)
     zs = DECK + st
     g = 'carrier mounting' if L == 'C' else 'STM32 mounting'
@@ -520,12 +513,6 @@ def layout_fasteners(L, kit):
         kit.add('OLED / joystick mounting', f'{sz} x 6 mm screw', screw((x, y, WALL_TOP), (0, 0, 1), sz, 6))
         t_mod = 1.2 if sz == 'M2' else 1.6
         kit.add('OLED / joystick mounting', f'{sz} x 4 mm screw', screw((x, y, DECK + UI_STANDOFF + t_mod), (0, 0, -1), sz, 4))
-    if L in ('A', 'C'):
-        for x in (-35, 12):
-            kit.add('battery ties', 'cable tie 3.6 mm', zip_tie(x, -21.8, 21.8, FLOOR - 3, FLOOR + 20))
-    else:
-        for x in (-54, -2):
-            kit.add('battery ties', 'cable tie 3.6 mm', zip_tie(x, -21.8, 21.8, WALL_TOP, DECK + 20))
 
 
 UI_HOLES.update({oled_model: (OLED_HOLES, 'M2'), joystick_model: (JOY_HOLES, 'M3')})
