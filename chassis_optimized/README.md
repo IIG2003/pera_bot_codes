@@ -37,9 +37,12 @@ ear. `run_lift_drive_fea.py` (worst case: right ear carries nothing, hand + 50 g
 | Base plate | Right-ear droop at 3 g | Hand tilt | FoS |
 |---|---:|---:|---:|
 | 7.5 x 3 mm rear beam only | 7.8 mm | 3.6 deg | 3.0 |
-| + 14 mm deep T-beam web, ear to ear (current) | 1.9 mm (about 0.6 mm at rest) | 0.9 deg | 6.4 |
+| + 14 mm deep T-beam web, ear to ear, 14 mm ds_f window (current) | 2.2 mm (about 0.7 mm at rest) | 1.05 deg | 6.4 |
 
-The web sits at x = -1.5..1.6, behind the block (pickup check still clear).
+The web sits at x = -1.5..1.6, behind the block (pickup check still clear). With the hand lowered it is 0.8 mm in
+front of the ds_f chip, so it has a 14 mm window in the middle for the laser (mid-span the deck plate carries
+the load). The top edge of the ds_f cone still grazes the underside of the hand plate 35 mm out when lowered
+(it always did): bench-test that ds_f reads the block, not the plate.
 
 Servo torque (links horizontal, worst point): hand + 50 g block needs about 71 N.mm, about 3x below the
 MG90S stall torque (216 N.mm); a 150 g block needs 138 N.mm (1.6x), which lifts but runs the servo hot.

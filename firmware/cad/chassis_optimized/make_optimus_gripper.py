@@ -111,6 +111,7 @@ NUT_POCKET_AF = NUT['M3'][0] + 0.3          # 5.8 mm
 NUT_POCKET_R = NUT_POCKET_AF / 2 / math.cos(math.pi / 6)
 EAR_PAD = 4.0                               # lift ears thickened inward round the pivots for the nyloc pockets
 NYL_EAR_D = 3.2                             # nyloc pocket depth in the ear (0.8 mm of the 4 mm nut stands proud)
+DSF_WIN = 14.0                              # ds_f window in the web (y width)
 SPINE_D = 14.0                              # rear T-beam web depth under the base (stiffens the one-sided lift drive)
 MAS_CB_D = 1.2                              # master bolt head counterbore under the base (head 1.3 mm proud)
 JAW_NUT_Z = (28.3, 32.3)                    # outer jaw pivot nyloc, in a side-entry slot
@@ -336,6 +337,9 @@ def make_base_plate() -> m3d.Manifold:
         # at 3 g 7.8 -> ~2 mm)
         box(-1.5, 1.6, -claw.FRAME_Y[0], claw.FRAME_Y[0], z0 - SPINE_D, z0),   # behind the block (x >= 2)
     ])
+    # window in the web for the ds_f laser (VL53L0X 25 deg cone): the lowered hand puts the web 0.8 mm in
+    # front of the chip. Mid-span the wide deck plate carries the load, so the web isn't needed there.
+    rear_beam = rear_beam - box(-2.0, 2.0, -DSF_WIN / 2, DSF_WIN / 2, z0 - SPINE_D - 1.0, z0 - 0.01)
 
     # Side ears matching make_claw.py's EXACT 4-bar lift pivot bolts (C_OFF, LINK_H)!
     ears = []
