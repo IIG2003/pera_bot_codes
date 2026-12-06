@@ -33,8 +33,18 @@ button:hover{border-color:var(--soft)}
 @media(max-width:1000px){.work{grid-template-columns:minmax(0,1fr)}}
 .sheetbox{background:#8d939b;border-radius:8px;overflow:hidden;position:relative;height:min(78vh,900px);min-height:420px;touch-action:none;cursor:grab}
 .sheetbox.drag{cursor:grabbing}
+.sheetbox,.sheetbox *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+body.dragging{-webkit-user-select:none;user-select:none}
 #sch{width:100%;height:100%;display:block}
 .hint{position:absolute;left:10px;bottom:8px;font-size:13px;color:#fff;background:#0008;padding:3px 8px;border-radius:4px;pointer-events:none}
+.fsbar{display:none;position:absolute;top:12px;right:12px;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 24px)}
+.fsbar button{background:#fff;color:#15181d;border-color:#c3c8cf;box-shadow:0 2px 8px #0003}
+.fsnet{font:600 15px "IBM Plex Mono",monospace;color:#fff;background:#c44b00;padding:9px 12px;border-radius:6px;display:none}
+.fsnet.on{display:inline-block}
+.sheetbox:fullscreen{height:100vh;max-height:none;border-radius:0}
+.sheetbox:-webkit-full-screen{height:100vh;max-height:none;border-radius:0}
+.sheetbox.full{position:fixed;inset:0;height:100%;z-index:50;border-radius:0}
+.sheetbox:fullscreen .fsbar,.sheetbox:-webkit-full-screen .fsbar,.sheetbox.full .fsbar{display:flex}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;align-self:start}
 .panel p{color:var(--soft);margin:6px 0}
 .ends{list-style:none;padding:0;margin:8px 0 0;font:14px/1.5 "IBM Plex Mono",monospace}
@@ -85,13 +95,15 @@ tr.net:hover td{background:color-mix(in srgb,var(--hl) 10%,transparent)}
     <button id="zin" aria-label="Zoom in">+</button>
     <button id="zout" aria-label="Zoom out">−</button>
     <button id="fit">Fit</button>
+    <button id="fs" title="Full screen (F)">Full screen</button>
     <button id="svg">Save SVG</button>
     <button id="prt">Print</button>
   </div>
 </header>
 
 <section class="work">
-  <div class="sheetbox" id="box"><svg id="sch" role="img" aria-label="Robot schematic"></svg><div class="hint">Drag to pan · wheel or pinch to zoom · click a net to trace it</div></div>
+  <div class="sheetbox" id="box"><svg id="sch" role="img" aria-label="Robot schematic"></svg><div class="hint">Drag to pan · wheel or pinch to zoom · click a net to trace it · F for full screen</div>
+    <div class="fsbar"><span class="fsnet" id="fsnet"></span><button data-z="in" aria-label="Zoom in">+</button><button data-z="out" aria-label="Zoom out">−</button><button data-z="fit">Fit</button><button id="fsx">Exit full screen</button></div></div>
   <aside class="panel" id="panel" aria-live="polite"></aside>
 </section>
 
@@ -273,7 +285,12 @@ function zoom(f, cx, cy) {
 }
 box.addEventListener('wheel', e => { e.preventDefault(); const r = sch.getBoundingClientRect(); zoom(e.deltaY > 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top); }, {passive: false});
 const ptrs = new Map(); let last = null, pinch = 0, moved = 0;
-box.addEventListener('pointerdown', e => { box.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, e); last = e; moved = 0; box.classList.add('drag'); });
+box.addEventListener('pointerdown', e => {
+  if (e.button > 0) return;
+  e.preventDefault();                     // No text selection / native image drag while panning
+  window.getSelection()?.removeAllRanges();
+  document.body.classList.add('dragging');
+  box.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, e); last = e; moved = 0; box.classList.add('drag'); });
 box.addEventListener('pointermove', e => {
   if (!ptrs.has(e.pointerId)) return;
   ptrs.set(e.pointerId, e);
@@ -287,8 +304,10 @@ box.addEventListener('pointermove', e => {
   moved += Math.abs(e.clientX - last.clientX) + Math.abs(e.clientY - last.clientY);
   last = e; apply();
 });
-const up = e => { ptrs.delete(e.pointerId); pinch = 0; if (!ptrs.size) box.classList.remove('drag'); };
-box.addEventListener('pointerup', e => { up(e); if (moved < 5) { const g = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-net]'); select(g ? g.dataset.net : null); } });
+const up = e => { ptrs.delete(e.pointerId); pinch = 0; if (!ptrs.size) { box.classList.remove('drag'); document.body.classList.remove('dragging'); } };
+box.addEventListener('selectstart', e => e.preventDefault());
+box.addEventListener('dragstart', e => e.preventDefault());
+box.addEventListener('pointerup', e => { up(e); if (e.target.closest('.fsbar')) return; if (moved < 5) { const g = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-net]'); select(g ? g.dataset.net : null); } });
 box.addEventListener('pointercancel', up);
 
 // ============================== NET TRACING ==================================================
@@ -299,6 +318,9 @@ function select(net, focus) {
   cur = net;
   sch.querySelectorAll('.hl').forEach(e => e.classList.remove('hl'));
   sch.querySelectorAll('[data-ref]').forEach(e => e.classList.remove('dimmed'));
+  const chip = document.getElementById('fsnet');
+  chip.textContent = net && nets[net] ? net + ' · ' + nets[net].length + ' ends' : '';
+  chip.classList.toggle('on', !!(net && nets[net]));
   if (!net || !nets[net]) { panelIdle(); return; }
   sch.querySelectorAll(`[data-net="${CSS.escape(net)}"]`).forEach(e => e.classList.add('hl'));
   const ends = nets[net];
@@ -336,6 +358,41 @@ document.getElementById('svg').onclick = () => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
+
+
+// ============================== FULL SCREEN ==================================================
+const fsBtn = document.getElementById('fs');
+const isFull = () => document.fullscreenElement === box || document.webkitFullscreenElement === box || box.classList.contains('full');
+function syncFs() { fsBtn.textContent = isFull() ? 'Exit full screen' : 'Full screen'; fit(); }
+function toggleFs() {
+  if (isFull()) {
+    if (box.classList.contains('full')) box.classList.remove('full');
+    else (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+  } else {
+    const req = box.requestFullscreen || box.webkitRequestFullscreen;
+    if (req) Promise.resolve(req.call(box)).catch(() => box.classList.add('full')).finally(syncFs);
+    else box.classList.add('full');      // iPhone Safari: no element full screen -> fill the window
+  }
+  syncFs();
+}
+fsBtn.onclick = toggleFs;
+document.getElementById('fsx').onclick = toggleFs;
+document.addEventListener('fullscreenchange', syncFs);
+document.addEventListener('webkitfullscreenchange', syncFs);
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input')) return;
+  if (e.key === 'f' || e.key === 'F') { e.preventDefault(); toggleFs(); }
+  else if (e.key === 'Escape' && box.classList.contains('full')) toggleFs();
+  else if (e.key === '+' || e.key === '=') zoom(1 / 1.3);
+  else if (e.key === '-') zoom(1.3);
+  else if (e.key === '0') fit();
+});
+box.querySelectorAll('[data-z]').forEach(b => b.addEventListener('click', e => {
+  e.stopPropagation();
+  b.dataset.z === 'in' ? zoom(1 / 1.3) : b.dataset.z === 'out' ? zoom(1.3) : fit();
+}));
+// Overlay buttons must not start a pan / net click on the sheet
+box.querySelector('.fsbar').addEventListener('pointerdown', e => e.stopPropagation());
 
 // ============================== TABLES =======================================================
 const netTbl = document.getElementById('nets');
