@@ -485,6 +485,9 @@ def main():
     ap.add_argument("--run-name", default="")
     ap.add_argument("--port-base", type=int, default=47000, help="UDP port base (run several sims side by side)")
     ap.add_argument("--no-stm32", action="store_true", help="fake STM32 telemetry instead of stm32_sim")
+    ap.add_argument("--physics", nargs="?", const="flat", default=None, metavar="SCENE",
+                    help="MuJoCo physics for the STM32's motors / encoders / gyro / ToF / line sensor: 'flat' (default, "
+                         "endless floor like the kinematic model) or an arena scene: start, line, maze, piece, open")
     args = ap.parse_args()
     random.seed(args.seed)
     global AIR_PORT, STM_CTRL_PORT
@@ -523,7 +526,8 @@ def main():
                      "SIM_FLASH_FILE": os.path.join(run_dir, "stm32_flash.bin"),
                      "SIM_SD_IMAGE": os.path.join(run_dir, "sd.img"),
                      "SIM_OLED_FILE": os.path.join(run_dir, "oled.txt"),
-                     "SIM_CTRL_PORT": str(STM_CTRL_PORT), "SIM_UART_PORT": str(pb + 11), "SIM_UART_PEER": str(pb + 10)},
+                     "SIM_CTRL_PORT": str(STM_CTRL_PORT), "SIM_UART_PORT": str(pb + 11), "SIM_UART_PEER": str(pb + 10),
+                     **physics_env(args.physics)},
                     on_board_event)
         stm_mon = StmMonitor()
         stm_mon.start()
@@ -770,6 +774,7 @@ def report(host, events, resets, air, run_dir, args, mem, leak_results, stm_mon=
     out = []
     out.append("=" * 78)
     out.append(f"PeraBots SIL report  duration={args.duration:.0f}s rssi={args.rssi} dBm scenario={args.scenario} "
+               f"physics={args.physics or 'kinematic'} "
                f"cpu_slowdown={args.slowdown}x")
     out.append("=" * 78)
     for name, ok, detail in checks:
@@ -884,6 +889,16 @@ def ui_test(host, mon, results, t_start=32.0):
                     f"after 1 MID run={s_one.get('run')}, after confirm run={s_run.get('run')}, after RST hold run={s_stop.get('run')}"))
     results.append(("ui: RST held 1 s = STOP motors", moving > 0 and s.get("pwm_l") == 0 and s.get("pwm_r") == 0,
                     f"PWM before {moving}, after {s.get('pwm_l')}/{s.get('pwm_r')}"))
+
+
+def physics_env(scene):
+    """Environment for stm32_sim's MuJoCo physics (sim/physics/, see sim/stm32shim/phys.h)."""
+    if not scene:
+        return {}
+    pdir = os.path.join(ROOT, "sim", "physics")
+    if scene == "flat":
+        return {"SIM_PHYS": "1", "SIM_PHYS_MODEL": os.path.join(pdir, "perabots_flat.xml"), "SIM_PHYS_POSE": "0,0,90"}
+    return {"SIM_PHYS": "1", "SIM_PHYS_MODEL": os.path.join(pdir, "perabots.xml"), "SIM_PHYS_SCENE": scene}
 
 
 def drive_test(host, mon, results, t_start=8.0):

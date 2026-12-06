@@ -37,6 +37,33 @@ target("stm32_sim")
               "../stm32h7/app/third_party/fatfs/ff.c")
     add_includedirs("stm32shim", "../stm32h7/app", "../stm32h7/app/drivers", "../stm32h7/app/third_party/fatfs")
     add_cxflags("-Wno-unused-parameter", "-Wno-deprecated-volatile", "-Wno-unused-function")
+    -- MuJoCo physics (SIM_PHYS=1): linked in when the framework is installed (brew install --cask mujoco)
+    add_files("stm32shim/phys_mujoco.cpp")
+    on_load(function (target)
+        local fw = "/Applications/MuJoCo.app/Contents/Frameworks"
+        local libs = os.files(fw .. "/mujoco.framework/Versions/A/libmujoco.*.dylib")
+        if #libs > 0 then
+            target:add("defines", "PB_MUJOCO")
+            target:add("cxflags", "-F" .. fw, {force = true})              -- <mujoco/mujoco.h>
+            target:add("ldflags", libs[1], "-Wl,-rpath," .. fw, {force = true})   -- install name: @rpath/mujoco.framework/...
+        end
+    end)
+
+-- Drive-train check: kinematic model vs MuJoCo on identical pin-level commands
+target("phys_check")
+    set_kind("binary")
+    set_languages("c++20")
+    add_files("stm32shim/phys_check.cpp", "stm32shim/phys_mujoco.cpp")
+    add_includedirs("stm32shim")
+    on_load(function (target)
+        local fw = "/Applications/MuJoCo.app/Contents/Frameworks"
+        local libs = os.files(fw .. "/mujoco.framework/Versions/A/libmujoco.*.dylib")
+        if #libs > 0 then
+            target:add("defines", "PB_MUJOCO")
+            target:add("cxflags", "-F" .. fw, {force = true})
+            target:add("ldflags", libs[1], "-Wl,-rpath," .. fw, {force = true})
+        end
+    end)
 
 target("sd_tool")
     set_kind("binary")

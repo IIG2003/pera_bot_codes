@@ -18,13 +18,14 @@ Everything comes from Homebrew. One go:
 
 ```fish
 brew install xmake uv node cmake ninja llvm raylib arduino-cli open-ocd
-brew install --cask gcc-arm-embedded
+brew install --cask gcc-arm-embedded mujoco
 arduino-cli core install esp32:esp32
 ```
 
 What each is for: `xmake` builds and flashes everything, `cmake` + `ninja` + `gcc-arm-embedded` build the STM32
 firmware, `llvm` + `raylib` build PeraBots Studio and the simulator, `arduino-cli` (with the ESP32 core) builds the
-camera and dongle code, `open-ocd` talks to the ST-Link, `uv` runs the 3D scripts, `node` exports the dot board.
+camera and dongle code, `open-ocd` talks to the ST-Link, `uv` runs the 3D scripts, `node` exports the dot board, `mujoco` is the physics
+engine for the simulator (optional: without it the simulator uses its simple motion model).
 Check it all works: `xmake build stm32h7` and `cd studio; xmake build -P .` should both say `build ok`.
 
 ### 0. One-time setup (saves a lot of typing)
@@ -146,6 +147,25 @@ Not sure of the USB port name? Run `ls /dev/cu.*` with the board plugged in, and
 | Long one-hour run | `xmake sim -- --duration 3600` |
 | Watch it live in Studio | `xmake sim -- --studio --scenario clean` |
 | Everything (about 21 min) | `python3 sim/suite.py` |
+
+**Real physics (MuJoCo).** Add `--physics` and the STM32's wheels, encoders, gyro, distance sensors and line sensor
+come from a physics engine instead of the simple motion model: real mass and inertia from the 3D model, tyre grip
+and slip, tipping, bumping into things.
+
+| Do this | Command |
+|---|---|
+| Same tests, physics on, endless flat floor | `xmake sim -- --scenario clean --physics` |
+| Physics in the real arena (scenes: `start`, `line`, `maze`, `piece`, `open`) | `xmake sim -- --scenario clean --physics open` |
+| Check physics against the simple model (same motor pin commands into both) | `SIM_PHYS=1 SIM_PHYS_MODEL=sim/physics/perabots_flat.xml SIM_PHYS_POSE=0,0,90 sim/bin/phys_check` |
+| Changed the 3D design? Rebuild the physics robot | `cd cad/chassis` then `cadpy ../../sim/physics/make_world.py` |
+
+How it matches the hardware: the firmware's motor pins (STBY, IN1/IN2, PWM duty) go through one decoder into both
+models, encoders count 1400 per wheel turn, forward positive, right motor 4 % weaker, true wheel 43.8 mm. Straight
+driving matches the simple model to within 1 % (speed, ticks, 80 ms response, distance); turns differ a few % because
+physics includes real tyre and inertia effects.
+
+Sensor order the physics assumes (wire the robot the same way): ToF1 front, ToF2 front-left 45°, ToF3 front-right 45°,
+ToF4 left 70°, ToF5 right 70°, ToF6 left, ToF7 right, ToF8 back. Line sensor D1 is on the robot's **left**, D8 on its right.
 
 Each run saves its logs in `sim/out/<date_time>/`. They pile up (about 2 MB each); delete old ones when you
 don't need them: `rm -rf sim/out/20261205_*` (that example removes every run from 5 Dec).

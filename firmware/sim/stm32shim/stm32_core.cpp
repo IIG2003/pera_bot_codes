@@ -15,6 +15,7 @@
 //   CPU     : firmware CPU time dilated SIM_CPU_SLOWDOWN x (default 4: Cortex-M7 @480 MHz vs M1).
 //   Control : UDP SIM_CTRL_PORT: fault commands in, 1 Hz JSON status out.
 
+#include "phys.h"
 #include "stm32h7xx_hal.h"
 #include "i2c.h"
 #include "pb_platform.h"
@@ -271,9 +272,13 @@ const int kXsPin[8]  = {2, 8, 10, 12, 14, 10, 12, 14};
 uint64_t led_toggles = 0;
 int scl_edges = 0;
 
+bool phys_on();   // MuJoCo physics active (defined with the drive train below)
+
 double qtr_decay_us(int i) {
     const bool ir = ports[4].odr & (1U << 6);
     if (!ir) return 2700.0; // No IR emitted: nothing reflects -> every channel times out
+    if (phys_on())          // MuJoCo: brightness of the floor under each sensor (D1 = robot's left)
+        return 180.0 + (1.0 - phys::qtr_reflect(i)) * 1700.0 + std::uniform_real_distribution<double>(-25, 25)(rng);
     const double t = now_us() / 1e6;
     const double c = 3.5 + 2.6 * std::sin(0.5 * t);
     const double black = std::exp(-0.5 * std::pow((i - c) / 0.8, 2.0));
@@ -346,6 +351,7 @@ void tof_update_power() {
 int tof_distance(int i) {
     std::lock_guard<std::mutex> lk(fault_m);
     if (F.tof_mm_override[i] >= 0) return F.tof_mm_override[i];
+    if (phys_on()) return std::max(1, phys::tof_mm(i) + std::uniform_int_distribution<int>(-3, 3)(rng));
     static const int base[8] = {120, 300, 450, 2400, 800, 260, 15, 2600}; // T7: object almost touching
     const double t = now_us() / 1e6;
     return std::max(1, base[i] + static_cast<int>(40 * std::sin(0.3 * t + i)) + std::uniform_int_distribution<int>(-3, 3)(rng));
@@ -413,11 +419,11 @@ void busy_wait_us(uint64_t us);
 // target wheel speed; first-order response (tau 80 ms, coasts down when IN1=IN2=0); quadrature
 // encoder counters TIM8 (left) / TIM1 (right) at 1400 ticks/rev. Right motor 4 % weaker, as real
 // N20s never match (makes odometry curve like the real robot).
-constexpr double kMaxTicksPerS = 2840.0;  // ~28 cm/s no-load on a 44 mm wheel (motor_ui.py figure)
+constexpr double kMaxTicksPerS = phys::kMaxTicksPerS;  // ~28 cm/s on a 44 mm wheel (motor_ui.py figure)
 double wheel_tps[2] = {0, 0}, wheel_ticks[2] = {0, 0};
 // Ground truth: the REAL robot differs from what the firmware assumes (43 mm wheel, 139 mm track) - the real wheel
 // is 43.8 mm (nominal 43), and turns scrub 3 % (tyres slip sideways), so encoder-only heading over-reads turns.
-constexpr double kTrueWheelMm = 43.8, kTrueBaseMm = 139.0, kTicksPerRev = 1400.0, kTurnScrub = 0.97;
+constexpr double kTicksPerRev = phys::kTicksPerRev;   // the true wheel / track / scrub live in phys.h
 constexpr double kPiD = 3.14159265358979;
 double gt_x = 0, gt_y = 0, gt_hd = 90.0;   // mm, mm, deg (starts facing +Y like the firmware)
 double gt_yaw_dps = 0;
@@ -428,30 +434,33 @@ uint64_t tim6_next_us = 0;
 int32_t enc_offset[2] = {0, 0};
 uint64_t tim6_irqs = 0;
 
+// MuJoCo physics on (SIM_PHYS=1, see phys.h)? Initialised on first use.
+bool phys_on() {
+    static const bool on = phys::init();
+    return on;
+}
+
 void drive_physics() {
     const uint64_t n = now_us();
     if (phys_last_us == 0) { phys_last_us = n; return; }
     const double dt = (n - phys_last_us) / 1e6;
     if (dt < 50e-6) return;
     phys_last_us = n;
-    const uint32_t od = ports[3].odr;   // GPIOD
-    const bool stby = od & (1U << 12);
-    for (int w = 0; w < 2; ++w) {
-        const bool in1 = od & (1U << (w == 0 ? 8 : 10)), in2 = od & (1U << (w == 0 ? 9 : 11));
-        const double duty = std::min(1.0, (w == 0 ? tim4_ccr3 : tim4_ccr4) / (tim4_arr + 1.0));
-        const double sgn = (!stby || in1 == in2) ? 0.0 : (in2 ? 1.0 : -1.0);
-        const double target = sgn * duty * kMaxTicksPerS * (w == 1 ? 0.96 : 1.0);
-        const double tau = (sgn == 0.0) ? 0.15 : 0.08;
-        wheel_tps[w] += (target - wheel_tps[w]) * std::min(1.0, dt / tau);
-        wheel_ticks[w] += wheel_tps[w] * dt;
+    // The firmware's pins -> wheel command: one decoder for both models (phys.h)
+    const phys::DriveCmd cmd = phys::decode_drive(ports[3].odr, tim4_ccr3, tim4_ccr4, tim4_arr);
+    if (phys_on()) {                    // MuJoCo: wheels, pose and yaw rate come from the physics
+        static const double t_origin = n / 1e6;
+        phys::step_to(n / 1e6 - t_origin, cmd);
+        for (int w = 0; w < 2; ++w) {
+            wheel_ticks[w] = phys::wheel_angle(w) / (2.0 * kPiD) * kTicksPerRev;
+            wheel_tps[w] = phys::wheel_omega(w) / (2.0 * kPiD) * kTicksPerRev;
+        }
+        gt_yaw_dps = phys::yaw_rate_dps();
+        phys::pose_fw(gt_x, gt_y, gt_hd);
+        return;
     }
-    const double mm_per_tick = kPiD * kTrueWheelMm / kTicksPerRev;
-    const double vl = wheel_tps[0] * mm_per_tick, vr = wheel_tps[1] * mm_per_tick;
-    gt_yaw_dps = (vr - vl) / kTrueBaseMm * kTurnScrub * 180.0 / kPiD;
-    const double v = 0.5 * (vl + vr), mid = (gt_hd + 0.5 * gt_yaw_dps * dt) * kPiD / 180.0;
-    gt_x += v * dt * std::cos(mid);
-    gt_y += v * dt * std::sin(mid);
-    gt_hd += gt_yaw_dps * dt;
+    phys::kinematic_step(wheel_tps, wheel_ticks, cmd, dt);
+    phys::kinematic_pose(gt_x, gt_y, gt_hd, gt_yaw_dps, wheel_tps, dt);
 }
 
 // ---- MPU-6050 on I2C4: gyro Z into a 1 KB FIFO at 200 Hz (bias ~0.53 deg/s + noise), like the chip

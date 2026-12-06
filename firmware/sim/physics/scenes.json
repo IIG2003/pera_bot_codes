@@ -1,0 +1,32 @@
+{
+  "line": {
+    "label": "Trial 3: following the entry line",
+    "x": 2.22,
+    "y": 2.62,
+    "heading": 90
+  },
+  "piece": {
+    "label": "Trial 3: picking up the green piece",
+    "x": 2.0,
+    "y": 2.774,
+    "heading": -90
+  },
+  "maze": {
+    "label": "Trial 2: in the maze (blue tile)",
+    "x": 0.47,
+    "y": 1.955,
+    "heading": 0
+  },
+  "start": {
+    "label": "Trial 1: start, obstacle field",
+    "x": 2.315,
+    "y": 0.125,
+    "heading": 180
+  },
+  "open": {
+    "label": "Most open floor (section 3, 0.6 m clear all round)",
+    "x": 1.75,
+    "y": 3.05,
+    "heading": 180.0
+  }
+}
