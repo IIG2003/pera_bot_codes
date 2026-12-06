@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PeraBots Robot Schematic</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an engineering drawing the team builds and debugs the robot from
+   IDEA an EDA schematic sheet (KiCad style): symbols, pin numbers, net labels, power flags, title block
+   PICTURE the full sheet, zoomable, every net traceable by hover / click / search
+   COLOUR paper white sheet, KiCad dark red symbols on pale yellow, green wires, blue labels, orange net highlight
+   TYPE IBM Plex Mono for the drawing, IBM Plex Sans for the page
+   LAYOUT toolbar on top, sheet left with net inspector right; netlist and BOM below; phone: sheet then inspector */
+:root{color-scheme:light dark;--bg:light-dark(#e9ebee,#1a1d22);--ink:light-dark(#15181d,#e6e9ee);--soft:light-dark(#5a626e,#9aa3af);--line:light-dark(#cfd4db,#2f353e);--panel:light-dark(#ffffff,#22262d);--hl:#ff6a00}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-weight:600;letter-spacing:-.01em;margin:0}
+h1{font-size:clamp(24px,3vw,34px);line-height:1.1}
+h2{font-size:19px;margin-bottom:10px}
+.bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-content:space-between;padding:14px max(3vw,16px);background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.bar p{margin:2px 0 0;color:var(--soft);font-size:14px}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+input,button{font:inherit;font-size:16px;color:var(--ink)}
+input{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 12px;min-height:44px;width:min(260px,70vw)}
+button{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 14px;min-height:44px;min-width:44px;cursor:pointer}
+button:hover{border-color:var(--soft)}
+:focus-visible{outline:3px solid #2f6bff;outline-offset:2px}
+.work{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;padding:20px max(3vw,16px)}
+@media(max-width:1000px){.work{grid-template-columns:minmax(0,1fr)}}
+.sheetbox{background:#8d939b;border-radius:8px;overflow:hidden;position:relative;height:min(78vh,900px);min-height:420px;touch-action:none;cursor:grab}
+.sheetbox.drag{cursor:grabbing}
+#sch{width:100%;height:100%;display:block}
+.hint{position:absolute;left:10px;bottom:8px;font-size:13px;color:#fff;background:#0008;padding:3px 8px;border-radius:4px;pointer-events:none}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;align-self:start}
+.panel p{color:var(--soft);margin:6px 0}
+.ends{list-style:none;padding:0;margin:8px 0 0;font:14px/1.5 "IBM Plex Mono",monospace}
+.ends li{padding:6px 0;border-bottom:1px solid var(--line)}
+.ends b{font-weight:600}
+.netchip{display:inline-block;font:600 16px "IBM Plex Mono",monospace;color:var(--hl)}
+.lower{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:24px;padding:4px max(3vw,16px) 40px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--soft);font-weight:600}
+td.m{font-family:"IBM Plex Mono",monospace;white-space:nowrap}
+tr.net{cursor:pointer}
+tr.net:hover td{background:color-mix(in srgb,var(--hl) 10%,transparent)}
+/* drawing */
+#sch text{font-family:"IBM Plex Mono",ui-monospace,monospace}
+.body{fill:#ffffc2;stroke:#840000;stroke-width:2.2}
+.pin{stroke:#840000;stroke-width:2}
+.pnum{fill:#840000;font-size:11px}
+.pname{fill:#008484;font-size:13px}
+.pfn{fill:#6b7a7a;font-size:10px}
+.ref{fill:#008484;font-size:16px;font-weight:600}
+.val{fill:#008484;font-size:14px}
+.wire{stroke:#008400;stroke-width:2}
+.glab{fill:#fff;stroke:#2c2cb0;stroke-width:1.6}
+.gtxt{fill:#2c2cb0;font-size:13px;font-weight:500}
+.pwr{stroke:#840000;stroke-width:2;fill:none}
+.ptxt{fill:#840000;font-size:13px;font-weight:600}
+.nc{stroke:#2c2cb0;stroke-width:2}
+.hl .wire,.hl .pin,.hl.wire,.hl.pin{stroke:var(--hl);stroke-width:3.5}
+.hl .glab{stroke:var(--hl);fill:#fff1e6;stroke-width:2.5}
+.hl .gtxt,.hl .pname,.hl .ptxt{fill:#c44b00}
+.hl .pwr{stroke:var(--hl);stroke-width:3}
+.dimmed{opacity:.35}
+@media print{.bar,.panel,.hint,.lower{display:none}.work{display:block;padding:0}.sheetbox{height:auto;background:none;border-radius:0}body{background:#fff}}
+@media(prefers-reduced-motion:no-preference){.hl .wire{transition:stroke .1s}}
+</style>
+</head>
+<body>
+<header class="bar">
+  <div>
+    <h1>PeraBots robot schematic</h1>
+    <p>STM32H743 controller and every module wired to it. Sheet 1 of 1, from the firmware pin map and the carrier board netlist.</p>
+  </div>
+  <div class="ctl">
+    <input id="q" type="search" placeholder="Net, pin or part (XSHUT3, PB6, U4)" aria-label="Find net, pin or part">
+    <button id="zin" aria-label="Zoom in">+</button>
+    <button id="zout" aria-label="Zoom out">−</button>
+    <button id="fit">Fit</button>
+    <button id="svg">Save SVG</button>
+    <button id="prt">Print</button>
+  </div>
+</header>
+
+<section class="work">
+  <div class="sheetbox" id="box"><svg id="sch" role="img" aria-label="Robot schematic"></svg><div class="hint">Drag to pan · wheel or pinch to zoom · click a net to trace it</div></div>
+  <aside class="panel" id="panel" aria-live="polite"></aside>
+</section>
+
+<section class="lower">
+  <div class="card"><h2>Netlist</h2><p style="color:var(--soft);margin:0 0 8px;font-size:14px">Click a row to trace the net on the sheet.</p><div class="scroll"><table id="nets"></table></div></div>
+  <div class="card"><h2>Bill of materials</h2><div class="scroll"><table id="bom"></table></div>
+    <h2 style="margin-top:22px">Header J2 / J3 pin use</h2><div class="scroll"><table id="hdr"></table></div></div>
+</section>
+
+<script>
+{
+// ============================== DATA: one source for the drawing, netlist and BOM ===============
+// Pin: [name, net, pinNo, fn]. null = gap. Power nets: +3V3 +5V VMOT GND
+const MCU_L = [
+  ['PD8','MOT_AIN1','J2-8'],['PD9','MOT_AIN2','J2-7'],['PD10','MOT_BIN1','J2-10'],['PD11','MOT_BIN2','J2-9'],['PD12','MOT_STBY','J2-12'],
+  ['PD14','MOT_PWMA','J2-14','TIM4_CH3'],['PD15','MOT_PWMB','J2-13','TIM4_CH4'],null,
+  ['PC6','ENC_L_A','J2-16','TIM8_CH1'],['PC7','ENC_L_B','J2-15','TIM8_CH2'],['PA8','ENC_R_A','J2-20','TIM1_CH1'],['PA9','ENC_R_B','J2-19','TIM1_CH2'],null,
+  ['PD6','UART2_RX','J2-33','USART2_RX'],['PD5','UART2_TX','J2-34','USART2_TX'],null,
+  ['PB6','I2C4_SCL','J2-40','I2C4_SCL'],['PB7','I2C4_SDA','J2-39','I2C4_SDA'],null,
+  ['PB8','I2C1_SCL','J2-42','I2C1_SCL'],['PB9','I2C1_SDA','J2-41','I2C1_SDA'],null,
+  ['PB4','SERVO1','J2-38','TIM3_CH1'],['PB5','SERVO2','J2-37','TIM3_CH2'],
+];
+const MCU_R = [
+  ['PC0','QTR_D1','J3-38'],['PC2','QTR_D2','J3-36'],['PA0','QTR_D3','J3-34'],['PA2','QTR_D4','J3-32'],['PA4','QTR_D5','J3-30'],
+  ['PA6','QTR_D6','J3-28'],['PC4','QTR_D7','J3-26'],['PB0','QTR_D8','J3-24'],['PE6','QTR_IR','J3-40'],null,
+  ['PB2','XSHUT1','J3-22'],['PE8','XSHUT2','J3-20'],['PE10','XSHUT3','J3-18'],['PE12','XSHUT4','J3-16'],
+  ['PE14','XSHUT5','J3-14'],['PB10','XSHUT6','J3-12'],['PB12','XSHUT7','J3-10'],['PB14','XSHUT8','J3-8'],null,
+  ['PB15','JOY_UP','J3-7'],['PB13','JOY_DWN','J3-9'],['PB11','JOY_LFT','J3-11'],['PE15','JOY_RHT','J3-13'],
+  ['PE13','JOY_MID','J3-15'],['PE11','JOY_SET','J3-17'],['PE9','JOY_RST','J3-19'],
+];
+// Symbols: x,y = body top-left; w = body width; left/right pins; top/bottom power pins
+const SYMS = [
+  {ref:'U1', val:'STM32H743VIT6 (DevEBox)', x:1050, y:190, w:290, left:MCU_L, right:MCU_R,
+   top:[['3V3','+3V3','J2-3'],['5V','+5V','J2-1']], bottom:[['GND','GND','J2-5'],['GND','GND','J3-3']],
+   bom:['Microcontroller board','DevEBox STM32H7XX-M, STM32H743VIT6 480 MHz, on-board microSD, K1 PE3, K2 PC5, LED PA1']},
+  {ref:'U2', val:'TB6612FNG', x:250, y:120, w:170, lab:'BL',
+   left:[['AO1','ML_P','1'],['AO2','ML_N','2'],['BO1','MR_P','3'],['BO2','MR_N','4']],
+   right:[['AIN1','MOT_AIN1','5'],['AIN2','MOT_AIN2','6'],['BIN1','MOT_BIN1','7'],['BIN2','MOT_BIN2','8'],['STBY','MOT_STBY','9'],['PWMA','MOT_PWMA','10'],['PWMB','MOT_PWMB','11']],
+   top:[['VCC','+3V3','12'],['VM','VMOT','13']], bottom:[['GND','GND','14']],
+   bom:['Dual motor driver','TB6612FNG module. Add 10 kΩ pull-down on STBY']},
+  {ref:'J4', val:'Left motor N20 + encoder', x:250, y:458, w:170,
+   right:[['M+','ML_P','1'],['M−','ML_N','2'],['C1','ENC_L_A','3'],['C2','ENC_L_B','4']],
+   top:[['VCC','+3V3','5']], bottom:[['GND','GND','6']],
+   bom:['Gear motor with encoder','GA12-N20 50:1, 7 PPR Hall encoder (RB0267: black = VCC, blue = GND)']},
+  {ref:'J5', val:'Right motor N20 + encoder', x:250, y:718, w:170,
+   right:[['M+','MR_P','1'],['M−','MR_N','2'],['C1','ENC_R_A','3'],['C2','ENC_R_B','4']],
+   top:[['VCC','+3V3','5']], bottom:[['GND','GND','6']], bom:null},
+  {ref:'U3', val:'ESP32-CAM (AI-Thinker)', x:250, y:978, w:170,
+   right:[['IO13 TX','UART2_RX','13'],['IO14 RX','UART2_TX','14']],
+   top:[['5V','+5V','1']], bottom:[['GND','GND','2']],
+   bom:['Camera + ESP-NOW radio','ESP32-CAM, OV3660, external antenna']},
+  {ref:'U4', val:'MPU-6050 (GY-521)', x:760, y:1090, w:170,
+   right:[['SCL','I2C4_SCL','3'],['SDA','I2C4_SDA','4'],['INT','NC','8']],
+   top:[['VCC','+3V3','1']], bottom:[['GND','GND','2'],['AD0','GND','7']],
+   bom:['Gyro / accelerometer','GY-521, I2C address 0x68']},
+  {ref:'U5', val:'SSD1306 OLED 128×64', x:1240, y:1090, w:170, lab:'BL',
+   right:[['SCL','I2C4_SCL','3'],['SDA','I2C4_SDA','4']],
+   top:[['VCC','+3V3','1']], bottom:[['GND','GND','2']],
+   bom:['Diagnostic display','0.96 in yellow/blue, I2C address 0x3C']},
+  {ref:'U6', val:'QTR-8RC line array', x:1840, y:120, w:170,
+   left:[['D1','QTR_D1','1'],['D2','QTR_D2','2'],['D3','QTR_D3','3'],['D4','QTR_D4','4'],['D5','QTR_D5','5'],['D6','QTR_D6','6'],['D7','QTR_D7','7'],['D8','QTR_D8','8'],['CTRL','QTR_IR','9']],
+   top:[['VCC','+5V','10']], bottom:[['GND','GND','11']],
+   bom:['Reflectance sensor array','Pololu QTR-8RC (RC timing), 5 V']},
+  {ref:'U7', val:'VL53L0X ×8 (T1–T8)', x:1840, y:520, w:170,
+   left:[['SCL','I2C1_SCL','1'],['SDA','I2C1_SDA','2'],null,['XSHUT1','XSHUT1','x1'],['XSHUT2','XSHUT2','x2'],['XSHUT3','XSHUT3','x3'],['XSHUT4','XSHUT4','x4'],['XSHUT5','XSHUT5','x5'],['XSHUT6','XSHUT6','x6'],['XSHUT7','XSHUT7','x7'],['XSHUT8','XSHUT8','x8']],
+   top:[['VIN','+3V3','3']], bottom:[['GND','GND','4']],
+   bom:['Time-of-flight distance sensors','VL53L0X breakout ×8, addresses 0x30–0x37 set at boot']},
+  {ref:'SW1', val:'5-way joystick MD1073', x:1840, y:990, w:170,
+   left:[['UP','JOY_UP','2'],['DWN','JOY_DWN','3'],['LFT','JOY_LFT','4'],['RHT','JOY_RHT','5'],['MID','JOY_MID','6'],['SET','JOY_SET','7'],['RST','JOY_RST','8']],
+   bottom:[['COM','GND','1']],
+   bom:['Menu joystick','5-way + SET + RST, common to GND, internal pull-ups']},
+  {ref:'M1', val:'Gripper servos (planned)', x:250, y:1250, w:170, lab:'R', right:[], left:[['SIG1','SERVO1','1'],['SIG2','SERVO2','2']],
+   bom:['Servos (planned)','Separate 5 V servo supply']},
+];
+const POWER = new Set(['+3V3','+5V','VMOT','GND']);
+const W = 2400, H = 1697, PIT = 26, PL = 22, ST = 26;
+
+// ============================== DRAWING =====================================================
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const nets = {};                      // net -> [{ref, pin, no}]
+const addEnd = (net, ref, pin, no) => { if (net === 'NC') return; (nets[net] = nets[net] || []).push({ref, pin, no}); };
+let svg = '';
+const T = (x, y, cls, s, anchor = 'start', extra = '') => `<text x="${x}" y="${y}" class="${cls}" text-anchor="${anchor}" ${extra}>${esc(s)}</text>`;
+
+function glabel(x, y, net, dir) {            // dir: -1 = label grows left, +1 = right
+  const w = net.length * 8.2 + 22, h = 20;
+  const x0 = dir > 0 ? x : x - w;
+  const pts = dir > 0 ? `${x},${y} ${x + 10},${y - h / 2} ${x + w},${y - h / 2} ${x + w},${y + h / 2} ${x + 10},${y + h / 2}`
+                      : `${x},${y} ${x - 10},${y - h / 2} ${x - w},${y - h / 2} ${x - w},${y + h / 2} ${x - 10},${y + h / 2}`;
+  return `<polygon class="glab" points="${pts}"/>` + T(dir > 0 ? x0 + 14 : x0 + w - 14, y + 4.5, 'gtxt', net, dir > 0 ? 'start' : 'end');
+}
+function pwrSym(x, y, net, up) {            // y = wire end
+  if (net === 'GND') return `<path class="pwr" d="M${x} ${y} v6 M${x - 12} ${y + 6} h24 M${x - 7} ${y + 11} h14 M${x - 3} ${y + 16} h6"/>` + T(x, y + 32, 'ptxt', 'GND', 'middle');
+  return `<path class="pwr" d="M${x} ${y} v-6 M${x - 12} ${y - 6} h24"/>` + T(x, y - 12, 'ptxt', net, 'middle');
+}
+function sidePin(s, p, i, side) {
+  const y = s.y + PIT * (i + 1), xb = side < 0 ? s.x : s.x + s.w, xe = xb + side * PL;
+  const [name, net, no, fn] = p;
+  let g = `<line class="pin" x1="${xb}" y1="${y}" x2="${xe}" y2="${y}"/>`;
+  g += T(xb + side * 4, y - 5, 'pnum', no, side < 0 ? 'end' : 'start');
+  g += T(xb - side * 8, y + 4.5, 'pname', name, side < 0 ? 'start' : 'end');
+  if (fn) g += T(xb - side * (8 + name.length * 8.2 + 8), y + 4, 'pfn', fn, side < 0 ? 'start' : 'end');
+  if (net === 'NC') g += `<path class="nc" d="M${xe - 6} ${y - 6} l12 12 M${xe + 6} ${y - 6} l-12 12"/>`;
+  else if (POWER.has(net)) g += `<line class="wire" x1="${xe}" y1="${y}" x2="${xe + side * ST}" y2="${y}"/>` + T(xe + side * (ST + 6), y + 4.5, 'ptxt', net, side < 0 ? 'end' : 'start');
+  else g += `<line class="wire" x1="${xe}" y1="${y}" x2="${xe + side * ST}" y2="${y}"/>` + glabel(xe + side * ST, y, net, side);
+  addEnd(net, s.ref, name, no);
+  return `<g data-net="${esc(net)}">${g}</g>`;
+}
+function vPin(s, p, i, n, top) {
+  const x = s.x + s.w * (i + 1) / (n + 1), yb = top ? s.y : s.y + s.h, ye = yb + (top ? -PL : PL);
+  const [name, net, no] = p;
+  let g = `<line class="pin" x1="${x}" y1="${yb}" x2="${x}" y2="${ye}"/>` + T(x + 4, (yb + ye) / 2 + 4, 'pnum', no);
+  g += T(x, yb + (top ? 16 : -7), 'pname', name, 'middle');
+  g += `<line class="wire" x1="${x}" y1="${ye}" x2="${x}" y2="${ye + (top ? -12 : 12)}"/>` + pwrSym(x, ye + (top ? -12 : 12), net, top);
+  addEnd(net, s.ref, name, no);
+  return `<g data-net="${esc(net)}">${g}</g>`;
+}
+function symbol(s) {
+  const rows = Math.max((s.left || []).length, (s.right || []).length, 1);
+  s.h = PIT * (rows + 1);
+  let g = `<rect class="body" x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}"/>`;
+  const tn = (s.top || []).length;
+  // Reference + value where no pin or power flag can touch them
+  const hasL = (s.left || []).some(Boolean), hasR = (s.right || []).some(Boolean);
+  const pos = s.lab || (!hasL ? 'L' : !hasR ? 'R' : 'T');
+  if (pos === 'L') g += T(s.x - 14, s.y + 20, 'ref', s.ref, 'end') + T(s.x - 14, s.y + 40, 'val', s.val, 'end');
+  else if (pos === 'R') g += T(s.x + s.w + 14, s.y + 20, 'ref', s.ref) + T(s.x + s.w + 14, s.y + 40, 'val', s.val);
+  else if (pos === 'B') g += T(s.x, s.y + s.h + 22, 'ref', s.ref) + T(s.x, s.y + s.h + 42, 'val', s.val);
+  else if (pos === 'BL') g += T(s.x - 14, s.y + s.h + 22, 'ref', s.ref, 'end') + T(s.x - 14, s.y + s.h + 42, 'val', s.val, 'end');
+  else g += T(s.x, s.y - (tn ? 78 : 10), 'ref', s.ref) + T(s.x + 40, s.y - (tn ? 78 : 10), 'val', s.val);
+  (s.left || []).forEach((p, i) => { if (p) g += sidePin(s, p, i, -1); });
+  (s.right || []).forEach((p, i) => { if (p) g += sidePin(s, p, i, 1); });
+  (s.top || []).forEach((p, i) => g += vPin(s, p, i, tn, true));
+  (s.bottom || []).forEach((p, i, a) => g += vPin(s, p, i, a.length, false));
+  return `<g data-ref="${s.ref}">${g}</g>`;
+}
+function frame() {
+  let g = `<rect x="0" y="0" width="${W}" height="${H}" fill="#fff"/><rect x="20" y="20" width="${W - 40}" height="${H - 40}" fill="none" stroke="#840000" stroke-width="2"/>`;
+  for (let i = 0; i < 8; i++) { const x = 20 + (W - 40) * i / 8; g += `<line x1="${x}" y1="20" x2="${x}" y2="32" stroke="#840000"/>` + T(x + (W - 40) / 16, 31, 'pnum', String(i + 1), 'middle'); }
+  for (let i = 0; i < 6; i++) { const y = 20 + (H - 40) * i / 6; g += `<line x1="20" y1="${y}" x2="32" y2="${y}" stroke="#840000"/>` + T(26, y + (H - 40) / 12, 'pnum', 'ABCDEF'[i], 'middle'); }
+  // title block
+  const tx = W - 600, ty = H - 170;
+  g += `<g stroke="#840000" stroke-width="1.6" fill="none"><rect x="${tx}" y="${ty}" width="580" height="150"/><line x1="${tx}" y1="${ty + 60}" x2="${tx + 580}" y2="${ty + 60}"/><line x1="${tx}" y1="${ty + 105}" x2="${tx + 580}" y2="${ty + 105}"/><line x1="${tx + 300}" y1="${ty + 105}" x2="${tx + 300}" y2="${ty + 150}"/><line x1="${tx + 440}" y1="${ty + 105}" x2="${tx + 440}" y2="${ty + 150}"/></g>`;
+  g += T(tx + 12, ty + 26, 'pnum', 'Title') + `<text x="${tx + 12}" y="${ty + 50}" fill="#840000" font-size="20" font-weight="600">PeraBots robot: controller wiring</text>`;
+  g += T(tx + 12, ty + 80, 'pnum', 'Project') + T(tx + 12, ty + 97, 'val', 'Robot competition 2026, firmware branch');
+  g += T(tx + 12, ty + 124, 'pnum', 'File') + T(tx + 12, ty + 142, 'val', 'tools/circuit/schematic.html');
+  g += T(tx + 312, ty + 124, 'pnum', 'Size / Rev') + T(tx + 312, ty + 142, 'val', 'A2 / 1.0');
+  g += T(tx + 452, ty + 124, 'pnum', 'Sheet') + T(tx + 452, ty + 142, 'val', '1 of 1');
+  // notes
+  const nx = 640, ny = 1360;
+  const notes = ['Notes', '1. I2C4 (PB6/PB7) is shared: MPU-6050 at 0x68, OLED at 0x3C, 400 kHz.',
+    '2. I2C1 (PB8/PB9): 8× VL53L0X, 100 kHz. XSHUT sequencing sets 0x30–0x37.',
+    '3. TB6612 STBY: fit a 10 kΩ pull-down so motors stay off during reset / flashing.',
+    '4. N20 encoder RB0267 cable: black = VCC, blue = GND (reversed colours).',
+    '5. Joystick COM to GND; keys use STM32 internal pull-ups. RST is a GPIO key.',
+    '6. ESP32-CAM GND must be common with the STM32. UART2 115200 baud.',
+    '7. On-board, do not reuse: microSD PC8–PC12 + PD2, USB PA11/PA12,',
+    '   K1 PE3 (calibrate), K2 PC5 (OLED page), LED PA1.',
+    '8. Pin numbers outside U1 are carrier header positions (J2-n / J3-n).'];
+  notes.forEach((t, i) => g += `<text x="${nx}" y="${ny + i * 21}" fill="${i ? '#333' : '#840000'}" font-size="${i ? 13 : 15}" font-weight="${i ? 400 : 600}">${esc(t)}</text>`);
+  return g;
+}
+svg = frame() + SYMS.map(symbol).join('');
+const sch = document.getElementById('sch');
+sch.innerHTML = svg;
+
+// ============================== VIEW: pan / zoom ============================================
+let vb = {x: 0, y: 0, w: W, h: H};
+const box = document.getElementById('box');
+const apply = () => sch.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+const fit = () => { vb = {x: 0, y: 0, w: W, h: H}; apply(); };
+function zoom(f, cx, cy) {
+  const r = sch.getBoundingClientRect();
+  const k = Math.max(vb.w / r.width, vb.h / r.height);
+  const px = vb.x + (cx ?? r.width / 2) * k - (vb.w - r.width * k) / 2 * 0, py = vb.y + (cy ?? r.height / 2) * k;
+  const nw = Math.min(W * 1.5, Math.max(180, vb.w * f)), s = nw / vb.w;
+  vb = {x: px - (px - vb.x) * s, y: py - (py - vb.y) * s, w: nw, h: vb.h * s};
+  apply();
+}
+box.addEventListener('wheel', e => { e.preventDefault(); const r = sch.getBoundingClientRect(); zoom(e.deltaY > 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top); }, {passive: false});
+const ptrs = new Map(); let last = null, pinch = 0, moved = 0;
+box.addEventListener('pointerdown', e => { box.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, e); last = e; moved = 0; box.classList.add('drag'); });
+box.addEventListener('pointermove', e => {
+  if (!ptrs.has(e.pointerId)) return;
+  ptrs.set(e.pointerId, e);
+  const r = sch.getBoundingClientRect(), k = Math.max(vb.w / r.width, vb.h / r.height);
+  if (ptrs.size === 2) {
+    const [a, b] = [...ptrs.values()], d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    if (pinch) zoom(pinch / d, (a.clientX + b.clientX) / 2 - r.left, (a.clientY + b.clientY) / 2 - r.top);
+    pinch = d; moved = 99; return;
+  }
+  vb.x -= (e.clientX - last.clientX) * k; vb.y -= (e.clientY - last.clientY) * k;
+  moved += Math.abs(e.clientX - last.clientX) + Math.abs(e.clientY - last.clientY);
+  last = e; apply();
+});
+const up = e => { ptrs.delete(e.pointerId); pinch = 0; if (!ptrs.size) box.classList.remove('drag'); };
+box.addEventListener('pointerup', e => { up(e); if (moved < 5) { const g = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-net]'); select(g ? g.dataset.net : null); } });
+box.addEventListener('pointercancel', up);
+
+// ============================== NET TRACING ==================================================
+const panel = document.getElementById('panel');
+const refVal = Object.fromEntries(SYMS.map(s => [s.ref, s.val]));
+let cur = null;
+function select(net, focus) {
+  cur = net;
+  sch.querySelectorAll('.hl').forEach(e => e.classList.remove('hl'));
+  sch.querySelectorAll('[data-ref]').forEach(e => e.classList.remove('dimmed'));
+  if (!net || !nets[net]) { panelIdle(); return; }
+  sch.querySelectorAll(`[data-net="${CSS.escape(net)}"]`).forEach(e => e.classList.add('hl'));
+  const ends = nets[net];
+  panel.innerHTML = `<p style="margin:0">Net</p><div class="netchip">${esc(net)}</div><p>${POWER.has(net) ? 'Power net' : ends.length + ' connections'}${ends.some(e => e.ref === 'U1') ? ', header ' + ends.filter(e => e.ref === 'U1').map(e => esc(e.no)).join(', ') : ''}</p>`
+    + `<ul class="ends">${ends.map(e => `<li><b>${esc(e.ref)}</b>.${esc(e.pin)} <span style="color:var(--soft)">pin ${esc(e.no)} · ${esc(refVal[e.ref])}</span></li>`).join('')}</ul>`
+    + (ends.length < 2 && !POWER.has(net) ? '<p style="color:#c44b00">Only one end: reserved for a planned part.</p>' : '');
+  if (focus) {                                   // centre the first non-U1 end
+    const g = sch.querySelector(`[data-net="${CSS.escape(net)}"]`);
+    if (g) { const b = g.getBBox(); vb = {w: 900, h: 900 * H / W, x: b.x + b.width / 2 - 450, y: b.y - 450 * H / W}; apply(); }
+  }
+}
+function panelIdle() {
+  panel.innerHTML = '<h2>Trace a net</h2><p>Click any wire, pin or label on the sheet, or a row of the netlist, to light up everything on that net. Search finds nets (XSHUT3), MCU pins (PB6) and parts (U4).</p>'
+    + `<p>${Object.keys(nets).length} nets · ${SYMS.length} parts · ${MCU_L.concat(MCU_R).filter(Boolean).length} MCU signal pins.</p>`;
+}
+document.getElementById('q').addEventListener('input', e => {
+  const v = e.target.value.trim().toUpperCase();
+  if (!v) { select(null); return; }
+  const sym = SYMS.find(s => s.ref.toUpperCase() === v);
+  if (sym) { select(null); sch.querySelectorAll('[data-ref]').forEach(g => g.classList.toggle('dimmed', g.dataset.ref !== sym.ref)); vb = {x: sym.x - 300, y: sym.y - 160, w: 900, h: 900 * H / W}; apply(); return; }
+  const pin = MCU_L.concat(MCU_R).find(p => p && p[0] === v);
+  const net = pin ? pin[1] : Object.keys(nets).find(n => n.toUpperCase() === v) || Object.keys(nets).find(n => n.toUpperCase().includes(v));
+  select(net || null, true);
+});
+document.getElementById('zin').onclick = () => zoom(1 / 1.3);
+document.getElementById('zout').onclick = () => zoom(1.3);
+document.getElementById('fit').onclick = fit;
+document.getElementById('prt').onclick = () => { fit(); window.print(); };
+document.getElementById('svg').onclick = () => {
+  const css = [...document.styleSheets[document.styleSheets.length - 1].cssRules].map(r => r.cssText).filter(t => /^\.(body|pin|pnum|pname|pfn|ref|val|wire|glab|gtxt|pwr|ptxt|nc)\b/.test(t)).join('\n');
+  const out = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><style>text{font-family:"IBM Plex Mono",monospace}${css}</style>${svg}</svg>`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([out], {type: 'image/svg+xml'}));
+  a.download = 'perabots-schematic.svg';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+
+// ============================== TABLES =======================================================
+const netTbl = document.getElementById('nets');
+netTbl.innerHTML = '<thead><tr><th>Net</th><th>Connections</th><th>Header</th></tr></thead><tbody>'
+  + Object.keys(nets).sort((a, b) => POWER.has(a) - POWER.has(b) || a.localeCompare(b, 'en', {numeric: true})).map(n => {
+    const e = nets[n];
+    return `<tr class="net" data-n="${esc(n)}"><td class="m">${esc(n)}</td><td>${POWER.has(n) ? e.length + ' pins' : e.map(x => esc(x.ref + '.' + x.pin)).join(', ')}</td><td class="m">${e.filter(x => x.ref === 'U1').map(x => esc(x.no)).join(' ')}</td></tr>`;
+  }).join('') + '</tbody>';
+netTbl.addEventListener('click', e => { const r = e.target.closest('tr.net'); if (r) { select(r.dataset.n, true); box.scrollIntoView({behavior: 'smooth', block: 'center'}); } });
+const bomRows = [];
+for (const s of SYMS) if (s.bom) bomRows.push([s.ref + (s.ref === 'J4' ? ', J5' : ''), s.bom[0], s.ref === 'J4' || s.ref === 'U7' ? (s.ref === 'U7' ? 8 : 2) : 1, s.bom[1]]);
+document.getElementById('bom').innerHTML = '<thead><tr><th>Ref</th><th>Part</th><th>Qty</th><th>Details</th></tr></thead><tbody>'
+  + bomRows.map(r => `<tr><td class="m">${esc(r[0])}</td><td>${esc(r[1])}</td><td class="m">${r[2]}</td><td>${esc(r[3])}</td></tr>`).join('') + '</tbody>';
+const hp = MCU_L.concat(MCU_R).filter(Boolean).sort((a, b) => a[2].localeCompare(b[2], 'en', {numeric: true}));
+document.getElementById('hdr').innerHTML = '<thead><tr><th>Header pin</th><th>MCU</th><th>Net</th></tr></thead><tbody>'
+  + hp.map(p => `<tr><td class="m">${esc(p[2])}</td><td class="m">${esc(p[0])}</td><td class="m">${esc(p[1])}</td></tr>`).join('') + '</tbody>';
+
+fit();
+panelIdle();
+}
+</script>
+</body>
+</html>
