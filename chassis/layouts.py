@@ -378,10 +378,10 @@ ITEMS = {
     'C': [
         ('2x18650 battery holder', battery_model, -50, -20.5, 'floor', 0),
         ('2S BMS', bms_model, -46, 30, 'floor', 0),
-        ('TB6612FNG motor driver', tb6612_model, 4, 30, 'floor', 0),
+        ('TB6612FNG motor driver', tb6612_model, 4, 33, 'floor', 0),     # clear of the left encoder slot
         ('buck 5 V logic (MP1584)', buck_model, -46, -47, 'floor', 0),
         ('buck 5 V servos (MP1584)', buck_model, -18, -47, 'floor', 0),
-        ('MPU-6050 IMU', mpu_model, 6, -47, 'floor', 0),
+        ('MPU-6050 IMU', mpu_model, 4, -48.5, 'floor', 0),               # clear of the right encoder slot
         ('carrier PCB', carrier_model, CARRIER_X0, CARRIER_Y0, 'carrier', 0),
         # UI: joystick on the left strip next to the buttons / LEDs, OLED on the right strip; both cable to the board
         ('5-way joystick (MD1073)', joystick_model, -28.5, 48.0, DECK + UI_STANDOFF, 0),
@@ -390,7 +390,7 @@ ITEMS = {
     'A': [
         ('2x18650 battery holder', battery_model, -50, -20.5, 'floor', 0),
         ('2S BMS', bms_model, -46, 30, 'floor', 0),
-        ('TB6612FNG motor driver', tb6612_model, 4, 30, 'floor', 0),
+        ('TB6612FNG motor driver', tb6612_model, 4, 33, 'floor', 0),
         ('buck 5 V logic (MP1584)', buck_model, -46, -47, 'floor', 0),
         ('buck 5 V servos (MP1584)', buck_model, -18, -47, 'floor', 0),
         ('STM32H743 board', stm32_model, -58, -34, 'stm32', 90),
@@ -494,7 +494,11 @@ def deck_cuts(L):
 
 
 def base_cuts(L):
-    cuts = []
+    from make_chassis import ENC_SLOT_X, ENC_SLOT_ABS_Y
+    # encoder slots: the motors' encoder boards stick up through the floor plate (all layouts)
+    cuts = [box(ENC_SLOT_X[0], ENC_SLOT_X[1], s * ENC_SLOT_ABS_Y[0], s * ENC_SLOT_ABS_Y[1], FLOOR - 4, FLOOR + 1) if s > 0
+            else box(ENC_SLOT_X[0], ENC_SLOT_X[1], -ENC_SLOT_ABS_Y[1], -ENC_SLOT_ABS_Y[0], FLOOR - 4, FLOOR + 1)
+            for s in (1, -1)]
     if L in ('A', 'C'):
         for x in (-35, 12):                                              # battery cable ties
             for s in (1, -1):

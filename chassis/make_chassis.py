@@ -50,6 +50,12 @@ SHAFT_D, SHAFT_FLAT, SHAFT_L = 3.0, 2.5, 10.0
 BOSS_D, BOSS_L = 4.0, 0.8
 N20_HOLE_SPACING, N20_HOLE_D = 9.0, 1.6
 MOTOR_LEN = GEARBOX_L + CAN_L + ENDCAP_L + ENC_PCB_T + MAGNET_L   # 29.8 mm gearbox face to back of magnet
+# Motors are rolled 180 deg about their own axis: the encoder overhang and its JST-SH socket point UP through a slot
+# in the floor plate, so the 6-wire lead goes straight up into the electronics bay (pointing down, the wires ended
+# 6 mm above the arena floor). 180 deg keeps the 12 x 10 mm section, so the cradle is unchanged.
+MOTOR_ROLL_DEG = 180
+ENC_SLOT_X = (AXLE_X - 6.0, AXLE_X + 6.0)          # floor-plate slot over the encoder board + socket
+ENC_SLOT_ABS_Y = (26.5, 32.0)
 
 DECK_Z0, DECK_T = 26.5, 3.0        # floor plate: underside sits on the motors (AXLE_Z + MOTOR_H/2)
 DECK_Z1 = DECK_Z0 + DECK_T
@@ -78,10 +84,24 @@ TOF = [('ds_f', 44.1, 0.0, 0, 'vl53v2'), ('ds_fl45', 39.0, 44.0, 45, 'vl53v2'), 
        ('ds_fl70', 29.7, 53.0, 70, 'gy530'), ('ds_fr70', 29.7, -53.0, -70, 'gy530_r'),
        ('ds_l', -30.0, 58.1, 90, 'vl53v2'), ('ds_r', -30.0, -58.1, -90, 'vl53v2'), ('ds_b', -62.1, 0.0, 180, 'gy530')]
 TOF_SPECS = {
-    'vl53v2':  dict(pad=(14.0, 25.0, 3.0), pcb=(11.7, 25.0), holes=[(0.0, -9.85), (0.0, 9.85)], screw='M3', length=8, washer=0.0),
-    'gy530':   dict(pad=(14.0, 16.5, 3.0), pcb=(10.5, 13.3), holes=[(2.2, 3.6)], screw='M3', length=10, washer=1.05),
-    'gy530_r': dict(pad=(14.0, 16.5, 3.0), pcb=(10.5, 13.3), holes=[(-2.2, -3.6)], screw='M3', length=10, washer=1.05),
+    # pin_u: the 6-pin header column (VIN GND SCL SDA GPIO1 XSHUT, 2.54 mm, vertical) across the module face.
+    # CJVL53L0XV2: down the long edge opposite the chip (chip sits at +1.5). GY-530: down the long edge away from
+    # its single hole; the mirrored gy530_r has it on the other edge.
+    'vl53v2':  dict(pad=(14.0, 25.0, 3.0), pcb=(11.7, 25.0), holes=[(0.0, -9.85), (0.0, 9.85)], screw='M3', length=8, washer=0.0,
+                    pin_u=-4.58),
+    'gy530':   dict(pad=(14.0, 16.5, 3.0), pcb=(10.5, 13.3), holes=[(2.2, 3.6)], screw='M3', length=10, washer=1.05,
+                    pin_u=-3.98),
+    'gy530_r': dict(pad=(14.0, 16.5, 3.0), pcb=(10.5, 13.3), holes=[(-2.2, -3.6)], screw='M3', length=10, washer=1.05,
+                    pin_u=3.98),
 }
+TOF_PINS, TOF_PIN_PITCH = 6, 2.54
+TOF_HDR_BACK = 2.5                 # header plastic behind the PCB
+TOF_PLUG_L = 14.0                  # Dupont 1x6 housing pushed onto the pins, wires leave from its back
+TOF_SLOT_DEPTH = 20.0              # pad + wall slot depth behind the module (into the hollow bay)
+# How each module's 6 wires attach: 'dupont' = straight header + 1x6 Dupont plug (17 mm behind the board);
+# 'solder' = wires soldered to the header pins cut to 2 mm (4.5 mm behind the board, inside the wall slot).
+# Solder where a plug would not fit: ds_f / ds_b (battery holder right behind), ds_fr70 (crosses ds_fr45's plug).
+TOF_CONN = {'ds_f': 'solder', 'ds_b': 'solder', 'ds_fr70': 'solder'}
 TOF_PAD = (14.0, 25.0, 3.0)        # default pad thickness reference
 TOF_MOD_T = 2.0                    # module board + chip in front of the pad
 
@@ -217,13 +237,12 @@ def tof_pad(sx, sy, yaw, kind='vl53v2'):
             rails.append(hull([c + d * a + t * u + np.array([0, 0, dz])
                                for a in (-0.5, 1.2) for u in (u0, u1) for dz in (-ph / 2, ph / 2)]))
         pad = union([pad] + rails)
-    # wire window through pad and wall, M3 holes + comfortable Ø9.2 mm rear wrench/nut seat
-    win_h = 4.0 if is_gy else 5.0
-    win_u = (-3.2, 3.2) if is_gy else (-3.5, 3.5)
-    win_shift = -1.5 if kind == 'gy530' else (1.5 if kind == 'gy530_r' else 0.0)
-    win_z = (-win_h + win_shift, win_h + win_shift)
-    win = hull([c + d * 1 + t * u + np.array([0, 0, dz]) for u in win_u for dz in win_z]
-               + [c - d * 9 + t * u + np.array([0, 0, dz]) for u in win_u for dz in win_z])
+    # header slot through pad and wall over the 6-pin row (header plastic + Dupont plug pass through it to the
+    # inside of the base), notched open to the pad edge on that side; M3 holes + Ø9.2 mm rear wrench/nut seat
+    pu = spec['pin_u']
+    half = TOF_PINS * TOF_PIN_PITCH / 2 + 0.7
+    win_u = (pu + 1.9, -w / 2 - 1.0) if pu < 0 else (pu - 1.9, w / 2 + 1.0)   # from just past the pins to the edge
+    win = hull([c + d * a + t * u + np.array([0, 0, dz]) for a in (1, -TOF_SLOT_DEPTH) for u in win_u for dz in (-half, half)])
     hole_r = M3 / 2
     seat_r = 4.6                                             # clears a 9 mm hex socket/spanner behind the pad
     holes = [cyl_axis(c + d * 1 + t * u + np.array([0, 0, dz]), -d, hole_r, 10, 16)
@@ -385,6 +404,28 @@ def tof_module(sx, sy, yaw, kind='vl53v2'):
     return (pcb - union(holes)), chip
 
 
+def tof_header(sx, sy, yaw, kind='vl53v2', conn='dupont'):
+    """6-pin header on the back of a ToF module + what attaches to it: (plastic, pins, plug or solder joints)."""
+    d, t = frame(yaw)
+    c = np.array([sx, sy, TOF_Z]) - d * TOF_MOD_T                # module back face
+    pu = TOF_SPECS[kind]['pin_u']
+    half = TOF_PINS * TOF_PIN_PITCH / 2
+    blk = lambda a0, a1, hu, hv: hull([c + d * a + t * (pu + u) + np.array([0, 0, v])
+                                         for a in (a0, a1) for u in (-hu, hu) for v in (-hv, hv)])
+    plastic = blk(-TOF_HDR_BACK, -0.05, 1.27, half)
+    back = 6.0 if conn == 'dupont' else 2.0                           # solder: pins cut to 2 mm
+    zk = [(k - (TOF_PINS - 1) / 2) * TOF_PIN_PITCH for k in range(TOF_PINS)]
+    pins = union([hull([c + d * a + t * (pu + u) + np.array([0, 0, z + v])
+                        for a in (-TOF_HDR_BACK - back, 2.2) for u in (-0.32, 0.32) for v in (-0.32, 0.32)]) for z in zk])
+    if conn == 'dupont':
+        end = blk(-TOF_HDR_BACK - 0.6 - TOF_PLUG_L, -TOF_HDR_BACK - 0.6, 1.3, half + 0.1)
+    else:                                                               # solder joint + wire stub on each pin
+        end = union([hull([c + d * a + t * (pu + u) + np.array([0, 0, z + v])
+                           for a in (-TOF_HDR_BACK - 2.0, -TOF_HDR_BACK - 0.3) for u in (-0.75, 0.75) for v in (-0.75, 0.75)])
+                     for z in zk])
+    return plastic, pins, end
+
+
 def line_sensor_module():
     """Exact 8-bit red line hunting sensor (Tronic.lk MD0167, 66 x 16 mm, 2 x M3 holes at 37 mm)."""
     pcb = box(LINE_X0, LINE_X1, -LINE_HALF_Y, LINE_HALF_Y, LINE_Z0, LINE_Z0 + LINE_T)
@@ -447,7 +488,8 @@ def n20_shaft(side=1):
 
 def n20_motor_meshes(side=1):
     """Exact visual model of the GA12-N20 encoder motor, [(name, solid, colour)], gearbox face at y = side*GEARBOX_Y.
-    Mounted with the encoder overhang and connector pointing DOWN (away from the floor plate)."""
+    Built with the encoder overhang and connector pointing down, then rolled MOTOR_ROLL_DEG about the motor axis
+    (180: connector UP through the floor-plate slot, wires straight into the electronics bay)."""
     hw, hh = MOTOR_W / 2, MOTOR_H / 2
     g0, g1 = -GEARBOX_L, 0.0                         # gearbox (inward = negative)
     c0 = g0 - CAN_L                                  # motor can
@@ -493,6 +535,9 @@ def n20_motor_meshes(side=1):
            ('encoder magnet', magnet, '#2a2a2a'),
            ('encoder JST-SH 6P', conn, '#efe7d4')]
     out += [(f'wire {k + 1}', m, c) for k, (c, m) in enumerate(wires)]
+    if MOTOR_ROLL_DEG:
+        roll = lambda m: m.translate([-AXLE_X, 0, -AXLE_Z]).rotate([0, MOTOR_ROLL_DEG, 0]).translate([AXLE_X, 0, AXLE_Z])
+        out = [(n, roll(m), c) for n, m, c in out]
     return out
 
 
@@ -514,7 +559,9 @@ def bought_parts():
     parts.append(('caster ball (RB0265 12D steel)', union([ball, housing])))
     for name, sx, sy, yaw, kind in TOF:
         pcb, chip = tof_module(sx, sy, yaw, kind)
+        hp, hpins, plug = tof_header(sx, sy, yaw, kind, TOF_CONN.get(name, 'dupont'))
         parts.append((f'ToF {name}', union([pcb, chip])))
+        parts.append((f'ToF {name} header + Dupont plug', union([hp, plug])))
     l_pcb, l_sens, l_pins = line_sensor_module()
     parts.append(('line sensor board', union([l_pcb, l_sens, l_pins])))
     return parts

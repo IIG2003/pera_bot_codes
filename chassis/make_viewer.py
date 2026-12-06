@@ -20,7 +20,7 @@ import make_claw as claw
 from fasteners import Kit, screw, nut, standoff, washer
 from layouts import LAYOUTS, ITEMS, layout_parts, layout_fasteners
 from make_chassis import (OUT, make_base, make_deck2, make_cradle, make_caster, bought_parts, frame,
-                          tof_module, line_sensor_module,
+                          tof_module, tof_header, TOF_CONN, line_sensor_module,
                           WALL_TOP, TOP_T, TOF, TOF_SPECS, TOF_Z, TOF_MOD_T, DECK_Z0, DECK_Z1,
                           LINE_HOLE_X, LINE_HOLE_Y, LINE_Z0, LINE_T,
                           LUG_X, LUG_Y, CRADLE_HOLES, CASTER_HOLES, MAST_HOLES, AXLE_Z, MOTOR_H)
@@ -230,6 +230,12 @@ def main():
         label = 'CJVL53L0XV2' if kind == 'vl53v2' else 'GY-530'
         parts.append(part(f'ToF {name} ({label})', pcb, col, ex=explode(f'ToF {name}')))
         parts.append(part(f'ToF {name} (chip)', chip, '#1a1a1a', ex=explode(f'ToF {name}')))
+        conn = TOF_CONN.get(name, 'dupont')
+        hp, hpins, plug = tof_header(sx, sy, yaw, kind, conn)
+        parts.append(part(f'ToF {name} (6-pin header)', hp, '#1c1c1c', ex=explode(f'ToF {name}')))
+        parts.append(part(f'ToF {name} (pins)', hpins, '#d9b44a', ex=explode(f'ToF {name}')))
+        parts.append(part(f'ToF {name} ({"Dupont plug" if conn == "dupont" else "soldered wires"})', plug,
+                          '#2b2b2b' if conn == 'dupont' else '#d9dde2', ex=explode(f'ToF {name}')))
     l_pcb, l_sens, l_pins = line_sensor_module()
     parts.append(part('line sensor board (red PCB)', l_pcb, '#c02820', ex=explode('line sensor board')))
     parts.append(part('line sensor board (IR + header)', l_sens, '#1c1c1c', ex=explode('line sensor board')))
