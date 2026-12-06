@@ -31,7 +31,7 @@ except ImportError:   # plain python (no mjpython): fine for --video and --headl
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-XML_PATH = HERE / 'perabots_visual.xml' if (HERE / 'perabots_visual.xml').exists() else HERE / 'perabots.xml'
+XML_PATH = HERE / 'perabots_visual.xml'
 SCENES_PATH = HERE / 'scenes.json'
 SUBMISSION_CTRL = Path('/Users/kenura/work/projects/PeraBots_UC/controllers/main_controller/main_controller.py')
 
@@ -337,10 +337,10 @@ TASKS = {'drive': 0, 'curve': 1, 'grid': 2, 'turn': 3}
 
 def record_demo(name, task, seed, naive=False):
     """Run the controller once in MuJoCo physics (sim/bin/motion_bench) and save the motion."""
-    params = ROOT / 'sim' / 'train' / 'out' / 'opt2' / f'{name}_params.txt'   # Option 2: the robot shown here
+    params = ROOT / 'sim' / 'train' / 'out' / f'{name}_params.txt'
     if not params.exists():
-        raise SystemExit(f'{params} not found: train first (uv run --with cma --with numpy python sim/train/tune.py opt2 {name})')
-    out = ROOT / 'sim' / 'train' / 'out' / 'opt2' / f'demo_{name}_{task}_{seed}.json'
+        raise SystemExit(f'{params} not found: train first (uv run --with cma --with numpy python sim/train/tune.py {name})')
+    out = ROOT / 'sim' / 'train' / 'out' / f'demo_{name}_{task}_{seed}.json'
     env = dict(os.environ, **({'MB_NAIVE': '1'} if naive else {}))   # turn task: plain spin instead of plan_spin
     if naive:
         out = out.with_name(out.stem + '_naive.json')

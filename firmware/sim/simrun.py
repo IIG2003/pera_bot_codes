@@ -897,8 +897,8 @@ def physics_env(scene):
         return {}
     pdir = os.path.join(ROOT, "sim", "physics")
     if scene == "flat":
-        return {"SIM_PHYS": "1", "SIM_PHYS_MODEL": os.path.join(pdir, "perabots_flat.xml"), "SIM_PHYS_POSE": "0,0,90"}
-    return {"SIM_PHYS": "1", "SIM_PHYS_MODEL": os.path.join(pdir, "perabots.xml"), "SIM_PHYS_SCENE": scene}
+        return {"SIM_PHYS": "1", "SIM_PHYS_MODEL": os.path.join(pdir, "perabots_visual_flat.xml"), "SIM_PHYS_POSE": "0,0,90"}
+    return {"SIM_PHYS": "1", "SIM_PHYS_MODEL": os.path.join(pdir, "perabots_visual.xml"), "SIM_PHYS_SCENE": scene}
 
 
 def drive_test(host, mon, results, t_start=8.0):

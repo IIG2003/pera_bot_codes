@@ -133,7 +133,7 @@ bool init() {
     const char *e = std::getenv("SIM_PHYS");
     if (!e || !*e || std::strcmp(e, "0") == 0) return false;
     const char *path = std::getenv("SIM_PHYS_MODEL");
-    std::string model = path ? path : "sim/physics/perabots.xml";
+    std::string model = path ? path : "sim/physics/perabots_visual.xml";   // Option 2 in the arena
     char err[1000] = "";
     m = mj_loadXML(model.c_str(), nullptr, err, sizeof err);
     if (!m) { std::fprintf(stderr, "[phys] cannot load %s: %s\n", model.c_str(), err); return false; }

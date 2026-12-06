@@ -2,7 +2,7 @@
 // the robot move? Both models get IDENTICAL input, made from the firmware's pin bits (STBY, IN1/IN2, TIM4
 // duty) through the same decoder (phys::decode_drive) that stm32_sim uses.
 //
-// Run:  SIM_PHYS=1 SIM_PHYS_MODEL=sim/physics/perabots_flat.xml sim/bin/phys_check
+// Run:  SIM_PHYS=1 SIM_PHYS_MODEL=sim/physics/perabots_visual_flat.xml sim/bin/phys_check
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -71,7 +71,7 @@ void check(const char *what, double kin, double phy, double tol_pct, double tol_
 }  // namespace
 
 int main() {
-    if (!phys::init()) { std::fprintf(stderr, "set SIM_PHYS=1 (and SIM_PHYS_MODEL=sim/physics/perabots_flat.xml)\n"); return 2; }
+    if (!phys::init()) { std::fprintf(stderr, "set SIM_PHYS=1 (and SIM_PHYS_MODEL=sim/physics/perabots_visual_flat.xml)\n"); return 2; }
     std::printf("Encoder sign / mapping (the same decoder as stm32_sim): forward = IN2 high, 1400 ticks per wheel turn\n");
 
     {   // 1. straight 60 %, 2 s, then coast 1 s

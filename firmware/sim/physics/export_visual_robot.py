@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-for p in (str(ROOT / 'cad' / 'chassis_optimized'), str(ROOT / 'cad' / 'chassis')):
+for p in (str(HERE), str(ROOT / 'cad' / 'chassis_optimized'), str(ROOT / 'cad' / 'chassis')):
     if p not in sys.path:
         sys.path.insert(0, p)
 
@@ -155,13 +155,13 @@ def main():
         bbox_geom('col_jaw_r',     m_jaw_r,    0.0026),  # REAL SOLID RIGHT JAW COLLIDER!
     ]
 
-    xml = (HERE / 'perabots.xml').read_text(encoding='utf-8')
+    xml = (HERE / 'arena_template.xml').read_text(encoding='utf-8')   # from make_world.py: arena + robot frame
     # Add visual STL assets
     asset_lines = '\n'.join(
-        f'    <mesh name="{nm}" file="../meshes_visual/{nm}.stl" scale="0.001 0.001 0.001"/>'
+        f'    <mesh name="{nm}" file="{nm}.stl" scale="0.001 0.001 0.001"/>'
         for nm, _, _ in exports
     ) + '\n' + '\n'.join(
-        f'    <mesh name="{nm}" file="../meshes_visual/{nm}.stl" scale="0.001 0.001 0.001"/>'
+        f'    <mesh name="{nm}" file="{nm}.stl" scale="0.001 0.001 0.001"/>'
         for nm in ('vis_tire_l', 'vis_hub_l', 'vis_tire_r', 'vis_hub_r')
     )
     xml = xml.replace('  </asset>', asset_lines + '\n  </asset>', 1)
@@ -197,6 +197,8 @@ def main():
 
     out_xml = HERE / 'perabots_visual.xml'
     out_xml.write_text(xml, encoding='utf-8')
+    import flat_model                                       # the same robot on a plain floor (trainer, phys_check)
+    flat_model.write_flat(out_xml, HERE / 'perabots_visual_flat.xml')
     print(f'Exported {len(exports)} visual STLs + {len(solid_parts)} real-mass solid colliders -> {out_xml.name}')
 
 

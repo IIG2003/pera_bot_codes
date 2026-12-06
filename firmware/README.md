@@ -156,8 +156,8 @@ and slip, tipping, bumping into things.
 |---|---|
 | Same tests, physics on, endless flat floor | `xmake sim -- --scenario clean --physics` |
 | Physics in the real arena (scenes: `start`, `line`, `maze`, `piece`, `open`) | `xmake sim -- --scenario clean --physics open` |
-| Check physics against the simple model (same motor pin commands into both) | `SIM_PHYS=1 SIM_PHYS_MODEL=sim/physics/perabots_flat.xml SIM_PHYS_POSE=0,0,90 sim/bin/phys_check` |
-| Changed the 3D design? Rebuild the physics robot | `cd cad/chassis` then `cadpy ../../sim/physics/make_world.py` |
+| Check physics against the simple model (same motor pin commands into both) | `SIM_PHYS=1 SIM_PHYS_MODEL=sim/physics/perabots_visual_flat.xml SIM_PHYS_POSE=0,0,90 sim/bin/phys_check` |
+| Changed the 3D design? Rebuild the physics robot (Option 2) | `cd cad/chassis` then `cadpy ../../sim/physics/make_world.py` (arena) and `cadpy ../../sim/physics/export_visual_robot.py` (robot) |
 
 How it matches the hardware: the firmware's motor pins (STBY, IN1/IN2, PWM duty) go through one decoder into both
 models, encoders count 1400 per wheel turn, forward positive, right motor 4 % weaker, true wheel 43.8 mm. Straight
@@ -174,9 +174,9 @@ worlds (heavier robot, slippery floor, weak motor, flat battery, noisy sensors, 
 | I want to... | Command |
 |---|---|
 | Build the trainer | `xmake build -P sim motion_bench` |
-| Train the PID version (~45 min) | `uv run --with cma --with numpy python sim/train/tune.py opt2 pid` |
-| Train the LQR version (~45 min) | `uv run --with cma --with numpy python sim/train/tune.py opt2 lqr` |
-| Score everything on 1000 new scenarios, write the firmware numbers | `uv run --with cma --with numpy python sim/train/tune.py opt2 compare` (Option 1: `opt1` instead of `opt2`; both side by side: `tune.py robots`) |
+| Train the PID version (~45 min) | `uv run --with cma --with numpy python sim/train/tune.py pid` |
+| Train the LQR version (~45 min) | `uv run --with cma --with numpy python sim/train/tune.py lqr` |
+| Score everything on 1000 new scenarios, write the firmware numbers | `uv run --with cma --with numpy python sim/train/tune.py compare` |
 | Watch a trained run in 3D | `uv run --python 3.12 --with mujoco mjpython sim/physics/preview_3d.py --demo lqr --task grid --seed 3` |
 | Same, saved as a video | `uv run --python 3.12 --with mujoco python sim/physics/preview_3d.py --demo lqr --task curve --video demo.mp4` |
 

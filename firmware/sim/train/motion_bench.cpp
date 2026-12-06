@@ -36,7 +36,7 @@
 
 namespace {
 
-std::string g_model_path = "sim/physics/perabots_flat.xml";
+std::string g_model_path = "sim/physics/perabots_visual_flat.xml";   // the robot (Option 2) on a plain floor
 constexpr double kPi = 3.14159265358979;
 constexpr double kTicksPerRev = 1400.0, kOmega0 = 2840.0 / 1400.0 * 2 * kPi;   // wheel rad/s at 100 % duty
 constexpr double kTauNominal = 0.08;
@@ -560,8 +560,6 @@ motion::Params load_params(const std::string &path) {
 }  // namespace
 
 int main(int argc, char **argv) {
-    // the final robot (Option 2, made by tune.py from perabots_visual.xml); Option 1 if it is not there yet
-    if (FILE *f = std::fopen("sim/physics/perabots_visual_flat.xml", "r")) { std::fclose(f); g_model_path = "sim/physics/perabots_visual_flat.xml"; }
     if (const char *e = std::getenv("MOTION_MODEL")) g_model_path = e;
     char err[1000] = "";
     mjModel *m = mj_loadXML(g_model_path.c_str(), nullptr, err, sizeof err);
