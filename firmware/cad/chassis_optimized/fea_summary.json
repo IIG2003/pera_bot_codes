@@ -15,46 +15,6 @@
   "shock_factor": 3.0,
   "parts": [
     {
-      "part": "claw_finger_left",
-      "load_case": "5.0 N lateral tip grip + 1.5 N vertical (3g payload) bending/shear",
-      "optimized": true,
-      "mass_orig_g": 6.82,
-      "mass_opt_g": 5.57,
-      "delta_pct": -18.3,
-      "orig_vm_mpa": 5.59,
-      "opt_vm_mpa": 6.08,
-      "orig_p1_mpa": 8.21,
-      "opt_p1_mpa": 8.27,
-      "orig_z_mpa": 4.63,
-      "opt_z_mpa": 4.53,
-      "orig_disp_mm": 0.475,
-      "opt_disp_mm": 0.846,
-      "orig_fos": 4.3,
-      "opt_fos": 4.4,
-      "classification": "Acceptable under stated assumptions",
-      "eq_err_n": 0.0
-    },
-    {
-      "part": "claw_carriage",
-      "load_case": "3g claw+50g payload (-3.0 N Z) + finger clamping reaction on servo plates",
-      "optimized": true,
-      "mass_orig_g": 14.02,
-      "mass_opt_g": 10.48,
-      "delta_pct": -25.2,
-      "orig_vm_mpa": 0.63,
-      "opt_vm_mpa": 0.63,
-      "orig_p1_mpa": 0.62,
-      "opt_p1_mpa": 0.62,
-      "orig_z_mpa": 0.15,
-      "opt_z_mpa": 0.15,
-      "orig_disp_mm": 0.081,
-      "opt_disp_mm": 0.093,
-      "orig_fos": 60.0,
-      "opt_fos": 60.3,
-      "classification": "Acceptable under stated assumptions",
-      "eq_err_n": 0.0
-    },
-    {
       "part": "lift_mast_right",
       "load_case": "Claw 3g cantilever couple (+8 N upper / -8 N lower pivot) + -2.5 N shear",
       "optimized": true,
@@ -115,84 +75,44 @@
       "eq_err_n": 0.0
     },
     {
-      "part": "electronics_deck_A",
-      "load_case": "3g self-weight + STM32 (-0.55 N) + camera (-1.4 N) + claw masts (-4.0 N)",
+      "part": "electronics_deck_C",
+      "load_case": "3g self-weight + dot board (-1.3 N) + camera (-1.4 N) + masts / hand (-4.0 N) + top cover (-1.9 N)",
       "optimized": true,
-      "mass_orig_g": 29.9,
-      "mass_opt_g": 20.27,
-      "delta_pct": -32.2,
-      "orig_vm_mpa": 1.03,
-      "opt_vm_mpa": 1.38,
-      "orig_p1_mpa": 1.46,
-      "opt_p1_mpa": 1.9,
-      "orig_z_mpa": 0.43,
-      "opt_z_mpa": 0.54,
-      "orig_disp_mm": 0.079,
-      "opt_disp_mm": 0.146,
-      "orig_fos": 30.9,
-      "opt_fos": 23.7,
+      "mass_orig_g": 34.11,
+      "mass_opt_g": 23.49,
+      "delta_pct": -31.1,
+      "orig_vm_mpa": 0.93,
+      "opt_vm_mpa": 1.14,
+      "orig_p1_mpa": 1.23,
+      "opt_p1_mpa": 1.44,
+      "orig_z_mpa": 0.66,
+      "opt_z_mpa": 0.81,
+      "orig_disp_mm": 0.054,
+      "opt_disp_mm": 0.087,
+      "orig_fos": 30.2,
+      "opt_fos": 24.7,
       "classification": "Acceptable under stated assumptions",
       "eq_err_n": 0.0
     },
     {
-      "part": "electronics_deck_B",
-      "load_case": "3g self-weight + 2x18650 battery (-3.1 N) + STM32 + camera + claw masts (-4.0 N)",
+      "part": "base_C",
+      "load_case": "3g deck load (-12.0 N on top rim) + floor battery / BMS / XL4015 (-4.0 N) + crossbar (-1.0 N)",
       "optimized": true,
-      "mass_orig_g": 29.8,
-      "mass_opt_g": 23.46,
-      "delta_pct": -21.3,
-      "orig_vm_mpa": 1.23,
-      "opt_vm_mpa": 1.62,
-      "orig_p1_mpa": 1.75,
-      "opt_p1_mpa": 2.24,
-      "orig_z_mpa": 0.53,
-      "opt_z_mpa": 0.64,
-      "orig_disp_mm": 0.087,
-      "opt_disp_mm": 0.159,
-      "orig_fos": 25.7,
-      "opt_fos": 20.1,
-      "classification": "Acceptable under stated assumptions",
-      "eq_err_n": 0.0
-    },
-    {
-      "part": "base_A",
-      "load_case": "3g deck load (-10.0 N on top rim) + floor battery (-3.1 N) + crossbar (-1.0 N)",
-      "optimized": true,
-      "mass_orig_g": 38.53,
-      "mass_opt_g": 35.57,
-      "delta_pct": -7.7,
-      "orig_vm_mpa": 0.26,
-      "opt_vm_mpa": 0.28,
-      "orig_p1_mpa": 0.26,
-      "opt_p1_mpa": 0.27,
-      "orig_z_mpa": 0.09,
-      "opt_z_mpa": 0.09,
-      "orig_disp_mm": 0.011,
-      "opt_disp_mm": 0.011,
-      "orig_fos": 145.2,
-      "opt_fos": 135.7,
+      "mass_orig_g": 37.59,
+      "mass_opt_g": 34.26,
+      "delta_pct": -8.9,
+      "orig_vm_mpa": 0.52,
+      "opt_vm_mpa": 0.52,
+      "orig_p1_mpa": 0.62,
+      "opt_p1_mpa": 0.63,
+      "orig_z_mpa": 0.19,
+      "opt_z_mpa": 0.19,
+      "orig_disp_mm": 0.029,
+      "opt_disp_mm": 0.03,
+      "orig_fos": 72.3,
+      "opt_fos": 72.0,
       "classification": "Acceptable under stated assumptions",
       "eq_err_n": 1e-06
-    },
-    {
-      "part": "base_B",
-      "load_case": "3g full deck+battery load (-13.1 N on top rim) + crossbar (-1.0 N)",
-      "optimized": true,
-      "mass_orig_g": 38.62,
-      "mass_opt_g": 31.19,
-      "delta_pct": -19.3,
-      "orig_vm_mpa": 0.35,
-      "opt_vm_mpa": 0.41,
-      "orig_p1_mpa": 0.33,
-      "opt_p1_mpa": 0.39,
-      "orig_z_mpa": 0.1,
-      "opt_z_mpa": 0.11,
-      "orig_disp_mm": 0.013,
-      "opt_disp_mm": 0.014,
-      "orig_fos": 107.9,
-      "opt_fos": 93.8,
-      "classification": "Acceptable under stated assumptions",
-      "eq_err_n": 2e-06
     },
     {
       "part": "camera_pivot",
@@ -218,47 +138,47 @@
       "part": "motor_cradle",
       "load_case": "3g wheel impact (+7.5 N upward on motor channel) \u2014 validation only (preserved solid)",
       "optimized": false,
-      "mass_orig_g": 3.27,
-      "mass_opt_g": 3.27,
+      "mass_orig_g": 3.11,
+      "mass_opt_g": 3.11,
       "delta_pct": 0.0,
       "orig_vm_mpa": 0.19,
       "opt_vm_mpa": 0.19,
-      "orig_p1_mpa": 0.1,
-      "opt_p1_mpa": 0.1,
+      "orig_p1_mpa": 0.09,
+      "opt_p1_mpa": 0.09,
       "orig_z_mpa": 0.03,
       "opt_z_mpa": 0.03,
       "orig_disp_mm": 0.001,
       "opt_disp_mm": 0.001,
-      "orig_fos": 205.2,
-      "opt_fos": 205.2,
+      "orig_fos": 203.8,
+      "opt_fos": 203.8,
       "classification": "Acceptable under stated assumptions",
       "eq_err_n": 0.0
     }
   ],
   "convergence": [
     {
-      "mesh": "Coarse (2.2 mm)",
-      "elems": 1142,
-      "nodes": 1980,
-      "max_vm_mpa": 7.1310756698174025,
-      "max_disp_mm": 0.7880948527309215,
-      "fos": 4.2809160050512745
+      "mesh": "Coarse (2.6 mm)",
+      "elems": 262,
+      "nodes": 654,
+      "max_vm_mpa": 0.789030840902969,
+      "max_disp_mm": 0.02067359886428405,
+      "fos": 48.16034815130001
     },
     {
-      "mesh": "Medium (1.6 mm)",
-      "elems": 3246,
-      "nodes": 4864,
-      "max_vm_mpa": 7.784349279871757,
-      "max_disp_mm": 0.6281511435135447,
-      "fos": 3.3004942586857835
+      "mesh": "Medium (2.0 mm)",
+      "elems": 457,
+      "nodes": 1058,
+      "max_vm_mpa": 1.3426578277719048,
+      "max_disp_mm": 0.03347134302938174,
+      "fos": 22.20111972886608
     },
     {
-      "mesh": "Fine   (1.2 mm)",
-      "elems": 6976,
-      "nodes": 9657,
-      "max_vm_mpa": 7.755475228264694,
-      "max_disp_mm": 0.5790446539505953,
-      "fos": 3.0431586187708697
+      "mesh": "Fine   (1.5 mm)",
+      "elems": 1561,
+      "nodes": 2709,
+      "max_vm_mpa": 0.7569527174881762,
+      "max_disp_mm": 0.016214342033477363,
+      "fos": 49.20329644540392
     }
   ],
   "buckling": {
@@ -272,57 +192,30 @@
     "fos_buckling_opt": 6.223568841252857
   },
   "collisions": {
-    "A": 0,
-    "B": 0
+    "C": 0
   },
   "mass_cog": {
-    "normal": {
-      "A": {
-        "total_g": 479.4,
-        "printed_g": 126.1,
-        "cog_mm": [
-          6.62,
-          0.93,
-          56.34
-        ],
-        "caster_load_g": 11.8,
-        "max_payload_g": 10.0
-      },
-      "B": {
-        "total_g": 479.4,
-        "printed_g": 126.1,
-        "cog_mm": [
-          3.97,
-          1.86,
-          64.76
-        ],
-        "caster_load_g": 34.5,
-        "max_payload_g": 29.3
-      }
+    "with cover": {
+      "total_g": 640.4,
+      "printed_g": 168.0,
+      "cog_mm": [
+        3.33,
+        0.5,
+        64.74
+      ],
+      "caster_load_g": 48.2,
+      "max_payload_g": 41.9
     },
-    "optimized": {
-      "A": {
-        "total_g": 459.3,
-        "printed_g": 106.0,
-        "cog_mm": [
-          6.33,
-          1.02,
-          55.43
-        ],
-        "caster_load_g": 13.7,
-        "max_payload_g": 11.6
-      },
-      "B": {
-        "total_g": 458.1,
-        "printed_g": 104.8,
-        "cog_mm": [
-          3.58,
-          1.74,
-          64.56
-        ],
-        "caster_load_g": 36.2,
-        "max_payload_g": 30.7
-      }
+    "without cover": {
+      "total_g": 584.7,
+      "printed_g": 116.4,
+      "cog_mm": [
+        6.01,
+        0.88,
+        62.02
+      ],
+      "caster_load_g": 18.8,
+      "max_payload_g": 17.8
     }
   }
 }

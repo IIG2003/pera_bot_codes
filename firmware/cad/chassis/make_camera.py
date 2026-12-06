@@ -164,6 +164,10 @@ def make_cover():
     chamfers = [hull([(x, y, s * z) for y in (yc0, Y_OUT[1] + 1)
                       for x, z in ((COVER_X[1] - c - 1, Z_OUT + 1), (COVER_X[1] + 1, Z_OUT + 1), (COVER_X[1] + 1, Z_OUT - c - 1))])
                 for s in (1, -1)]
+    zf = Z_OUT + FINGER_T                     # 1 mm chamfer on the fingers' outer front corners: at 20 deg tilt the
+    chamfers += [hull([(x, y, s * z) for y in (Y_OUT[0] - 1, Y_OUT[1] + 1)          # lower ones grazed the deck by 0.13 mm
+                       for x, z in ((COVER_X[1] - 2.0, zf + 1), (COVER_X[1] + 1, zf + 1), (COVER_X[1] + 1, zf - 2.0))])
+                 for s in (1, -1)]
     return union([plate] + ribs + fingers) - union([lens, flash] + vents + chamfers)
 
 

@@ -256,8 +256,8 @@ def plot_fea_heatmaps(fea_pairs, out_path: Path):
     import matplotlib.pyplot as plt
 
     pick = [
-        ('claw_finger_left', (0, 2), 'x (mm)', 'z (mm)', 'Claw Finger (5 N grip + 3g)'),
-        ('claw_carriage', (1, 2), 'y (mm)', 'z (mm)', 'Claw Carriage (3g + grip)'),
+        ('lift_mast_right', (0, 2), 'x (mm)', 'z (mm)', 'Lift Mast R (3g cantilever)'),
+        ('lift_link', (0, 2), 'x (mm)', 'z (mm)', 'Lift Link (3g + axial)'),
         ('lift_mast_right', (0, 2), 'x (mm)', 'z (mm)', 'Lift Mast R (3g couple)'),
         ('electronics_deck_C', (0, 1), 'x (mm)', 'y (mm)', 'Electronics Deck C (3g)'),
         ('base_C', (0, 1), 'x (mm)', 'y (mm)', 'Base C (3g deck load)'),

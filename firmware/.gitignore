@@ -1,0 +1,30 @@
+# PeraBots 2026 — Keep all build outputs & caches local and git-ignored
+
+# Build directories (CMake, xmake, Arduino-CLI)
+build/
+**/build/
+.xmake/
+**/.xmake/
+.cache/
+**/.cache/
+
+# Host simulator binaries & soak-test outputs
+sim/bin/
+sim/out/
+
+# Python caches
+__pycache__/
+**/__pycache__/
+*.py[cod]
+
+# KiCad autosaves & backup zips
+pcb/*-backups/
+pcb/*.kicad_pcb-bak
+pcb/*.kicad_sch-bak
+pcb/*.lck
+
+# OS / IDE junk
+.DS_Store
+**/.DS_Store
+*.swp
+*~

@@ -14,13 +14,17 @@ target("stm32h7")
 target("esp32cam")
     set_kind("phony")
     on_build(function ()
-        os.execv("arduino-cli", {"compile", "--fqbn", "esp32:esp32:esp32cam:PartitionScheme=min_spiffs", "--build-property", esp_cflags, "esp32cam"})
+        os.execv("arduino-cli", {"compile", "--fqbn", "esp32:esp32:esp32cam:PartitionScheme=min_spiffs",
+                                 "--output-dir", "esp32cam/build",
+                                 "--build-property", esp_cflags, "esp32cam"})
     end)
 
 target("espnow_dongle")
     set_kind("phony")
     on_build(function ()
-        os.execv("arduino-cli", {"compile", "--fqbn", "esp32:esp32:esp32", "--build-property", esp_cflags, "espnow-dongle"})
+        os.execv("arduino-cli", {"compile", "--fqbn", "esp32:esp32:esp32",
+                                 "--output-dir", "espnow-dongle/build",
+                                 "--build-property", esp_cflags, "espnow-dongle"})
     end)
 
 task("flash")

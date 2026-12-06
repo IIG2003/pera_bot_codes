@@ -7,6 +7,159 @@ A dual-processor autonomous competition robot built around an **STM32H743VIT6** 
 
 ---
 
+## 👋 Start here: the friendly how-to
+
+Everything you need day to day, in plain words. Copy a command, paste it in the terminal, done.
+All paths are from the project folder `~/projects/perabots`.
+
+### 0. One-time setup (saves a lot of typing)
+
+The 3D scripts need a few Python libraries. `uv` fetches them for you, but the command is long, so make a
+short name for it once. In **fish**:
+
+```fish
+alias cadpy 'uv run --with manifold3d --with numpy --with matplotlib --with scipy python'
+funcsave cadpy
+```
+
+In **zsh/bash** put this line in `~/.zshrc` instead:
+`alias cadpy='uv run --with manifold3d --with numpy --with matplotlib --with scipy python'`
+
+From now on `cadpy some_script.py` runs any 3D script. (All commands below use it.)
+
+### 1. Just looking at things (nothing to install)
+
+Every page opens in your browser and has the same orange page bar at the top, so you can hop between them.
+
+| What | Open this file |
+|---|---|
+| 3D robot (spin it, explode it, move the arm, tick "Top cover" off to see inside, "Option 2" tab for the Mars Rover) | `cad/chassis_optimized/robot_assembly.html` |
+| Wiring map | `tools/circuit/index.html` |
+| Schematic (click a wire to see where it goes) | `tools/circuit/schematic.html` |
+| Dot-board layout (hole by hole) | `tools/circuit/perfboard.html` |
+| Shopping list (tick what you bought) | `tools/circuit/shopping.html` |
+| Option 2 concept review | `tools/circuit/concept_option2.html` |
+
+```fish
+open cad/chassis_optimized/robot_assembly.html     # or double-click the file in Finder
+```
+
+After you rebuild something, press **Cmd + Shift + R** in the browser so it loads the new version.
+
+### 2. Where things live
+
+| Folder | What's in it |
+|---|---|
+| `cad/chassis/` | The scripts that draw the robot, plus the checks (collisions, mass) |
+| `cad/chassis_optimized/` | **The parts you print** (`*.stl`), the lighter "optimized" versions, FEA, Option 2, the 3D viewer |
+| `cad/chassis_optimized/optimus_gripper/` | The hand's printable parts (`*.stl`) |
+| `tools/circuit/` | The circuit pages and the board data the 3D model reads (`board_dot.json`) |
+| `stm32h7/`, `esp32cam/`, `espnow-dongle/` | Firmware for the three boards |
+| `studio/` | PeraBots Studio, the Mac app for watching the robot |
+| `sim/` | The simulator (fake robot on your Mac) |
+
+**What to print:** every `*.stl` in `cad/chassis_optimized/` (for Option 1, skip the `option2_*` ones) and
+every `*.stl` in `cad/chassis_optimized/optimus_gripper/`. The files are already turned the right way for
+printing (the top cover is saved roof-down on purpose), so just drop them on the bed.
+
+### 3. I changed the 3D design: rebuild everything
+
+Run these in this order (each one uses what the one before made). It takes about 5 minutes in total.
+
+```fish
+cd ~/projects/perabots/cad/chassis_optimized
+cadpy make_optimized.py          # the printable parts (base, deck, masts, camera, top cover...)  ~1 min
+cadpy make_optimus_gripper.py    # the hand's parts + the hand's own checks                       ~1 min
+cadpy make_option2_cam.py        # Option 2 parts (only if you use Option 2)                       ~1 min
+cd ../chassis
+cadpy make_viewer.py             # rebuild the 3D viewer page                                      ~2 min
+```
+
+Then check nothing hits anything (next section).
+
+### 4. Checks: is it still OK?
+
+| Want to know... | Run (from the folder shown) | Takes | Good result |
+|---|---|---|---|
+| Does any part hit another? (Option 1, every screw too) | `cd cad/chassis` then `cadpy check_collisions.py --fasteners` | ~2 min | `ALL CLEAR (0 collisions)` |
+| Same for Option 2 (whole lift range, every camera angle) | `cd cad/chassis_optimized` then `cadpy run_option2_audit.py` | ~20 min | every line says `0 colliding pairs` |
+| Does the camera fit and what does it see? | `cd cad/chassis` then `cadpy make_camera.py` | ~1 min | `camera fit check ... OK` |
+| How heavy is the robot, will it tip? | `cd cad/chassis` then `cadpy analyze_mass.py` (add `--no-cover` or `--plot`) | ~2 min | "Max payload before forward tip" bigger than your block |
+| Option 1 vs Option 2 side by side | `cd cad/chassis_optimized` then `cadpy compare_options.py` | ~15 min | a table |
+| Are the printed parts strong enough? (full report) | `cd cad/chassis_optimized` then `cadpy run_fea_validation.py` | ~1 min | writes `FEA_VALIDATION_REPORT.md` |
+| Is the top cover strong enough? | `cd cad/chassis_optimized` then `cadpy run_cover_fea.py opt` | ~8 min | `FoS` 2 or more |
+| Does the hand droop when lifting (one-sided drive)? | `cd cad/chassis_optimized` then `cadpy run_lift_drive_fea.py` | ~1 min | small droop, `FoS` 2 or more |
+
+Tip: "FoS" means *factor of safety*. 2 means the part could take twice the load before breaking. Below 2, make it stronger.
+
+### 5. I changed the circuit
+
+1. Edit the board in `tools/circuit/perfboard.html` (open it to see if its own check is green).
+2. Send the board to the 3D model:
+   ```fish
+   node tools/circuit/export_board.js
+   ```
+   (it refuses to export if the board has a short or an open)
+3. Rebuild the 3D parts and the viewer (section 3).
+4. Added a new page? Give it the page bar too:
+   ```fish
+   cd tools/circuit; python3 add_nav.py index.html schematic.html perfboard.html shopping.html concept_option2.html
+   ```
+
+### 6. Firmware (the boards)
+
+| Do this | Command |
+|---|---|
+| Build the STM32 code | `xmake build stm32h7` |
+| Build the camera code | `xmake build esp32cam` |
+| Build the dongle code | `xmake build espnow_dongle` |
+| Flash the STM32 with the ST-Link cable | `xmake flash stm32h7` |
+| Flash the camera with its USB board | `xmake flash -p /dev/cu.usbserial-110 esp32cam` |
+| Flash the dongle | `xmake flash dongle -p /dev/cu.usbserial-5` |
+| Update the STM32 **without a cable** | `xmake ota stm32` |
+| Update the camera **without a cable** | `xmake ota esp` |
+| Open PeraBots Studio | `xmake studio` |
+
+Not sure of the USB port name? Run `ls /dev/cu.*` with the board plugged in, and again unplugged: the one that disappears is it.
+
+### 7. Simulator (test without the robot)
+
+| Do this | Command |
+|---|---|
+| Normal run with faults thrown at it | `xmake sim` |
+| Test wireless updates | `xmake sim -- --scenario ota` |
+| Long one-hour run | `xmake sim -- --duration 3600` |
+| Watch it live in Studio | `xmake sim -- --studio --scenario clean` |
+| Everything (about 21 min) | `python3 sim/suite.py` |
+
+Each run saves its logs in `sim/out/<date_time>/`. They pile up (about 2 MB each); delete old ones when you
+don't need them: `rm -rf sim/out/20261205_*` (that example removes every run from 5 Dec).
+
+### 8. Before the competition (12 Dec)
+
+Wireless must be **off**. Set `#define ENABLE_ESPNOW 0` in `esp32cam/src/camera_app.cpp`, then flash the
+camera once with the cable: `xmake flash -p /dev/cu.usbserial-110 esp32cam`. Details further down.
+
+### 9. GitHub
+
+The GitHub repo is `https://github.com/IIG2003/pera_bot_codes` (branch `firmware`). Inside it:
+`chassis/` and `chassis_optimized/` are the 3D scripts, and `firmware/` is a copy of this whole folder.
+To keep your own copy for pushing:
+
+```fish
+git clone -b firmware https://github.com/IIG2003/pera_bot_codes.git ~/projects/pera_bot_codes
+```
+
+### 10. Keeping the folder tidy
+
+```fish
+find . -name __pycache__ -type d -prune -exec rm -rf {} +     # Python's leftovers, safe to delete any time
+```
+
+Build folders (`*/build/`) are safe to delete too, they come back on the next build (it just takes longer once).
+
+---
+
 ## System Architecture
 
 ```text
@@ -62,6 +215,10 @@ A dual-processor autonomous competition robot built around an **STM32H743VIT6** 
 | `studio/` | **PeraBots Studio** native macOS GUI (C++23 modules + `raylib 6.0` + ImageIO + `kqueue`) |
 | `ota_flash.py` | Zero-dependency Python 3 wireless dual-chip OTA flasher (`stm32` / `esp`) |
 | `pcb/` | KiCad 10 carrier PCB design & 3D viewers |
+| `cad/chassis/` | 3D robot scripts (manifold3d): chassis, deck, lift, camera, top cover, layouts, collision and mass checks |
+| `cad/chassis_optimized/` | Printable STLs, topology-optimized parts, Optimus Hand, Option 2 (Mars Rover), FEA, 3D viewer (`robot_assembly.html`) |
+| `tools/circuit/` | Wiring map, schematic, dot-board layout, shopping list, concept pages, `board_dot.json` for the CAD |
+| `sim/` | Software-in-the-loop simulator (`sim/out/` keeps each run's logs) |
 | `docs/` | Official PeraBots 2026 Rulebook (`UNIVERSITY_CATEGORY_FINAL_ROUND_RULEBOOK.pdf`) |
 
 ---
