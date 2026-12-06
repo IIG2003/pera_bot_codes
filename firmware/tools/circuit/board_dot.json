@@ -22,7 +22,7 @@
    "pin": 1,
    "hole": "S1",
    "mcu": "3V3",
-   "net": "+3V3"
+   "net": "MCU3V3"
   },
   {
    "ref": "J2",
@@ -36,14 +36,14 @@
    "pin": 2,
    "hole": "T1",
    "mcu": "3V3",
-   "net": "+3V3"
+   "net": "MCU3V3"
   },
   {
    "ref": "J2",
    "pin": 3,
    "hole": "E2",
    "mcu": "3V3",
-   "net": "+3V3"
+   "net": "MCU3V3"
   },
   {
    "ref": "J3",
@@ -57,7 +57,7 @@
    "pin": 4,
    "hole": "F2",
    "mcu": "3V3",
-   "net": "+3V3"
+   "net": "MCU3V3"
   },
   {
    "ref": "J3",
@@ -629,9 +629,56 @@
  ],
  "headers": [
   {
+   "ref": "UA",
+   "name": "AMS1117 3.3 V, aux sensors",
+   "note": "Female 1×3: GND A1 · OUT B1 · IN C1 (OUT is the middle pin; turn the module so IN faces the DevEBox). Feeds the left 3V3 rail B2–B20: TB6612 logic, encoders, MPU-6050, OLED (~35 mA).",
+   "female": true,
+   "pins": [
+    {
+     "hole": "A1",
+     "label": "GND",
+     "net": "GND"
+    },
+    {
+     "hole": "B1",
+     "label": "OUT",
+     "net": "+3V3"
+    },
+    {
+     "hole": "C1",
+     "label": "IN",
+     "net": "+5V"
+    }
+   ]
+  },
+  {
+   "ref": "UT",
+   "name": "AMS1117 3.3 V, ToF sensors",
+   "note": "Female 1×3: IN V28 · OUT W28 · GND X28. Feeds the ToF rail (B21–B29, row 29, W column): 8× VL53L0X (~160 mA, peaks ~300 mA).",
+   "female": true,
+   "pins": [
+    {
+     "hole": "V28",
+     "label": "IN",
+     "net": "+5V"
+    },
+    {
+     "hole": "W28",
+     "label": "OUT",
+     "net": "+3V3T"
+    },
+    {
+     "hole": "X28",
+     "label": "GND",
+     "net": "GND"
+    }
+   ]
+  },
+  {
    "ref": "JM",
    "name": "TB6612 motor driver",
    "note": "1×4 on row 4 + 2×3 below (D6 left empty). Cable to the driver in the base.",
+   "female": false,
    "pins": [
     {
      "hole": "A4",
@@ -684,6 +731,7 @@
    "ref": "JEL",
    "name": "Left encoder",
    "note": "GND · 3V3 · C1 · C2",
+   "female": false,
    "pins": [
     {
      "hole": "A8",
@@ -711,6 +759,7 @@
    "ref": "JER",
    "name": "Right encoder",
    "note": "GND · 3V3 · C1 · C2",
+   "female": false,
    "pins": [
     {
      "hole": "A10",
@@ -738,6 +787,7 @@
    "ref": "JCAM",
    "name": "ESP32-CAM UART",
    "note": "C17 → ESP IO14, D17 ← ESP IO13. Pin B17 is 3V3: leave it unconnected at the camera end.",
+   "female": false,
    "pins": [
     {
      "hole": "A17",
@@ -765,6 +815,7 @@
    "ref": "JSV",
    "name": "Servo signals (planned)",
    "note": "Signal + GND only; servos need their own 5 V supply.",
+   "female": false,
    "pins": [
     {
      "hole": "A19",
@@ -787,6 +838,7 @@
    "ref": "JI2C",
    "name": "Aux I2C: MPU-6050 + OLED",
    "note": "GND · 3V3 · SCL · SDA. Y-cable or daisy-chain to both modules.",
+   "female": false,
    "pins": [
     {
      "hole": "A20",
@@ -814,6 +866,7 @@
    "ref": "JTOF",
    "name": "ToF I2C bus (8× VL53L0X)",
    "note": "GND · 3V3 · SCL · SDA to the ToF distribution cable.",
+   "female": false,
    "pins": [
     {
      "hole": "A21",
@@ -823,7 +876,7 @@
     {
      "hole": "B21",
      "label": "3V3",
-     "net": "+3V3"
+     "net": "+3V3T"
     },
     {
      "hole": "C21",
@@ -841,6 +894,7 @@
    "ref": "JJOY",
    "name": "5-way joystick",
    "note": "Same order as the module header: COM UP DWN LFT RHT MID SET RST (top to bottom).",
+   "female": false,
    "pins": [
     {
      "hole": "V3",
@@ -888,6 +942,7 @@
    "ref": "JXS",
    "name": "ToF XSHUT 8…1",
    "note": "U4 = sensor 8 down to U11 = sensor 1.",
+   "female": false,
    "pins": [
     {
      "hole": "U4",
@@ -935,6 +990,7 @@
    "ref": "JQTR",
    "name": "QTR-8RC signals",
    "note": "D8 at U12 down to D1 at U19, LED control at U20. Power from JQP.",
+   "female": false,
    "pins": [
     {
      "hole": "U12",
@@ -987,6 +1043,7 @@
    "ref": "JPWR",
    "name": "Power in (5 V buck)",
    "note": "Rows 27–30: +5V · (empty) · 3V3 · GND. Feed 5 V + GND here.",
+   "female": false,
    "pins": [
     {
      "hole": "D27",
@@ -995,8 +1052,8 @@
     },
     {
      "hole": "D29",
-     "label": "3V3",
-     "net": "+3V3"
+     "label": "3V3T",
+     "net": "+3V3T"
     },
     {
      "hole": "D30",
@@ -1009,6 +1066,7 @@
    "ref": "JCP",
    "name": "ESP32-CAM power",
    "note": "+5V and GND to the camera.",
+   "female": false,
    "pins": [
     {
      "hole": "J27",
@@ -1017,8 +1075,8 @@
     },
     {
      "hole": "J29",
-     "label": "3V3",
-     "net": "+3V3"
+     "label": "3V3T",
+     "net": "+3V3T"
     },
     {
      "hole": "J30",
@@ -1031,6 +1089,7 @@
    "ref": "JAUX",
    "name": "Spare power",
    "note": "Extra 5 V / 3V3 / GND.",
+   "female": false,
    "pins": [
     {
      "hole": "N27",
@@ -1039,8 +1098,8 @@
     },
     {
      "hole": "N29",
-     "label": "3V3",
-     "net": "+3V3"
+     "label": "3V3T",
+     "net": "+3V3T"
     },
     {
      "hole": "N30",
@@ -1053,6 +1112,7 @@
    "ref": "JQP",
    "name": "QTR-8RC power",
    "note": "QTR VCC needs 5 V.",
+   "female": false,
    "pins": [
     {
      "hole": "R27",
@@ -1061,8 +1121,8 @@
     },
     {
      "hole": "R29",
-     "label": "3V3",
-     "net": "+3V3"
+     "label": "3V3T",
+     "net": "+3V3T"
     },
     {
      "hole": "R30",
@@ -1104,10 +1164,19 @@
    "kind": "bus",
    "holes": [
     "B2",
-    "B29"
+    "B20"
    ],
    "net": "+3V3",
-   "why": "3V3 rail, left"
+   "why": "aux 3V3 rail, left top (from UA). Stop at B20: B21 is the ToF rail"
+  },
+  {
+   "kind": "bus",
+   "holes": [
+    "B21",
+    "B29"
+   ],
+   "net": "+3V3T",
+   "why": "ToF 3V3 rail, left bottom (from UT). Keep B20 and B21 apart"
   },
   {
    "kind": "bus",
@@ -1115,8 +1184,8 @@
     "W1",
     "W29"
    ],
-   "net": "+3V3",
-   "why": "3V3 rail, right"
+   "net": "+3V3T",
+   "why": "ToF 3V3 rail, right (UT OUT sits on it at W28)"
   },
   {
    "kind": "bus",
@@ -1124,8 +1193,8 @@
     "B29",
     "W29"
    ],
-   "net": "+3V3",
-   "why": "3V3 rail, bottom (joins both sides)"
+   "net": "+3V3T",
+   "why": "ToF 3V3 rail, bottom (joins both sides)"
   },
   {
    "kind": "bus",
@@ -1139,20 +1208,29 @@
   {
    "kind": "bus",
    "holes": [
-    "B2",
-    "E2"
+    "C1",
+    "E1"
    ],
-   "net": "+3V3",
-   "why": "J2 pin 3 (3V3) to the left 3V3 rail"
+   "net": "+5V",
+   "why": "J2 pin 1 (+5V) to UA IN"
   },
   {
-   "kind": "bus",
+   "kind": "bridge",
    "holes": [
-    "T1",
-    "W1"
+    "B1",
+    "B2"
    ],
    "net": "+3V3",
-   "why": "J3 pin 2 (3V3) to the right 3V3 rail"
+   "why": "UA OUT onto the aux 3V3 rail"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "V27",
+    "V28"
+   ],
+   "net": "+5V",
+   "why": "+5V bus to UT IN"
   },
   {
    "kind": "jumper",
@@ -1583,6 +1661,6 @@
  "check": {
   "shorts": 0,
   "opens": 0,
-  "nets": 46
+  "nets": 48
  }
 }

@@ -189,7 +189,7 @@ def hole_uv(h):
 def _wire_key(net):
     if net == 'GND': return 'w_gnd'
     if net == '+5V': return 'w_5v'
-    if net == '+3V3': return 'w_3v3'
+    if net in ('+3V3', '+3V3T', 'MCU3V3'): return 'w_3v3'
     for pre, k in (('MOT', 'w_mot'), ('ENC', 'w_enc'), ('UART', 'w_uart'), ('I2C4', 'w_i2c4'), ('I2C1', 'w_i2c1'),
                    ('SERVO', 'w_servo'), ('JOY', 'w_joy'), ('XSHUT', 'w_xshut'), ('QTR', 'w_qtr')):
         if net.startswith(pre): return k
@@ -198,7 +198,7 @@ def _wire_key(net):
 
 def _group(net):
     if net == 'GND': return 'gnd'
-    if net in ('+5V', '+3V3'): return 'power'
+    if net in ('+5V', '+3V3', '+3V3T', 'MCU3V3'): return 'power'
     for pre, g in (('MOT', 'motor'), ('ENC', 'encoder'), ('UART', 'uart'), ('I2C4', 'i2c'), ('I2C1', 'tof'), ('XSHUT', 'tof'),
                    ('QTR', 'qtr'), ('JOY', 'ui'), ('SERVO', 'servo')):
         if net.startswith(pre): return g
@@ -255,7 +255,8 @@ CONN = {h['ref']: [p['label'] for p in h['pins']] for h in DOT['headers']}
 CONN.update({'J2': [str(n) for n in range(1, 45)], 'J3': [str(n) for n in range(1, 45)]})
 
 CARRIER_CONTENTS = ['dot board 7 x 9 cm (24 x 30 holes)', 'DevEBox STM32H743 board (on J2 / J3)', '2x22 female header x 2',
-                    'male pin headers: ' + ', '.join(h['ref'] for h in DOT['headers']),
+                    '2x AMS1117-3.3 module (UA aux sensors, UT ToF) in 1x3 female sockets',
+                    'male pin headers: ' + ', '.join(h['ref'] for h in DOT['headers'] if not h.get('female')),
                     'tinned wire rails + insulated jumpers (underside)']
 
 
@@ -293,8 +294,26 @@ def carrier_components():
                                 for uu in (hole_uv('E1')[0], hole_uv('S1')[0])]))
     for k in ('pcb_black', 'chips', 'metal'):
         add('U1', k, place(st[k]))
+    # female 1x3 sockets with an AMS1117-3.3 module (MD0493) standing in each: blue PCB ~10.5 x 11.5 mm in the
+    # plane of its pin row, SOT-223 regulator on the face away from the board centre
+    for h in DOT['headers']:
+        if not h.get('female'):
+            continue
+        uvs = [hole_uv(p['hole']) for p in h['pins']]
+        us, vv = [u for u, _ in uvs], uvs[0][1]
+        u0, u1 = min(us) - 1.27, max(us) + 1.27
+        add(h['ref'], 'headers', box(u0, u1, vv - 1.27, vv + 1.27, t + 0.07, t + FEMALE_H))
+        zc = t + FEMALE_H + 2.5
+        uc = (min(us) + max(us)) / 2
+        face = 1.0 if vv > CARRIER_SIZE[1] / 2 else -1.0                        # parts face the nearer board edge
+        add(h['ref'], 'pins', union([box(u - PIN / 2, u + PIN / 2, vv - PIN / 2, vv + PIN / 2, t + FEMALE_H - 6.0, zc) for u in us]))
+        add(h['ref'], 'pcb_blue_mod', box(uc - 5.25, uc + 5.25, vv - 0.6, vv + 0.6, zc, zc + 11.5))
+        add(h['ref'], 'chips', box(uc - 3.25, uc + 3.25, vv + face * 0.6, vv + face * 2.2, zc + 3.0, zc + 9.5) if face > 0
+            else box(uc - 3.25, uc + 3.25, vv - 2.2, vv - 0.6, zc + 3.0, zc + 9.5))
     # male pin headers, one per pin, exactly at their holes
     for h in DOT['headers']:
+        if h.get('female'):
+            continue
         bs, ps = [], []
         for p in h['pins']:
             u, v = hole_uv(p['hole'])

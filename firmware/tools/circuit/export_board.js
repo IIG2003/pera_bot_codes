@@ -15,7 +15,7 @@ const out = new Function(data + `
       sockets.push({ref: j, pin: n, hole: sockHole(j, n), mcu: (j === 'J2' ? J2P : J3P)[n - 1], net: (j === 'J2' ? J2N : J3N)[n] || null});
     res[kind] = {
       board: {w_mm: BW, h_mm: BH, cols: COLS, rows: ROWS, pitch: P, x0_mm: MX, y0_mm: MY, hole: '<col letter><row>, A1 top-left on the component side, rows go down'},
-      sockets, headers: HDRS.map(h => ({ref: h.ref, name: h.name, note: h.note, pins: h.pins.map(([hole, label, net]) => ({hole, label, net}))})),
+      sockets, headers: HDRS.map(h => ({ref: h.ref, name: h.name, note: h.note, female: !!h.female, pins: h.pins.map(([hole, label, net]) => ({hole, label, net}))})),
       links: LINKS.map(L => L.k === 'bus' || L.k === 'bridge' ? {kind: L.k, holes: [L.a, L.b], net: L.net, why: L.why} : {kind: L.k, holes: L.path, net: L.net, why: L.why}),
       cuts: CUTS ? {drill: CUTS.drill, gap: CUTS.gap} : null,
       check: {shorts: CHK.shorts.length, opens: CHK.opens.length, nets: CHK.nets},

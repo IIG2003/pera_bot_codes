@@ -125,6 +125,7 @@ svg text{font-family:"IBM Plex Mono",monospace}
     <ul style="margin:0;padding-left:18px">
       <li>Header spacing: the carrier netlist puts the DevEBox headers 32.76 mm apart on the inside rows, which is 12.9 holes. The layout uses 13 holes (columns F and S). Female sockets flex the 0.26 mm. Solder both sockets with the DevEBox plugged in so they line up.</li>
       <li>Orientation: the DevEBox pins marked 5V / 3V3 / GND on J2 sit at E1–F3. Check the silkscreen before soldering the sockets.</li>
+      <li>3.3 V (dot board): the sensors run from two AMS1117 modules in female sockets. UA (A1–C1) feeds the aux rail B2–B20: TB6612 logic, encoders, MPU-6050 and OLED, about 35 mA. UT (V28–X28) feeds the ToF rail (B21–B29, row 29, column W): 8× VL53L0X, about 160 mA with peaks near 300 mA. The STM32 stays on the DevEBox's own regulator; its 3V3 pins (E2, F2, S1, T1) are not connected to either rail. Never join two regulator outputs.</li>
       <li>Power: 5 V comes in at JPWR from the buck converter. With USB plugged in as well, the USB 5 V back-feeds the buck. Unplug the battery while flashing over USB, or fit a Schottky diode in the JPWR +5 V lead.</li>
       <li>Jumpers run on the bottom side in insulated wire (30 AWG wire-wrap or thin hook-up wire). Rails and buses are bare tinned wire laid along the holes and soldered at every pad.</li>
       <li>Other board sizes work too: change <span class="mono">COLS</span>/<span class="mono">ROWS</span> at the top of the script. The check below re-runs on load.</li>
@@ -151,16 +152,20 @@ const cx = c => MX + c * P, cy = r => MY + r * P;
 // ================================ DESIGN DATA ================================================
 // DevEBox headers (KiCad carrier netlist). J2: odd pins column E (outer), even F (inner).
 // J3: odd pins column S (inner), even T (outer). Pin n sits in row (n-1)/2.
-const J2N = {1:'+5V',2:'+5V',3:'+3V3',4:'+3V3',5:'GND',6:'GND',7:'MOT_AIN2',8:'MOT_AIN1',9:'MOT_BIN2',10:'MOT_BIN1',12:'MOT_STBY',13:'MOT_PWMB',14:'MOT_PWMA',
+const J2N = {1:'+5V',2:'+5V',3:'MCU3V3',4:'MCU3V3',5:'GND',6:'GND',7:'MOT_AIN2',8:'MOT_AIN1',9:'MOT_BIN2',10:'MOT_BIN1',12:'MOT_STBY',13:'MOT_PWMB',14:'MOT_PWMA',
   15:'ENC_L_B',16:'ENC_L_A',19:'ENC_R_B',20:'ENC_R_A',33:'UART2_RX',34:'UART2_TX',37:'SERVO2',38:'SERVO1',39:'I2C4_SDA',40:'I2C4_SCL',41:'I2C1_SDA',42:'I2C1_SCL'};
 const J2P = ['+5V','+5V','3V3','3V3','GND','GND','PD9','PD8','PD11','PD10','PD13','PD12','PD15','PD14','PC7','PC6','PC9','PC8','PA9','PA8','PA11','PA10','PA15','PA12','PC11','PC10','PD0','PC12','PD2','PD1','PD4','PD3','PD6','PD5','PB3','PD7','PB5','PB4','PB7','PB6','PB9','PB8','PE1','PE0'];
-const J3N = {1:'+3V3',2:'+3V3',3:'GND',4:'GND',7:'JOY_UP',8:'XSHUT8',9:'JOY_DWN',10:'XSHUT7',11:'JOY_LFT',12:'XSHUT6',13:'JOY_RHT',14:'XSHUT5',15:'JOY_MID',16:'XSHUT4',
+const J3N = {1:'MCU3V3',2:'MCU3V3',3:'GND',4:'GND',7:'JOY_UP',8:'XSHUT8',9:'JOY_DWN',10:'XSHUT7',11:'JOY_LFT',12:'XSHUT6',13:'JOY_RHT',14:'XSHUT5',15:'JOY_MID',16:'XSHUT4',
   17:'JOY_SET',18:'XSHUT3',19:'JOY_RST',20:'XSHUT2',22:'XSHUT1',24:'QTR_D8',26:'QTR_D7',28:'QTR_D6',30:'QTR_D5',32:'QTR_D4',34:'QTR_D3',36:'QTR_D2',38:'QTR_D1',40:'QTR_IR'};
 const J3P = ['3V3','3V3','GND','GND','VDDA','VREF+','PB15','PB14','PB13','PB12','PB11','PB10','PE15','PE14','PE13','PE12','PE11','PE10','PE9','PE8','PE7','PB2','PB1','PB0','PC5','PC4','PA7','PA6','PA5','PA4','PA3','PA2','PA1','PA0','PC3','PC2','PC1','PC0','PC13','PE6','PE5','PE4','PE3','PE2'];
 const sockHole = (j, n) => j === 'J2' ? id(n % 2 ? 4 : 5, (n - 1) >> 1) : id(n % 2 ? 18 : 19, (n - 1) >> 1);
 
 // Male headers on the top side: [hole, pin label, net]  (net null = pin present, not connected)
 const HDRS_DOT = [
+  {ref:'UA', name:'AMS1117 3.3 V, aux sensors', side:'L', female:true, note:'Female 1×3: GND A1 · OUT B1 · IN C1 (OUT is the middle pin; turn the module so IN faces the DevEBox). Feeds the left 3V3 rail B2–B20: TB6612 logic, encoders, MPU-6050, OLED (~35 mA).',
+   pins:[['A1','GND','GND'],['B1','OUT','+3V3'],['C1','IN','+5V']]},
+  {ref:'UT', name:'AMS1117 3.3 V, ToF sensors', side:'R', female:true, note:'Female 1×3: IN V28 · OUT W28 · GND X28. Feeds the ToF rail (B21–B29, row 29, W column): 8× VL53L0X (~160 mA, peaks ~300 mA).',
+   pins:[['V28','IN','+5V'],['W28','OUT','+3V3T'],['X28','GND','GND']]},
   {ref:'JM', name:'TB6612 motor driver', side:'L', note:'1×4 on row 4 + 2×3 below (D6 left empty). Cable to the driver in the base.',
    pins:[['A4','GND','GND'],['B4','3V3','+3V3'],['C4','AIN1','MOT_AIN1'],['D4','AIN2','MOT_AIN2'],['C5','BIN1','MOT_BIN1'],['D5','BIN2','MOT_BIN2'],['C6','STBY','MOT_STBY'],['C7','PWMA','MOT_PWMA'],['D7','PWMB','MOT_PWMB']]},
   {ref:'JEL', name:'Left encoder', side:'L', note:'GND · 3V3 · C1 · C2', pins:[['A8','GND','GND'],['B8','3V3','+3V3'],['C8','C1','ENC_L_A'],['D8','C2','ENC_L_B']]},
@@ -171,17 +176,17 @@ const HDRS_DOT = [
   {ref:'JI2C', name:'Aux I2C: MPU-6050 + OLED', side:'L', note:'GND · 3V3 · SCL · SDA. Y-cable or daisy-chain to both modules.',
    pins:[['A20','GND','GND'],['B20','3V3','+3V3'],['C20','SCL','I2C4_SCL'],['D20','SDA','I2C4_SDA']]},
   {ref:'JTOF', name:'ToF I2C bus (8× VL53L0X)', side:'L', note:'GND · 3V3 · SCL · SDA to the ToF distribution cable.',
-   pins:[['A21','GND','GND'],['B21','3V3','+3V3'],['C21','SCL','I2C1_SCL'],['D21','SDA','I2C1_SDA']]},
+   pins:[['A21','GND','GND'],['B21','3V3','+3V3T'],['C21','SCL','I2C1_SCL'],['D21','SDA','I2C1_SDA']]},
   {ref:'JJOY', name:'5-way joystick', side:'R', note:'Same order as the module header: COM UP DWN LFT RHT MID SET RST (top to bottom).',
    pins:[['V3','COM','GND'],['V4','UP','JOY_UP'],['V5','DWN','JOY_DWN'],['V6','LFT','JOY_LFT'],['V7','RHT','JOY_RHT'],['V8','MID','JOY_MID'],['V9','SET','JOY_SET'],['V10','RST','JOY_RST']]},
   {ref:'JXS', name:'ToF XSHUT 8…1', side:'R', note:'U4 = sensor 8 down to U11 = sensor 1.',
    pins:[['U4','X8','XSHUT8'],['U5','X7','XSHUT7'],['U6','X6','XSHUT6'],['U7','X5','XSHUT5'],['U8','X4','XSHUT4'],['U9','X3','XSHUT3'],['U10','X2','XSHUT2'],['U11','X1','XSHUT1']]},
   {ref:'JQTR', name:'QTR-8RC signals', side:'R', note:'D8 at U12 down to D1 at U19, LED control at U20. Power from JQP.',
    pins:[['U12','D8','QTR_D8'],['U13','D7','QTR_D7'],['U14','D6','QTR_D6'],['U15','D5','QTR_D5'],['U16','D4','QTR_D4'],['U17','D3','QTR_D3'],['U18','D2','QTR_D2'],['U19','D1','QTR_D1'],['U20','IR','QTR_IR']]},
-  {ref:'JPWR', name:'Power in (5 V buck)', side:'B', note:'Rows 27–30: +5V · (empty) · 3V3 · GND. Feed 5 V + GND here.', pins:[['D27','+5V','+5V'],['D29','3V3','+3V3'],['D30','GND','GND']]},
-  {ref:'JCP', name:'ESP32-CAM power', side:'B', note:'+5V and GND to the camera.', pins:[['J27','+5V','+5V'],['J29','3V3','+3V3'],['J30','GND','GND']]},
-  {ref:'JAUX', name:'Spare power', side:'B', note:'Extra 5 V / 3V3 / GND.', pins:[['N27','+5V','+5V'],['N29','3V3','+3V3'],['N30','GND','GND']]},
-  {ref:'JQP', name:'QTR-8RC power', side:'B', note:'QTR VCC needs 5 V.', pins:[['R27','+5V','+5V'],['R29','3V3','+3V3'],['R30','GND','GND']]},
+  {ref:'JPWR', name:'Power in (5 V buck)', side:'B', note:'Rows 27–30: +5V · (empty) · 3V3 · GND. Feed 5 V + GND here.', pins:[['D27','+5V','+5V'],['D29','3V3T','+3V3T'],['D30','GND','GND']]},
+  {ref:'JCP', name:'ESP32-CAM power', side:'B', note:'+5V and GND to the camera.', pins:[['J27','+5V','+5V'],['J29','3V3T','+3V3T'],['J30','GND','GND']]},
+  {ref:'JAUX', name:'Spare power', side:'B', note:'Extra 5 V / 3V3 / GND.', pins:[['N27','+5V','+5V'],['N29','3V3T','+3V3T'],['N30','GND','GND']]},
+  {ref:'JQP', name:'QTR-8RC power', side:'B', note:'QTR VCC needs 5 V.', pins:[['R27','+5V','+5V'],['R29','3V3T','+3V3T'],['R30','GND','GND']]},
 ];
 
 // Bottom-side copper work. bus = bare tinned wire along a straight run of holes; bridge = solder
@@ -190,12 +195,14 @@ const LINKS_DOT = [
   {k:'bus', a:'A1', b:'A30', net:'GND', why:'GND rail, left edge'},
   {k:'bus', a:'X1', b:'X30', net:'GND', why:'GND rail, right edge'},
   {k:'bus', a:'A30', b:'X30', net:'GND', why:'GND rail, bottom edge (joins both sides)'},
-  {k:'bus', a:'B2', b:'B29', net:'+3V3', why:'3V3 rail, left'},
-  {k:'bus', a:'W1', b:'W29', net:'+3V3', why:'3V3 rail, right'},
-  {k:'bus', a:'B29', b:'W29', net:'+3V3', why:'3V3 rail, bottom (joins both sides)'},
+  {k:'bus', a:'B2', b:'B20', net:'+3V3', why:'aux 3V3 rail, left top (from UA). Stop at B20: B21 is the ToF rail'},
+  {k:'bus', a:'B21', b:'B29', net:'+3V3T', why:'ToF 3V3 rail, left bottom (from UT). Keep B20 and B21 apart'},
+  {k:'bus', a:'W1', b:'W29', net:'+3V3T', why:'ToF 3V3 rail, right (UT OUT sits on it at W28)'},
+  {k:'bus', a:'B29', b:'W29', net:'+3V3T', why:'ToF 3V3 rail, bottom (joins both sides)'},
   {k:'bus', a:'C27', b:'V27', net:'+5V', why:'+5V bus'},
-  {k:'bus', a:'B2', b:'E2', net:'+3V3', why:'J2 pin 3 (3V3) to the left 3V3 rail'},
-  {k:'bus', a:'T1', b:'W1', net:'+3V3', why:'J3 pin 2 (3V3) to the right 3V3 rail'},
+  {k:'bus', a:'C1', b:'E1', net:'+5V', why:'J2 pin 1 (+5V) to UA IN'},
+  {k:'bridge', a:'B1', b:'B2', net:'+3V3', why:'UA OUT onto the aux 3V3 rail'},
+  {k:'bridge', a:'V27', b:'V28', net:'+5V', why:'+5V bus to UT IN'},
   {k:'jumper', path:['E3','A3'], net:'GND', why:'J2 pin 5 (GND) to the left GND rail, over B3'},
   {k:'jumper', path:['T2','X2'], net:'GND', why:'J3 pin 4 (GND) to the right GND rail, over W2'},
   {k:'jumper', path:['F1','G1','G27'], net:'+5V', why:'J2 pin 2 (+5V) down column G (under the DevEBox) to the +5V bus'},
@@ -216,9 +223,9 @@ for (const [n, net] of Object.entries(J3N)) {
                    : {k:'bridge', a:id(19, r), b:id(20, r), net, why:`J3 pin ${n} (${J3P[n - 1]})`});
 }
 // Joined inside the DevEBox itself (its power planes): counted by the check, not drawn or built
-const BOARD_LINKS = [['E1','F1','+5V'],['E2','F2','+3V3'],['E3','F3','GND'],['S1','T1','+3V3'],['S2','T2','GND'],['F2','S1','+3V3'],['F3','S2','GND']]
+const BOARD_LINKS = [['E1','F1','+5V'],['E2','F2','MCU3V3'],['E3','F3','GND'],['S1','T1','MCU3V3'],['S2','T2','GND'],['F2','S1','MCU3V3'],['F3','S2','GND']]
   .map(([a, b, net]) => ({k:'board', path:[a, b], net, why:'inside the DevEBox'}));
-const COLR = n => n === 'GND' ? '#1b1b1b' : n === '+5V' ? '#e0262b' : n === '+3V3' ? '#f08a00' : n.startsWith('MOT') ? '#ff5a4a' : n.startsWith('ENC') ? '#f07fb0'
+const COLR = n => n === 'GND' ? '#1b1b1b' : n === '+5V' ? '#e0262b' : n.endsWith('3V3') || n === '+3V3T' ? '#f08a00' : n.startsWith('MOT') ? '#ff5a4a' : n.startsWith('ENC') ? '#f07fb0'
   : n.startsWith('UART') ? '#9b7bff' : n.startsWith('I2C4') ? '#38c172' : n.startsWith('I2C1') ? '#2fb6c9' : n.startsWith('SERVO') ? '#e3c22e' : n.startsWith('JOY') ? '#4f8dff'
   : n.startsWith('XSHUT') ? '#19a7a0' : n.startsWith('QTR') ? '#f0a33d' : '#888';
 
@@ -254,6 +261,7 @@ const HDRS_STRIP = [
   {ref:'JAUX', name:'Spare power', side:'B', note:'+5V · 3V3 · GND.', pins:[['N28','+5V','+5V'],['N29','3V3','+3V3'],['N30','GND','GND']]},
   {ref:'JQP', name:'QTR-8RC power', side:'B', note:'QTR VCC needs 5 V.', pins:[['S28','+5V','+5V'],['S29','3V3','+3V3'],['S30','GND','GND']]},
 ];
+for (const h of HDRS_STRIP) for (const p of h.pins) if (p[2] === '+3V3') p[2] = 'MCU3V3';
 const LINKS_STRIP = [
   // top-side wire links (component side, insulated, flat on the board; long ones run under the DevEBox)
   {k:'link', path:['A3','A9'], net:'GND', why:'GND row 3 to the row 9 GND strip'},
@@ -270,6 +278,7 @@ for (const r of SIG_L) { const n = 2 * r + 2;      // J2 even pin of this row: c
   LINKS_STRIP.push({k:'jumper', path:[id(5, r), id(0, r)], net:J2N[n], why:`J2 pin ${n} (${J2P[n - 1]}) out to the A–B strip, over C–E`}); }
 for (const r of [3, 4, 5, 6, 7, 8, 9]) { const n = 2 * r + 1;   // J3 odd (joystick) pins: copper-side wire to column X
   LINKS_STRIP.push({k:'jumper', path:[id(18, r), id(23, r)], net:J3N[n], why:`J3 pin ${n} (${J3P[n - 1]}) out to the W–X strip, over T–V`}); }
+for (const L of LINKS_STRIP) if (L.net === '+3V3') L.net = 'MCU3V3';   // stripboard keeps sensors on the DevEBox 3V3
 const gap = (a, b, r) => [id(a, r), id(a + 1, r)];
 const CUTS_STRIP = {
   drill: R(22).map(r => id(11, r)).concat(['E23']),                                   // L1–L22 split left/right, E23
@@ -433,7 +442,9 @@ function topSide() {
     const on = sel && sel.ref === h.ref;
     for (const [hole, lab, net] of h.pins) {
       const [x, y] = XY(hole), lit = on || hit(net) || selHoles().has(hole);
-      g += `<g data-h="${hole}"><rect x="${x - 12.7}" y="${y - 12.7}" width="25.4" height="25.4" fill="#141518" stroke="${lit ? '#ff7a00' : '#2c2f34'}" stroke-width="${lit ? 4 : 1.5}"/><rect x="${x - 3.2}" y="${y - 3.2}" width="6.4" height="6.4" fill="#e7c766"/></g>`;
+      g += h.female
+        ? `<g data-h="${hole}"><rect x="${x - 12.7}" y="${y - 12.7}" width="25.4" height="25.4" fill="#1d3f8f" stroke="${lit ? '#ff7a00' : '#0e2257'}" stroke-width="${lit ? 4 : 1.5}"/><rect x="${x - 4.5}" y="${y - 4.5}" width="9" height="9" fill="#06080c"/></g>`
+        : `<g data-h="${hole}"><rect x="${x - 12.7}" y="${y - 12.7}" width="25.4" height="25.4" fill="#141518" stroke="${lit ? '#ff7a00' : '#2c2f34'}" stroke-width="${lit ? 4 : 1.5}"/><rect x="${x - 3.2}" y="${y - 3.2}" width="6.4" height="6.4" fill="#e7c766"/></g>`;
     }
     // reference label in the margin outside the board, with a leader to the first pin
     const xs = h.pins.map(p => XY(p[0])[0]), ys = h.pins.map(p => XY(p[0])[1]);
@@ -619,8 +630,8 @@ function buildSteps() {
     for (const L of LINKS.filter(l => l.k === 'bus')) step('4. Rails and buses (bottom, bare tinned wire)', `${L.a} → ${L.b}: ${L.why}. Solder at every pad.`, linkHoles(L), 'bot');
     for (const L of LINKS.filter(l => l.k === 'bridge')) step('5. Solder bridges (bottom)', `${L.a} ↔ ${L.b}: ${L.net} · ${L.why}`, [L.a, L.b], 'bot');
     for (const L of LINKS.filter(l => l.k === 'jumper')) step('6. Insulated jumpers (bottom)', `${L.path.join(' → ')}: ${L.net} · ${L.why}`, L.path, 'bot');
-    step('7. Test before plugging in', 'Meter in continuity mode: A1 to X30 beeps (GND); B2 to W29 beeps (3V3); 3V3 to GND does NOT beep; +5V (D27) to GND does NOT beep.', ['A1', 'X30', 'B2', 'W29', 'D27'], 'bot');
-    step('7. Test before plugging in', 'Power JPWR with 5 V and no DevEBox: J2 E1 reads 5 V. Then plug in the DevEBox: B2 reads 3.3 V.', ['D27', 'E1', 'B2'], 'top');
+    step('7. Test before plugging in', 'Meter in continuity mode: A1 to X30 beeps (GND). B20 to B21 does NOT beep (aux 3V3 and ToF 3V3 are separate rails). B2, W29 and E2 (DevEBox 3V3) do NOT beep to each other or to GND. +5V (D27) to GND does NOT beep.', ['A1', 'X30', 'B20', 'B21', 'B2', 'W29', 'E2', 'D27'], 'bot');
+    step('7. Test before plugging in', 'Power JPWR with 5 V, no DevEBox, no regulators: E1 reads 5 V, C1 and V28 read 5 V. Plug in UA and UT: B2 and W29 read 3.3 V. Then plug in the DevEBox.', ['D27', 'E1', 'C1', 'V28', 'B2', 'W29'], 'top');
   }
 }
 let done = {};
@@ -680,6 +691,7 @@ document.getElementById('parts').innerHTML = '<thead><tr><th>Part</th><th>Qty</t
   ['Male pin header 1×40, 2.54 mm, break into the pieces listed above', `${Math.ceil(nPins / 40)} (${nPins} pins)`],
   CUTS ? ['3.5 mm drill bit (hand spot-face) + sharp craft knife for the track cuts', `${CUTS.drill.length} holes, ${CUTS.gap.length} knife cuts`] : ['Tinned copper wire 0.5 mm for rails and buses', 'about 60 cm'],
   ['Insulated jumper wire, 30 AWG wire-wrap or thin hook-up', `about 1 m (${nJump} jumpers)`],
+  ...(CUTS ? [] : [['AMS1117-3.3 module (MD0493), 5 V in, 3.3 V out: UA aux sensors, UT ToF', '2'], ['Female header 1×3, 2.54 mm, for the AMS1117 modules', '2']]),
   ['Schottky diode 1N5819 in the JPWR +5 V lead (optional, stops USB back-feed)', '1'],
 ].map(r => `<tr><td>${esc(r[0])}</td><td class="m">${esc(r[1])}</td></tr>`).join('') + '</tbody>';
 document.getElementById('legend').innerHTML = [['#d9dde2', 'Tinned rail / bus'], ['#c3c8ce', 'Solder bridge'], ['#1b1b1b', 'GND'], ['#e0262b', '+5V'], ['#f08a00', '+3V3'],

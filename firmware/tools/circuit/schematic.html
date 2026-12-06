@@ -137,7 +137,7 @@ const MCU_R = [
 // Symbols: x,y = body top-left; w = body width; left/right pins; top/bottom power pins
 const SYMS = [
   {ref:'U1', val:'STM32H743VIT6 (DevEBox)', x:1050, y:190, w:290, left:MCU_L, right:MCU_R,
-   top:[['3V3','+3V3','J2-3'],['5V','+5V','J2-1']], bottom:[['GND','GND','J2-5'],['GND','GND','J3-3']],
+   top:[['3V3','MCU3V3','J2-3'],['5V','+5V','J2-1']], bottom:[['GND','GND','J2-5'],['GND','GND','J3-3']],
    bom:['Microcontroller board','DevEBox STM32H7XX-M, STM32H743VIT6 480 MHz, on-board microSD, K1 PE3, K2 PC5, LED PA1']},
   {ref:'U2', val:'TB6612FNG', x:250, y:120, w:170, lab:'BL',
    left:[['AO1','ML_P','1'],['AO2','ML_N','2'],['BO1','MR_P','3'],['BO2','MR_N','4']],
@@ -169,16 +169,20 @@ const SYMS = [
    bom:['Reflectance sensor array','Pololu QTR-8RC (RC timing), 5 V']},
   {ref:'U7', val:'VL53L0X ×8 (T1–T8)', x:1840, y:520, w:170,
    left:[['SCL','I2C1_SCL','1'],['SDA','I2C1_SDA','2'],null,['XSHUT1','XSHUT1','x1'],['XSHUT2','XSHUT2','x2'],['XSHUT3','XSHUT3','x3'],['XSHUT4','XSHUT4','x4'],['XSHUT5','XSHUT5','x5'],['XSHUT6','XSHUT6','x6'],['XSHUT7','XSHUT7','x7'],['XSHUT8','XSHUT8','x8']],
-   top:[['VIN','+3V3','3']], bottom:[['GND','GND','4']],
+   top:[['VIN','+3V3T','3']], bottom:[['GND','GND','4']],
    bom:['Time-of-flight distance sensors','VL53L0X breakout ×8, addresses 0x30–0x37 set at boot']},
   {ref:'SW1', val:'5-way joystick MD1073', x:1840, y:990, w:170,
    left:[['UP','JOY_UP','2'],['DWN','JOY_DWN','3'],['LFT','JOY_LFT','4'],['RHT','JOY_RHT','5'],['MID','JOY_MID','6'],['SET','JOY_SET','7'],['RST','JOY_RST','8']],
    bottom:[['COM','GND','1']],
    bom:['Menu joystick','5-way + SET + RST, common to GND, internal pull-ups']},
+  {ref:'U8', val:'AMS1117-3.3 aux (UA)', x:1420, y:1300, w:150, lab:'BL', left:[['IN','+5V','3']], right:[['OUT','+3V3','2']], bottom:[['GND','GND','1']],
+   bom:['3.3 V regulator, aux sensors', 'AMS1117-3.3 module (MD0493) in a 1x3 female socket: TB6612 logic, encoders, MPU-6050, OLED (~35 mA)']},
+  {ref:'U9', val:'AMS1117-3.3 ToF (UT)', x:1420, y:1450, w:150, lab:'BL', left:[['IN','+5V','3']], right:[['OUT','+3V3T','2']], bottom:[['GND','GND','1']],
+   bom:['3.3 V regulator, ToF sensors', 'AMS1117-3.3 module (MD0493) in a 1x3 female socket: 8x VL53L0X (~160 mA, peaks ~300 mA)']},
   {ref:'M1', val:'Gripper servos (planned)', x:250, y:1250, w:170, lab:'R', right:[], left:[['SIG1','SERVO1','1'],['SIG2','SERVO2','2']],
    bom:['Servos (planned)','Separate 5 V servo supply']},
 ];
-const POWER = new Set(['+3V3','+5V','VMOT','GND']);
+const POWER = new Set(['+3V3','+3V3T','MCU3V3','+5V','VMOT','GND']);
 const W = 2400, H = 1697, PIT = 26, PL = 22, ST = 26;
 
 // ============================== DRAWING =====================================================
@@ -262,7 +266,9 @@ function frame() {
     '6. ESP32-CAM GND must be common with the STM32. UART2 115200 baud.',
     '7. On-board, do not reuse: microSD PC8–PC12 + PD2, USB PA11/PA12,',
     '   K1 PE3 (calibrate), K2 PC5 (OLED page), LED PA1.',
-    '8. Pin numbers outside U1 are carrier header positions (J2-n / J3-n).'];
+    '8. Pin numbers outside U1 are carrier header positions (J2-n / J3-n).',
+    '9. Three 3.3 V nets, never joined: MCU3V3 = DevEBox regulator (STM32 only),',
+    '   +3V3 = U8 (aux sensors), +3V3T = U9 (ToF). Only GND is common.'];
   notes.forEach((t, i) => g += `<text x="${nx}" y="${ny + i * 21}" fill="${i ? '#333' : '#840000'}" font-size="${i ? 13 : 15}" font-weight="${i ? 400 : 600}">${esc(t)}</text>`);
   return g;
 }
