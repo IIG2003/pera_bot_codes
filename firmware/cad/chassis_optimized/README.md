@@ -28,6 +28,27 @@ The pinion meshes at 106 deg round master L with its tooth phase solved (zero ov
 which puts the grip servo into the camera with the arm down. The pinion screw has an access hole under the base.
 `check_collisions.py --fasteners` reports 0 collisions and exempts no gear pair.
 
+## Lift drive (one MG90S on the left lower link)
+
+Only the left lower lift link is driven; the other three links are free hinges, which can only push along
+their own length. So the right half of the hand's weight has to cross the Optimus base plate to the left
+ear. `run_lift_drive_fea.py` (worst case: right ear carries nothing, hand + 50 g block, 3 g bump):
+
+| Base plate | Right-ear droop at 3 g | Hand tilt | FoS |
+|---|---:|---:|---:|
+| 7.5 x 3 mm rear beam only | 7.8 mm | 3.6 deg | 3.0 |
+| + 14 mm deep T-beam web, ear to ear (current) | 1.9 mm (about 0.6 mm at rest) | 0.9 deg | 6.4 |
+
+The web sits at x = -1.5..1.6, behind the block (pickup check still clear).
+
+Servo torque (links horizontal, worst point): hand + 50 g block needs about 71 N.mm, about 3x below the
+MG90S stall torque (216 N.mm); a 150 g block needs 138 N.mm (1.6x), which lifts but runs the servo hot.
+
+The MG90S output spline, its single-arm horn (white) and the screws are modelled: the centre screw goes
+through the link's 5.5 mm access hole into the spline, and 2 small bag screws go through the horn arm into
+the link's 1.5 mm pilot holes (fit them before pushing the horn onto the spline). Viewer colours: MG90S
+black, SG90 blue.
+
 
 This directory contains the **FEA-validated, topology-optimized** printed parts and interactive **two-tab 3D viewer** (`robot_assembly.html`), built without modifying any STL files in `chassis/`.
 

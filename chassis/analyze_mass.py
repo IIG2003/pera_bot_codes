@@ -13,11 +13,11 @@ Uses exact signed-tetrahedron mesh integration for every 3D-printed part and
 fastener, combined with real component masses for bought electronics, servos,
 motors, wheels, and batteries. Computes CoG, support-triangle stability, wheel vs
 caster weight split, tipping payload limit, and Webots-ready inertia tensors for
-Layout A and Layout B across claw poses.
+the one build (optimized chassis, Optimus Hand, dot board, top cover) across hand poses.
 
 Run:
     uv run --python 3.12 chassis/analyze_mass.py
-    uv run --python 3.12 chassis/analyze_mass.py --fill 0.55 --piece-mass 40 --plot
+    uv run --python 3.12 chassis/analyze_mass.py --fill 0.55 --piece-mass 40 --plot [--no-cover]
 """
 import argparse
 import sys
@@ -34,43 +34,46 @@ import make_chassis as ch
 import make_claw as claw
 from fasteners import Kit
 from layouts import LAYOUTS, layout_fasteners, layout_parts
-from make_viewer import carriage_fasteners, chassis_fasteners
+from make_viewer import chassis_fasteners
+sys.path.insert(0, str(HERE.parent / 'chassis_optimized'))
 
 PLA_DENSITY = 1.24e-3        # g / mm^3 (1.24 g/cm^3)
 STEEL_DENSITY = 7.85e-3      # g / mm^3 (7.85 g/cm^3)
 
 # Real-world component masses (grams) — adjust if you weigh your exact hardware
-BOUGHT_MASS_G = {
-    '2x18650 battery holder': 105.0,    # 2 x 45 g 18650 cells + 15 g holder
-    'wheel L': 14.0,                    # 40 mm wheel + rubber tire
-    'wheel R': 14.0,
-    'motor L': 12.0,                    # N20 6V gear motor + magnetic encoder
-    'motor R': 12.0,
-    'caster ball': 8.4,                 # 1/2" (12.7 mm) steel ball
-    'lift servo (MG90S)': 13.4,         # metal-gear micro servo
-    'camera tilt servo (SG90)': 9.0,
-    'finger servo L': 9.0,
-    'finger servo R': 9.0,
-    'STM32H743 board': 18.0,            # DevEBox STM32H743VIT6
-    'ESP32-CAM': 10.0,                  # ESP32-CAM + OV3660 module
-    'ToF vl53v2': 1.8,                  # purple CJVL53L0XV2
-    'ToF gy530': 1.5,                   # blue GY-530
-    'ToF gy530_r': 1.5,                 # blue GY-530 (mirrored)
-    'line sensor board': 6.0,           # red 8-bit line hunting sensor (MD0167)
-    '2S BMS': 4.0,
-    'TB6612FNG motor driver': 3.0,
-    'buck 5 V logic (MP1584)': 4.0,
-    'buck 5 V servos (MP1584)': 4.0,
-    'PCF8574 I/O expander': 4.5,
-    'MPU-6050 IMU': 2.5,
-    'start button': 1.5,
-    'calibrate button': 1.5,
-    'blue LED': 0.5,
-    'green LED': 0.5,
-    'tilt servo horn': 0.6,
-}
+# Bought parts in the one current build, matched by name prefix (typical module masses, +-10 %)
+BOUGHT_MASS_G = [
+    ('2x18650 battery holder', 105.0),   # 2 x 45 g cells + 15 g holder
+    ('wheel', 12.0),                     # RB0003 43 x 19 mm wheel, per wheel
+    ('motor', 11.0),                     # GA12-N20 50:1 + Hall encoder, per motor
+    ('caster ball', 15.0),               # RB0265 12D: housing, stud, steel ball
+    ('lift servo (MG90S)', 13.4),
+    ('optimus grip servo (MG90S)', 13.4),
+    ('camera tilt servo (SG90)', 9.0),
+    ('tilt servo horn', 0.6),
+    ('ESP32-CAM', 12.0),                 # board + OV3660 + antenna
+    ('ToF', 1.7),                        # per VL53L0X breakout
+    ('line sensor board', 3.1),          # Pololu QTR-8RC
+    ('2S BMS', 6.0),                     # MD0909
+    ('buck 5 V', 20.0),                  # XL4015 CC/CV (MD0788) with toroid
+    ('TB6612FNG', 3.0),
+    ('MPU-6050', 2.5),
+    ('OLED', 3.0),
+    ('5-way joystick', 5.0),             # MD1073
+    ('carrier PCB', 45.0),               # 7x9 dot board + DevEBox + 2 AMS1117 + KY-016 + headers + solder
+]
+WIRES_G = 30.0                           # ~70 Dupont leads + power wiring (not modelled)
+COVER = True
+COVER_FILL = 0.9                         # the top cover is nearly all perimeters (thin walls)
 
-TOF_KIND = {t[0]: t[4] for t in ch.TOF}
+
+def bought_mass(name):
+    for k, g in BOUGHT_MASS_G:
+        if name.startswith(k):
+            return k, g
+    return None, None
+
+
 
 
 def mesh_props(m):
@@ -112,8 +115,19 @@ def module_root(name: str) -> str:
     return name
 
 
-def collect_items(layout: str, theta: float, phi: float, tilt: float, fill: float, piece_mass: float = 0.0):
-    """Return list of dicts: {name, category, mass_g, com (mm), I_local (g*mm^2)}."""
+def piece_x(theta):
+    """x of the carried 50 mm block's centre (between the jaw pads at the grip angle)."""
+    import math
+    import make_optimus_gripper as og
+    return claw.bar_pos(theta)[0] + og.X_MAS + og.L_ARM * math.cos(math.radians(og.ALPHA_GRIP)) + 5.0
+
+
+def collect_items(layout: str, theta: float, alpha: float, tilt: float, fill: float, piece_mass: float = 0.0,
+                  cover: bool = True):
+    """Return list of dicts: {name, category, mass_g, com (mm), I_local (g*mm^2)}. Uses the same part list as
+    check_collisions.py (optimized chassis, Optimus Hand, top cover, dot board)."""
+    import check_collisions as cc
+    import make_optimus_gripper as og
     items = []
 
     def add_mesh(name, category, m, mass_g=None, density=None):
@@ -124,78 +138,58 @@ def collect_items(layout: str, theta: float, phi: float, tilt: float, fill: floa
         items.append(dict(name=name, category=category, mass_g=float(mass_g), com=com, I_local=I_unit * rho_eff))
 
     pla_rho = PLA_DENSITY * fill
+    scene = [(n, m) for n, m in cc.collect_static(layout) if cover or n != 'top cover']
+    scene += cc.moving_scene(theta, alpha)
+    scene += [(n, cam.pose(m, tilt)) for n, m, _ in cam.tilt_parts()]
 
-    # 1. Printed static parts
-    for name, m in ch.printed_parts(layout).items():
-        add_mesh(name, 'printed', m, density=pla_rho)
-    add_mesh('lift mast L', 'printed', claw.make_mast(1), density=pla_rho)
-    add_mesh('lift mast R', 'printed', claw.make_mast(-1), density=pla_rho)
-    spacer = claw.make_spacer()
-    for s, dz, lbl in ((1, claw.LINK_H, 'lift spacer L upper'),
-                       (-1, claw.LINK_H, 'lift spacer R upper'),
-                       (-1, 0.0, 'lift spacer R lower')):
-        sp = spacer.rotate([-90 if s > 0 else 90, 0, 0]).translate([claw.PIV_X, s * claw.MAST_Y[1], claw.PIV_Z + dz])
-        add_mesh(lbl, 'printed', sp, density=pla_rho)
-    add_mesh('camera tower', 'printed', cam.make_tower(), density=pla_rho)
-    add_mesh('camera pivot', 'printed', cam.make_pivot(), density=pla_rho)
-
-    # 2. Bought static chassis / drive / sensors
-    for name, m in ch.bought_parts():
-        if name.startswith('ToF '):
-            kind = TOF_KIND[name[4:]]
-            add_mesh(f'{name} ({kind})', 'sensor', m, mass_g=BOUGHT_MASS_G[f'ToF {kind}'])
-        elif name == 'line sensor board':
-            add_mesh('line sensor board (8-bit red)', 'sensor', m, mass_g=BOUGHT_MASS_G['line sensor board'])
+    # group bought sub-parts per module (one mass per module), printed parts by volume
+    groups = {}
+    for n, m in scene:
+        key, g = bought_mass(n)
+        if key is None:
+            groups.setdefault(('printed', n), []).append(m)
         else:
-            cat = 'drive' if name.startswith(('wheel', 'motor', 'caster')) else 'bought'
-            add_mesh(name, cat, m, mass_g=BOUGHT_MASS_G[name])
-    add_mesh('lift servo (MG90S)', 'servo', claw.lift_servo(), mass_g=BOUGHT_MASS_G['lift servo (MG90S)'])
-    add_mesh('camera tilt servo (SG90)', 'servo', cam.tilt_servo(), mass_g=BOUGHT_MASS_G['camera tilt servo (SG90)'])
-
-    # 3. Layout electronics (grouped per module so mass applies once to the whole module)
-    grouped = {}
-    for name, m, _ in layout_parts(layout):
-        root = module_root(name)
-        grouped.setdefault(root, []).append(m)
-    for root, ms in grouped.items():
-        cat = 'battery' if 'battery' in root else 'electronics'
-        add_mesh(root, cat, ch.union(ms), mass_g=BOUGHT_MASS_G[root])
-
-    # 4. Camera tilt assembly
-    esp_parts = []
-    for name, m, _ in cam.tilt_parts():
-        pm = cam.pose(m, tilt)
-        if name.startswith('ESP32-CAM'):
-            esp_parts.append(pm)
-        elif name in ('camera pocket', 'camera cover'):
-            add_mesh(name, 'printed', pm, density=pla_rho)
+            root = key                                       # one mass per module (all its sub-parts)
+            if n.startswith('ToF'):
+                root = n.split(' (')[0]                      # per sensor
+            elif n.startswith(('wheel', 'motor')):
+                root = ' '.join(n.split()[:2])               # per side
+            groups.setdefault(('bought', root, g), []).append(m)
+    for k, ms in groups.items():
+        m = ch.union(ms)
+        if k[0] == 'printed':
+            rho = PLA_DENSITY * COVER_FILL if k[1].startswith('top cover') else pla_rho
+            add_mesh(k[1], 'printed', m, density=rho)
         else:
-            add_mesh(name, 'servo', pm, mass_g=BOUGHT_MASS_G[name])
-    add_mesh('ESP32-CAM (OV3660)', 'sensor', ch.union(esp_parts), mass_g=BOUGHT_MASS_G['ESP32-CAM'])
+            cat = ('drive' if k[1].startswith(('wheel', 'motor', 'caster')) else
+                   'servo' if 'servo' in k[1] else 'battery' if 'battery' in k[1] else 'electronics')
+            add_mesh(k[1], cat, m, mass_g=k[2])
 
-    # 5. Moving claw & lift mechanism
-    for name, m in claw.moving_scene(theta, phi):
-        if name.startswith('finger servo'):
-            add_mesh(name, 'servo', m, mass_g=BOUGHT_MASS_G[name])
-        else:
-            add_mesh(name, 'printed', m, density=pla_rho)
-
-    # 6. Fasteners (exact steel volume; nylon cable ties negligible ~0.3 g)
+    # fasteners: exact steel volume
     kit = Kit()
     chassis_fasteners(kit)
     cam.camera_fasteners(kit)
     layout_fasteners(layout, kit)
-    steel_solids = [m for g, _, m in kit.items if g != 'battery ties']
-    steel_solids += [cam.pose(m, tilt) for _, m in cam.tilt_fasteners()]
+    if cover:
+        import make_top_cover as tc
+        tc.cover_fasteners(kit)
+    steel = [m for _, _, m in kit.items]
+    steel += [cam.pose(m, tilt) for _, m in cam.tilt_fasteners()]
     r_bar = claw.bar_pos(theta)
-    steel_solids += [claw.at(m, r_bar) for _, m in carriage_fasteners()]
-    add_mesh('fasteners (screws, nuts, standoffs)', 'fasteners', ch.union(steel_solids), density=STEEL_DENSITY)
+    steel += [claw.at(m, r_bar) for _, m in og.optimus_carriage_fasteners()]
+    import math
+    a = math.radians(alpha)
+    jx, jy = og.X_MAS + og.L_ARM * math.cos(a), og.Y_MAS + og.L_ARM * math.sin(a)
+    steel += [claw.at(og.optimus_jaw_fasteners(s_).translate([jx, s_ * jy, 0]), r_bar) for s_ in (1, -1)]
+    add_mesh('fasteners (screws, nuts, standoffs)', 'fasteners', ch.union(steel), density=STEEL_DENSITY)
 
-    # 7. Optional carried 50 mm cube piece in claw
+    add_mesh('Dupont wires + power wiring (estimate)', 'wiring', ch.box(-50, 0, -30, 30, 65, 85), mass_g=WIRES_G)
+
     if piece_mass > 0:
-        piece = ch.box(r_bar[0] + 2, r_bar[0] + 52, -25, 25, max(0.0, r_bar[1] - 21.0), max(0.0, r_bar[1] - 21.0) + 50.0)
-        add_mesh(f'carried piece ({piece_mass:g} g)', 'payload', piece, mass_g=piece_mass)
-
+        xp = piece_x(theta)
+        z0 = max(0.0, r_bar[1] - 21.0)
+        add_mesh(f'carried piece ({piece_mass:g} g)', 'payload', ch.box(xp - 25, xp + 25, -25, 25, z0, z0 + 50.0),
+                 mass_g=piece_mass)
     return items
 
 
@@ -223,20 +217,22 @@ def support_loads(total_mass, com):
 
 def print_report(layout: str, fill: float, piece_mass: float, verbose: bool):
     print(f'======================================================================')
-    print(f'MASS & CENTER OF GRAVITY ANALYSIS — LAYOUT {layout} ({LAYOUTS[layout]["label"]})')
+    print(f'MASS & CENTER OF GRAVITY ANALYSIS — LAYOUT {layout} ({LAYOUTS[layout]["label"]})'
+          f'{"" if COVER else " — WITHOUT the top cover"}')
     print(f'PLA effective fill factor: {fill:.2f} (solid = 1.00; 3 walls + 25-30% infill ~ 0.55)')
     print(f'======================================================================')
 
+    import make_optimus_gripper as og
     poses = [
-        ('Claw raised (stowed), line tilt 50 deg', claw.THETA_U, claw.FINGER_CLOSED, cam.TILT_LINE, 0.0),
-        ('Claw lowered (empty), far tilt 34 deg', claw.THETA_D, claw.FINGER_OPEN, cam.TILT_FAR, 0.0),
-        (f'Claw lowered + {piece_mass:g}g piece', claw.THETA_D, claw.FINGER_CLOSED, cam.TILT_FAR, piece_mass),
-        (f'Claw raised  + {piece_mass:g}g piece', claw.THETA_U, claw.FINGER_CLOSED, cam.TILT_FAR, piece_mass),
+        ('Hand raised (stowed), line tilt 50 deg', claw.THETA_U, og.ALPHA_CLOSED, cam.TILT_LINE, 0.0),
+        ('Hand lowered (empty), far tilt 34 deg', claw.THETA_D, og.ALPHA_OPEN, cam.TILT_FAR, 0.0),
+        (f'Hand lowered + {piece_mass:g}g piece', claw.THETA_D, og.ALPHA_GRIP, cam.TILT_FAR, piece_mass),
+        (f'Hand raised  + {piece_mass:g}g piece', claw.THETA_U, og.ALPHA_GRIP, cam.TILT_FAR, piece_mass),
     ]
 
     results = {}
     for idx, (label, th, phi, tilt, pm) in enumerate(poses):
-        items = collect_items(layout, th, phi, tilt, fill, pm)
+        items = collect_items(layout, th, phi, tilt, fill, pm, COVER)
         m_tot, com, I_gmm2 = aggregate(items)
         wl, wr, wc = support_loads(m_tot, com)
         results[label] = (m_tot, com, I_gmm2, (wl, wr, wc), items)
@@ -257,7 +253,7 @@ def print_report(layout: str, fill: float, piece_mass: float, verbose: bool):
                     c = it['com']
                     print(f'  {it["name"]:38s} {it["mass_g"]:6.1f} g   CoG=({c[0]:+5.1f}, {c[1]:+5.1f}, {c[2]:5.1f}) mm')
 
-    print('\nCenter of Gravity & Wheel/Caster Load Distribution (axle at x = +8.0 mm, caster at x = -48.0 mm):')
+    print(f'\nCenter of Gravity & Wheel/Caster Load Distribution (axle at x = {ch.AXLE_X:+.1f} mm, caster at x = {ch.CASTER_X:+.1f} mm):')
     for label, (m_tot, com, I_gmm2, (wl, wr, wc), _) in results.items():
         status = 'STABLE' if wc > 0 else 'TIPS FORWARD!'
         print(f'  {label}:')
@@ -268,13 +264,12 @@ def print_report(layout: str, fill: float, piece_mass: float, verbose: bool):
 
     # Compute max payload before forward tipping (caster load -> 0) for raised & lowered
     for name, th in (('lowered', claw.THETA_D), ('raised', claw.THETA_U)):
-        items0 = collect_items(layout, th, claw.FINGER_CLOSED, cam.TILT_FAR, fill, 0.0)
+        items0 = collect_items(layout, th, og.ALPHA_GRIP, cam.TILT_FAR, fill, 0.0, COVER)
         m0, com0, _ = aggregate(items0)
-        r_bar = claw.bar_pos(th)
-        x_piece = r_bar[0] + 27.0                     # centre of 50 mm cube
+        x_piece = piece_x(th)                         # centre of the 50 mm block between the jaws
         # m0 * (AXLE_X - com0[0]) = m_max * (x_piece - AXLE_X)
         m_max = m0 * (ch.AXLE_X - com0[0]) / (x_piece - ch.AXLE_X)
-        print(f'  Max payload before forward tip (claw {name}, piece at x={x_piece:.0f} mm): {m_max:.0f} g')
+        print(f'  Max payload before forward tip (hand {name}, piece at x={x_piece:.0f} mm): {m_max:.0f} g')
 
     # Webots Physics snippet for stowed pose (SI units: kg, m, kg*m^2)
     m_tot, com, I_gmm2, _, _ = results[poses[0][0]]
@@ -303,11 +298,11 @@ def plot_cog(all_results, out_path: Path):
              [-ch.DECK2_Y, -ch.DECK2_Y, ch.DECK2_Y, ch.DECK2_Y, -ch.DECK2_Y], color='#aaa', ls=':', lw=1)
 
     ax2.axvline(ch.AXLE_X, color='#888', ls='--', lw=1, label='Wheel axle (x=+8)')
-    ax2.axvline(ch.CASTER_X, color='#aaa', ls=':', lw=1, label='Caster (x=-48)')
+    ax2.axvline(ch.CASTER_X, color='#aaa', ls=':', lw=1, label=f'Caster (x={ch.CASTER_X:.0f})')
     ax2.axhline(ch.WALL_TOP + ch.TOP_T, color='#3f74c9', ls=':', lw=1, label='Deck top (z=61)')
     ax2.axhline(ch.DECK_Z1, color='#6a9ae2', ls=':', lw=1, label='Base floor (z=28)')
 
-    colors = {'A': '#1f77b4', 'B': '#d62728'}
+    colors = {'A': '#1f77b4', 'B': '#d62728', 'C': '#2ca02c'}
     markers = ['o', 's', '^', 'D']
     for L, res in all_results.items():
         for (label, (_, com, _, _, _)), mk in zip(res.items(), markers):
@@ -332,7 +327,8 @@ def plot_cog(all_results, out_path: Path):
 
 def main():
     ap = argparse.ArgumentParser(description='Compute real mass distribution, CoG, wheel loads, and inertia.')
-    ap.add_argument('--layout', choices=sorted(LAYOUTS), help='Analyze one layout (default: A and B)')
+    ap.add_argument('--layout', choices=sorted(LAYOUTS), help='Analyze one layout (default: all, i.e. C)')
+    ap.add_argument('--no-cover', action='store_true', help='Leave the top cover off')
     ap.add_argument('--fill', type=float, default=0.55,
                     help='Effective PLA fill fraction vs solid (default: 0.55 for 3 walls + 25-30%% infill)')
     ap.add_argument('--piece-mass', type=float, default=40.0,
@@ -341,6 +337,8 @@ def main():
     ap.add_argument('--plot', action='store_true', help='Save CoG diagram to chassis/mass_cog.png')
     args = ap.parse_args()
 
+    global COVER
+    COVER = not args.no_cover
     layouts = [args.layout] if args.layout else sorted(LAYOUTS)
     all_res = {}
     for L in layouts:

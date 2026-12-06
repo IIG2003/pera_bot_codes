@@ -402,6 +402,11 @@ def optimized_printed_parts(layout='C'):
 
 
 def _top_cover():
+    import make_top_cover_opt as tco
+    return tco.make_top_cover_opt()
+
+
+def _top_cover_plain():
     import make_top_cover as tc
     return tc.make_top_cover()
 
@@ -432,7 +437,7 @@ def export_all_stls():
         ('camera_cover', cam.make_cover().rotate([0, -90, 0]), cam.make_cover().rotate([0, -90, 0]), False),
         ('camera_tower', make_tower_opt().rotate([90, 0, 0]), cam.make_tower().rotate([90, 0, 0]), False),
         ('camera_pivot', make_pivot_opt().rotate([90, 0, 0]), cam.make_pivot().rotate([90, 0, 0]), False),
-        ('top_cover', _top_cover(), _top_cover(), True),            # printed upside down: centre roof on the bed
+        ('top_cover', _top_cover(), _top_cover_plain(), True),      # printed upside down: centre roof on the bed
     ]
     for name, m_opt, m_orig, flip in shared:
         assert m_opt.status().name == 'NoError' and not m_opt.is_empty(), name

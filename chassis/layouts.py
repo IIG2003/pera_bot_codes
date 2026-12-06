@@ -237,7 +237,12 @@ def led_model(col):
 import json as _json
 from pathlib import Path as _Path
 
-_BOARD_JSON = _Path(__file__).resolve().parent.parent / 'firmware' / 'tools' / 'circuit' / 'board_dot.json'
+_HERE = _Path(__file__).resolve().parent
+# Works from every copy of this folder: repo root chassis/ (../firmware/tools/circuit), the project's
+# cad/chassis/ and the repo's firmware/cad/chassis/ (both ../../tools/circuit).
+_BOARD_JSON = next(p for p in (_HERE.parent / 'firmware' / 'tools' / 'circuit' / 'board_dot.json',
+                               _HERE.parent.parent / 'tools' / 'circuit' / 'board_dot.json')
+                   if p.is_file())
 DOT = _json.loads(_BOARD_JSON.read_text())
 _B = DOT['board']
 CARRIER_SIZE = (float(_B['w_mm']), float(_B['h_mm']))       # 70 x 90

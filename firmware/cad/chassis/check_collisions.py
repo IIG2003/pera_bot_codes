@@ -53,6 +53,8 @@ def moving_scene(theta, alpha):
         for up in (False, True):
             parts.append((f'link {"L" if s > 0 else "R"}{" upper" if up else " lower"}',
                           claw.link_world(slink if (s > 0 and not up) else link, s, theta, up)))
+    parts.append(('lift servo horn', claw.link_world(claw.lift_horn(), 1, theta, False)))
+    parts += [(f'fastener [lift horn]: {lbl}', claw.link_world(m, 1, theta, False)) for lbl, m in claw.lift_horn_screws()]
     return parts
 
 
@@ -89,6 +91,10 @@ def is_expected_fastener_mate(fastener_name: str, part_name: str) -> bool:
     if fastener_name.startswith('fastener [module clamps]:') and 'self-tapping into the floor' in fastener_name and part_name == 'base':
         return True
     if fastener_name.startswith('fastener [module clamps]:') and 'self-tapping into the deck' in fastener_name and part_name == 'electronics deck':
+        return True
+    if fastener_name.startswith('fastener [lift horn]:') and (
+            ('centre screw' in fastener_name and part_name == 'lift servo (MG90S)') or      # into the spline
+            ('self-tapping' in fastener_name and part_name == 'link L lower')):            # into the link
         return True
     if fastener_name.startswith('fastener [top cover]:') and part_name == 'electronics deck':
         return True                                    # self-tapping into the deck fin
@@ -174,8 +180,8 @@ def collect_static(layout: str):
     parts.append(('lift servo (MG90S)', claw.lift_servo()))
     parts += list(ch.bought_parts())
     parts += [(n, m) for n, m, _ in layout_parts(layout)]
-    import make_top_cover as tc
-    parts.append(('top cover', tc.make_top_cover()))
+    import make_top_cover_opt as tco                    # the printed (topology-optimized) cover
+    parts.append(('top cover', tco.make_top_cover_opt()))
     return parts
 
 

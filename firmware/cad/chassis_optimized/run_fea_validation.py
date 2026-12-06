@@ -65,40 +65,6 @@ def define_cases():
 
     cases = []
 
-    # 1. Claw Finger Left (prints flat: bed Z = finger Z -> print_z_axis=2)
-    #    Fixed at horn root (x<=16, z>=10); Load: 5.0 N lateral clamping + 1.5 N vertical 3g payload at hook tip (x>=50)
-    cases.append(dict(
-        key='claw_finger_left',
-        orig=claw.make_finger(1),
-        opt=opt.make_finger_opt(1),
-        voxel=(1.8, 1.5, 1.8),
-        print_z_axis=2,
-        load_case='5.0 N lateral tip grip + 1.5 N vertical (3g payload) bending/shear',
-        fixed_fn=lambda c: (c[:, 0] <= 16.5) & (c[:, 2] >= 10.0),
-        loads=[(lambda c: (c[:, 0] >= 51.0) & (c[:, 1] <= -4.0), np.array([0.0, 5.0, -1.5]))],
-        gravity=np.array([0.0, 0.0, -SHOCK * G_ACC]),
-    ))
-
-    # 2. Claw Carriage (prints upside down on servo plates: bed Z = -Z -> print_z_axis=2)
-    #    Fixed at 4 parallelogram pivot bores (C_OFF=(30.5, 18.5) & (30.5, 30.5) on |y|>=57)
-    #    Load: 3g downward on both SG90 servos + fingers + 50g piece (~3.0 N total) + 3.0 N outward reaction on servo plates
-    cx, cz0 = claw.C_OFF
-    cz1 = cz0 + claw.LINK_H
-    cases.append(dict(
-        key='claw_carriage',
-        orig=claw.make_carriage(),
-        opt=opt.make_carriage_opt(),
-        voxel=(2.4, 3.0, 2.4),
-        print_z_axis=2,
-        load_case='3g claw+50g payload (-3.0 N Z) + finger clamping reaction on servo plates',
-        fixed_fn=lambda c: (np.abs(c[:, 1]) >= 57.5) & (near_xz(cx, cz0, 5.0)(c) | near_xz(cx, cz1, 5.0)(c)),
-        loads=[
-            (lambda c: (c[:, 2] >= 32.5) & (c[:, 1] > 10.0), np.array([0.0, 1.5, -1.5])),
-            (lambda c: (c[:, 2] >= 32.5) & (c[:, 1] < -10.0), np.array([0.0, -1.5, -1.5])),
-        ],
-        gravity=np.array([0.0, 0.0, -SHOCK * G_ACC]),
-    ))
-
     # 3. Lift Mast Right (prints flat on mast plate: bed Z = Y -> print_z_axis=1)
     #    Fixed at 2 M3 flange bolt bosses (25,-42.5) & (41,-46.0) at z<=64.5
     #    Load: cantilever claw bending couple (+8.0 N tension upper pivot z=100, -8.0 N comp lower pivot z=88, -2.5 N shear)
@@ -148,76 +114,43 @@ def define_cases():
         gravity=None,
     ))
 
-    # 6. Electronics Deck A (prints flat: bed Z = Z -> print_z_axis=2)
-    #    Fixed at 4 deck-to-base lugs (-48,+-59) & (+14,+-59) + base wall rim contact
-    #    Load: 3g gravity + STM32 (-0.55 N) + camera (-1.4 N) + claw masts (-4.0 N)
+    # Electronics Deck C (prints flat: bed Z = Z -> print_z_axis=2)
+    #    Fixed at 4 deck-to-base lugs + base wall rim contact
+    #    Load: 3g self-weight + dot board / DevEBox (-1.3 N) + camera (-1.4 N) + masts / hand (-4.0 N) + top cover (-1.9 N)
     lug_masks = [near_xy(lx, s * ch.LUG_Y, 6.0) for lx in ch.LUG_X for s in (1, -1)]
     cases.append(dict(
-        key='electronics_deck_A',
-        orig=ch.make_deck2('A'),
-        opt=opt.make_deck2_opt('A'),
+        key='electronics_deck_C',
+        orig=ch.make_deck2('C'),
+        opt=opt.make_deck2_opt('C'),
         voxel=(3.6, 3.6, 1.5),
         print_z_axis=2,
-        load_case='3g self-weight + STM32 (-0.55 N) + camera (-1.4 N) + claw masts (-4.0 N)',
+        load_case='3g self-weight + dot board (-1.3 N) + camera (-1.4 N) + masts / hand (-4.0 N) + top cover (-1.9 N)',
         fixed_fn=any_mask(lug_masks),
         loads=[
-            (lambda c: (c[:, 0] >= -58) & (c[:, 0] <= -18) & (np.abs(c[:, 1]) <= 34), np.array([0.0, 0.0, -0.55])),
+            (lambda c: (c[:, 0] >= -58) & (c[:, 0] <= 12) & (np.abs(c[:, 1]) <= 45), np.array([0.0, 0.0, -1.30])),
             (lambda c: (c[:, 0] >= 16) & (c[:, 0] <= 43) & (np.abs(c[:, 1]) <= 36), np.array([0.0, 0.0, -1.40])),
             (lambda c: (c[:, 0] >= 17) & (c[:, 0] <= 44) & (np.abs(c[:, 1]) >= 38) & (np.abs(c[:, 1]) <= 54), np.array([0.0, 0.0, -4.00])),
+            (lambda c: (c[:, 0] <= -56) | (np.abs(c[:, 1]) >= 66), np.array([0.0, 0.0, -1.90])),
         ],
         gravity=np.array([0.0, 0.0, -SHOCK * G_ACC]),
     ))
 
-    # 7. Electronics Deck B (heavier deck: 105 g battery on deck -> -3.1 N at 3g!)
-    cases.append(dict(
-        key='electronics_deck_B',
-        orig=ch.make_deck2('B'),
-        opt=opt.make_deck2_opt('B'),
-        voxel=(3.6, 3.6, 1.5),
-        print_z_axis=2,
-        load_case='3g self-weight + 2x18650 battery (-3.1 N) + STM32 + camera + claw masts (-4.0 N)',
-        fixed_fn=any_mask(lug_masks),
-        loads=[
-            (lambda c: (c[:, 0] >= -65) & (c[:, 0] <= 12) & (np.abs(c[:, 1]) <= 22), np.array([0.0, 0.0, -3.10])),
-            (lambda c: (c[:, 0] >= -55) & (c[:, 0] <= 13) & (c[:, 1] >= 28) & (c[:, 1] <= 68), np.array([0.0, 0.0, -0.55])),
-            (lambda c: (c[:, 0] >= 16) & (c[:, 0] <= 43) & (np.abs(c[:, 1]) <= 36), np.array([0.0, 0.0, -1.40])),
-            (lambda c: (c[:, 0] >= 17) & (c[:, 0] <= 44) & (np.abs(c[:, 1]) >= 38) & (np.abs(c[:, 1]) <= 54), np.array([0.0, 0.0, -4.00])),
-        ],
-        gravity=np.array([0.0, 0.0, -SHOCK * G_ACC]),
-    ))
-
-    # 8. Base A (prints deck-down: bed Z = -Z -> print_z_axis=2)
+    # Base C (prints deck-down: bed Z = -Z -> print_z_axis=2)
     #    Fixed at 4 motor cradle holes + 2 rear caster holes (at floor bottom z<=26.5)
-    #    Load: 3g deck weight (-10.0 N on top lugs/walls) + 3g floor battery (-3.1 N) + line sensor bump (-1.0 N)
+    #    Load: 3g deck + everything on it (-12.0 N on the top rim) + floor battery / BMS / XL4015 (-4.0 N) + line sensor (-1.0 N)
     base_supports = ([near_xy(x, y, 6.0) for x, y in ch.CRADLE_HOLES]
                      + [near_xy(x, y, 6.0) for x, y in ch.CASTER_HOLES])
     cases.append(dict(
-        key='base_A',
-        orig=ch.make_base('A'),
-        opt=opt.make_base_opt('A'),
+        key='base_C',
+        orig=ch.make_base('C'),
+        opt=opt.make_base_opt('C'),
         voxel=(4.2, 4.2, 3.0),
         print_z_axis=2,
-        load_case='3g deck load (-10.0 N on top rim) + floor battery (-3.1 N) + crossbar (-1.0 N)',
+        load_case='3g deck load (-12.0 N on top rim) + floor battery / BMS / XL4015 (-4.0 N) + crossbar (-1.0 N)',
         fixed_fn=lambda c: (c[:, 2] <= 28.5) & any_mask(base_supports)(c),
         loads=[
-            (lambda c: c[:, 2] >= 55.0, np.array([0.0, 0.0, -10.0])),
-            (lambda c: (c[:, 2] <= 29.0) & (c[:, 0] >= -50) & (c[:, 0] <= 27) & (np.abs(c[:, 1]) <= 21), np.array([0.0, 0.0, -3.1])),
-            (lambda c: (c[:, 2] <= 29.0) & (c[:, 0] >= 28) & (np.abs(c[:, 1]) <= 35), np.array([0.0, 0.0, -1.0])),
-        ],
-        gravity=np.array([0.0, 0.0, -SHOCK * G_ACC]),
-    ))
-
-    # 9. Base B (battery on deck -> full -13.1 N deck load on top rim)
-    cases.append(dict(
-        key='base_B',
-        orig=ch.make_base('B'),
-        opt=opt.make_base_opt('B'),
-        voxel=(4.2, 4.2, 3.0),
-        print_z_axis=2,
-        load_case='3g full deck+battery load (-13.1 N on top rim) + crossbar (-1.0 N)',
-        fixed_fn=lambda c: (c[:, 2] <= 28.5) & any_mask(base_supports)(c),
-        loads=[
-            (lambda c: c[:, 2] >= 55.0, np.array([0.0, 0.0, -13.1])),
+            (lambda c: c[:, 2] >= 55.0, np.array([0.0, 0.0, -12.0])),
+            (lambda c: (c[:, 2] <= 29.0) & (c[:, 0] >= -50) & (c[:, 0] <= 27) & (np.abs(c[:, 1]) <= 40), np.array([0.0, 0.0, -4.0])),
             (lambda c: (c[:, 2] <= 29.0) & (c[:, 0] >= 28) & (np.abs(c[:, 1]) <= 35), np.array([0.0, 0.0, -1.0])),
         ],
         gravity=np.array([0.0, 0.0, -SHOCK * G_ACC]),
@@ -276,82 +209,43 @@ def euler_buckling_link():
 
 
 def mesh_convergence_study():
-    """Phase 5 mesh refinement check on claw_finger_left (coarse -> medium -> fine)."""
-    m = claw.make_finger(1)
+    """Phase 5 mesh refinement check on lift_mast_right (coarse -> medium -> fine)."""
+    cs = next(c for c in define_cases() if c['key'] == 'lift_mast_right')
     rows = []
-    for label, vox in (('Coarse (2.2 mm)', (2.2, 1.8, 2.2)),
-                       ('Medium (1.6 mm)', (1.6, 1.3, 1.6)),
-                       ('Fine   (1.2 mm)', (1.2, 1.0, 1.2))):
-        occ, origin, dxyz = fe.voxelize_manifold(m, vox)
-        r = fe.solve_fea(
-            'claw_finger_left', label, occ, origin, dxyz, MAT, print_z_axis=2,
-            fixed_fn=lambda c: (c[:, 0] <= 16.5) & (c[:, 2] >= 10.0),
-            loads=[(lambda c: (c[:, 0] >= 51.0) & (c[:, 1] <= -4.0), np.array([0.0, 5.0, -1.5]))],
-            gravity_vec=np.array([0.0, 0.0, -SHOCK * G_ACC]),
-        )
+    for label, vox in (('Coarse (2.6 mm)', (2.6, 2.6, 2.6)),
+                       ('Medium (2.0 mm)', (2.0, 2.0, 2.0)),
+                       ('Fine   (1.5 mm)', (1.5, 1.5, 1.5))):
+        occ, origin, dxyz = fe.voxelize_manifold(cs['opt'], vox)
+        r = fe.solve_fea('lift_mast_right', label, occ, origin, dxyz, MAT, cs['print_z_axis'],
+                         cs['fixed_fn'], cs['loads'], cs['gravity'])
         rows.append(dict(mesh=label, elems=r.n_elements, nodes=r.n_nodes,
                          max_vm_mpa=r.max_von_mises_mpa, max_disp_mm=r.max_disp_mm, fos=r.fos_overall))
     return rows
 
 
 def check_optimized_collisions():
-    """Verify 0 collisions on the fully assembled topology-optimized robot (Layouts A & B + fasteners)."""
-    # Temporarily swap constructors in make_chassis / make_claw / make_camera modules in memory
-    orig_fns = (ch.make_base, ch.make_deck2, claw.make_mast, claw.make_carriage, claw.make_finger, claw.make_link, cam.make_pivot)
-    try:
-        ch.make_base = opt.make_base_opt
-        ch.make_deck2 = opt.make_deck2_opt
-        claw.make_mast = opt.make_mast_opt
-        claw.make_carriage = opt.make_carriage_opt
-        claw.make_finger = opt.make_finger_opt
-        claw.make_link = opt.make_link_opt
-        cam.make_pivot = opt.make_pivot_opt
-        cam.camera_swept.cache_clear()
-        results = {}
-        for L in ('A', 'B'):
-            hits = cc.run_checks(L, threshold=0.05, step=5.0, include_all=False, check_fasteners=True)
-            results[L] = len(hits)
-            for ctx, na, nb, v, bb in hits:
-                print(f'  [OPT COLLISION {L}] {na} <-> {nb} ({v:.2f} mm^3) @ {ctx}')
-        return results
-    finally:
-        (ch.make_base, ch.make_deck2, claw.make_mast, claw.make_carriage,
-         claw.make_finger, claw.make_link, cam.make_pivot) = orig_fns
-        cam.camera_swept.cache_clear()
+    """0 collisions on the assembled robot (optimized chassis, Optimus Hand, top cover, every fastener)."""
+    hits = cc.run_checks('C', threshold=0.05, step=5.0, include_all=False, check_fasteners=True)
+    for ctx, na, nb, v, bb in hits:
+        print(f'  [COLLISION] {na} <-> {nb} ({v:.2f} mm^3) @ {ctx}')
+    return {'C': len(hits)}
 
 
 def compare_mass_and_cog(fill=0.55):
-    """Compare full-robot mass, CoG, caster load, and max payload (Normal vs Optimized)."""
+    """Full-robot mass, CoG, caster load and max payload for the one build (with and without the top cover)."""
+    import make_optimus_gripper as og
     out = {}
-    orig_fns = (ch.make_base, ch.make_deck2, claw.make_mast, claw.make_carriage, claw.make_finger, claw.make_link, cam.make_pivot)
-    for tag, swap in (('normal', False), ('optimized', True)):
-        if swap:
-            ch.make_base = opt.make_base_opt
-            ch.make_deck2 = opt.make_deck2_opt
-            claw.make_mast = opt.make_mast_opt
-            claw.make_carriage = opt.make_carriage_opt
-            claw.make_finger = opt.make_finger_opt
-            claw.make_link = opt.make_link_opt
-            cam.make_pivot = opt.make_pivot_opt
-        out[tag] = {}
-        for L in ('A', 'B'):
-            items = am.collect_items(L, claw.THETA_U, claw.FINGER_CLOSED, cam.TILT_LINE, fill, 0.0)
-            m_tot, com, I_tot = am.aggregate(items)
-            printed_g = sum(it['mass_g'] for it in items if it['category'] == 'printed')
-            wl, wr, wc = am.support_loads(m_tot, com)
-            r_bar = claw.bar_pos(claw.THETA_D)
-            items_d = am.collect_items(L, claw.THETA_D, claw.FINGER_CLOSED, cam.TILT_FAR, fill, 0.0)
-            m0, com0, _ = am.aggregate(items_d)
-            m_max = m0 * (ch.AXLE_X - com0[0]) / ((r_bar[0] + 27.0) - ch.AXLE_X)
-            out[tag][L] = dict(
-                total_g=round(m_tot, 1), printed_g=round(printed_g, 1),
-                cog_mm=[round(float(v), 2) for v in com],
-                caster_load_g=round(float(wc), 1),
-                max_payload_g=round(float(m_max), 1),
-            )
-        if swap:
-            (ch.make_base, ch.make_deck2, claw.make_mast, claw.make_carriage,
-             claw.make_finger, claw.make_link, cam.make_pivot) = orig_fns
+    for tag, cover in (('with cover', True), ('without cover', False)):
+        items = am.collect_items('C', claw.THETA_U, og.ALPHA_CLOSED, cam.TILT_LINE, fill, 0.0, cover)
+        m_tot, com, _ = am.aggregate(items)
+        printed_g = sum(it['mass_g'] for it in items if it['category'] == 'printed')
+        wl, wr, wc = am.support_loads(m_tot, com)
+        items_d = am.collect_items('C', claw.THETA_D, og.ALPHA_GRIP, cam.TILT_FAR, fill, 0.0, cover)
+        m0, com0, _ = am.aggregate(items_d)
+        m_max = m0 * (ch.AXLE_X - com0[0]) / (am.piece_x(claw.THETA_D) - ch.AXLE_X)
+        out[tag] = dict(total_g=round(m_tot, 1), printed_g=round(printed_g, 1),
+                        cog_mm=[round(float(v), 2) for v in com], caster_load_g=round(float(wc), 1),
+                        max_payload_g=round(float(m_max), 1))
     return out
 
 
@@ -365,8 +259,8 @@ def plot_fea_heatmaps(fea_pairs, out_path: Path):
         ('claw_finger_left', (0, 2), 'x (mm)', 'z (mm)', 'Claw Finger (5 N grip + 3g)'),
         ('claw_carriage', (1, 2), 'y (mm)', 'z (mm)', 'Claw Carriage (3g + grip)'),
         ('lift_mast_right', (0, 2), 'x (mm)', 'z (mm)', 'Lift Mast R (3g couple)'),
-        ('electronics_deck_A', (0, 1), 'x (mm)', 'y (mm)', 'Electronics Deck A (3g)'),
-        ('base_B', (0, 1), 'x (mm)', 'y (mm)', 'Base B (3g deck load)'),
+        ('electronics_deck_C', (0, 1), 'x (mm)', 'y (mm)', 'Electronics Deck C (3g)'),
+        ('base_C', (0, 1), 'x (mm)', 'y (mm)', 'Base C (3g deck load)'),
     ]
     fig, axes = plt.subplots(len(pick), 2, figsize=(12, 3.2 * len(pick)))
     for row, (key, (a0, a1), xl, yl, title) in enumerate(pick):
@@ -438,7 +332,7 @@ def main():
             eq_err_n=round(float(np.linalg.norm(r_opt.applied_force_n + r_opt.reaction_force_n)), 6),
         ))
 
-    print('\n=== Phase 5: Mesh Convergence Study (claw_finger_left) ===')
+    print('\n=== Phase 5: Mesh Convergence Study (lift_mast_right) ===')
     conv = mesh_convergence_study()
     for c in conv:
         print(f'  {c["mesh"]:16s}: elems={c["elems"]:5d}, max_vM={c["max_vm_mpa"]:5.2f} MPa, '
@@ -451,18 +345,13 @@ def main():
 
     print('\n=== Collision Check on Fully Assembled Optimized Robot (with fasteners) ===')
     col_res = check_optimized_collisions()
-    print(f'  Layout A collisions: {col_res["A"]}, Layout B collisions: {col_res["B"]}')
+    print(f'  Collisions: {col_res["C"]}')
 
-    print('\n=== Full-Robot Mass & Center of Gravity Comparison ===')
+    print('\n=== Full-Robot Mass & Center of Gravity (one build) ===')
     mc = compare_mass_and_cog(fill=MAT.fill_factor)
-    for L in ('A', 'B'):
-        n, o = mc['normal'][L], mc['optimized'][L]
-        dm = o['total_g'] - n['total_g']
-        dp = 100.0 * (o['printed_g'] - n['printed_g']) / n['printed_g']
-        print(f'  Layout {L}: Total {n["total_g"]} g -> {o["total_g"]} g ({dm:+.1f} g) | '
-              f'Printed {n["printed_g"]} g -> {o["printed_g"]} g ({dp:+.1f}%) | '
-              f'CoG x: {n["cog_mm"][0]:+.2f} -> {o["cog_mm"][0]:+.2f} mm | '
-              f'Max payload: {n["max_payload_g"]} -> {o["max_payload_g"]} g')
+    for tag, o in mc.items():
+        print(f'  {tag:13s}: total {o["total_g"]} g, printed {o["printed_g"]} g, CoG x {o["cog_mm"][0]:+.2f} mm, '
+              f'caster load {o["caster_load_g"]} g, max payload before forward tip {o["max_payload_g"]} g')
 
     plot_fea_heatmaps(fea_pairs, OUT / 'fea_report.png')
 
@@ -505,7 +394,7 @@ def main():
         )
     lines += [
         '',
-        '## Phase 5 — Mesh Convergence (`claw_finger_left`)',
+        '## Phase 5 — Mesh Convergence (`lift_mast_right`)',
         '',
         '| Mesh | Elements | Nodes | Max von Mises (MPa) | Max Disp (mm) | FoS |',
         '|---|---:|---:|---:|---:|---:|',
@@ -519,18 +408,11 @@ def main():
         f'- **Optimized:** `I_min = {buck["I_opt_mm4"]:.2f} mm⁴`, `P_cr = {buck["P_cr_opt_N"]:.1f} N` (**FoS = {buck["fos_buckling_opt"]:.1f}**)',
         '',
         '## Full-Robot Mass, Center of Gravity & Collision Verification',
-        f'- **Collision check (Layouts A & B + all 107 fasteners, threshold 0.05 mm³):** Layout A = `{col_res["A"]}`, Layout B = `{col_res["B"]}`',
+        f'- **Collision check (one build, every fastener, threshold 0.05 mm³):** `{col_res["C"]}` collisions',
     ]
-    for L in ('A', 'B'):
-        n, o = mc['normal'][L], mc['optimized'][L]
-        dp = 100.0 * (o['printed_g'] - n['printed_g']) / n['printed_g']
-        lines.append(
-            f'- **Layout {L}:** Total `{n["total_g"]} g → {o["total_g"]} g` (`{o["total_g"]-n["total_g"]:+.1f} g`), '
-            f'Printed `{n["printed_g"]} g → {o["printed_g"]} g` (`{dp:+.1f}%`), '
-            f'CoG `x: {n["cog_mm"][0]:+.2f} → {o["cog_mm"][0]:+.2f} mm`, '
-            f'Caster load `{n["caster_load_g"]} → {o["caster_load_g"]} g`, '
-            f'Max payload before forward tip `{n["max_payload_g"]} → {o["max_payload_g"]} g`'
-        )
+    for tag, o in mc.items():
+        lines.append(f'- **{tag}:** total `{o["total_g"]} g`, printed `{o["printed_g"]} g`, CoG `x = {o["cog_mm"][0]:+.2f} mm`, '
+                     f'caster load `{o["caster_load_g"]} g`, max payload before forward tip `{o["max_payload_g"]} g`')
     lines += ['', '![FEA Stress Heatmaps](fea_report.png)', '']
     (OUT / 'FEA_VALIDATION_REPORT.md').write_text('\n'.join(lines), encoding='utf-8')
     print(f'\nDone in {time.time() - t0:.1f} s -> {OUT / "FEA_VALIDATION_REPORT.md"}')

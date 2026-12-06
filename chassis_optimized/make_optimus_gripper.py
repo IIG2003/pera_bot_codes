@@ -23,7 +23,6 @@ Coordinate frame (carriage frame): origin at bar centre, +x forward, +y left, +z
 """
 import functools
 import math
-import shutil
 import sys
 from pathlib import Path
 
@@ -47,7 +46,6 @@ R_M2_TAP   = 1.85 / 2.0          # Ø1.85 mm — M2 self-tapping pilot hole in P
 R_M2_CLEAR = 2.25 / 2.0          # Ø2.25 mm — M2 clearance (servo spline center screw)
 
 OUT_DIR = HERE / 'optimus_gripper'
-PERM_DIR = Path('/Users/kenura/projects/perabots/cad/optimus_gripper')
 
 # ------------------------------------------------------------------ gear & 4-bar parameters (COMPACT <= 200 mm box!)
 MOD = 1.00                   # gear module (mm) — compact & crisp on 0.4 mm nozzle
@@ -113,6 +111,7 @@ NUT_POCKET_AF = NUT['M3'][0] + 0.3          # 5.8 mm
 NUT_POCKET_R = NUT_POCKET_AF / 2 / math.cos(math.pi / 6)
 EAR_PAD = 4.0                               # lift ears thickened inward round the pivots for the nyloc pockets
 NYL_EAR_D = 3.2                             # nyloc pocket depth in the ear (0.8 mm of the 4 mm nut stands proud)
+SPINE_D = 14.0                              # rear T-beam web depth under the base (stiffens the one-sided lift drive)
 MAS_CB_D = 1.2                              # master bolt head counterbore under the base (head 1.3 mm proud)
 JAW_NUT_Z = (28.3, 32.3)                    # outer jaw pivot nyloc, in a side-entry slot
 JAW_INNER_NUT_Z = (29.8, 33.8)              # inner jaw pivot nyloc, pocket from below in the idler boss
@@ -332,6 +331,10 @@ def make_base_plate() -> m3d.Manifold:
         box(-1.5, 6.0, -claw.FRAME_Y[1], claw.FRAME_Y[1], z0, z1),
         box(-1.5, 6.0, 38.0, claw.FRAME_Y[1], z0, z1 + 4.0),
         box(-1.5, 6.0, -claw.FRAME_Y[1], -25.0, z0, z1 + 4.0),
+        # T-beam web under the rear beam, ear to ear: only the LEFT lower lift link is driven, so the right
+        # half of the hand's weight crosses this beam to the left ear (run_lift_drive_fea.py: right-ear droop
+        # at 3 g 7.8 -> ~2 mm)
+        box(-1.5, 1.6, -claw.FRAME_Y[0], claw.FRAME_Y[0], z0 - SPINE_D, z0),   # behind the block (x >= 2)
     ])
 
     # Side ears matching make_claw.py's EXACT 4-bar lift pivot bolts (C_OFF, LINK_H)!
@@ -476,7 +479,7 @@ def placed_parts(alpha_deg: float = ALPHA_GRIP) -> list[tuple[str, m3d.Manifold,
     out = [
         ('optimus base', make_base_plate(), '#d63031'),
         ('optimus top bridge', make_top_bridge(), '#d63031'),
-        ('optimus grip servo (MG90S)', grip_servo_body(), '#3a3f48'),
+        ('optimus grip servo (MG90S)', grip_servo_body(), '#141414'),
         ('optimus pinion (12T)',
          make_pinion().rotate([0, 0, pin_deg]).translate([X_PIN, Y_PIN, Z_GEAR_Z0]), '#e5e7eb'),
         ('optimus master gear L (20T)',
@@ -498,7 +501,6 @@ def placed_parts(alpha_deg: float = ALPHA_GRIP) -> list[tuple[str, m3d.Manifold,
 
 def export_all():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    PERM_DIR.mkdir(parents=True, exist_ok=True)
 
     print_parts = {
         'optimus_base':        to_bed(make_base_plate(), flip=False),
@@ -521,7 +523,6 @@ def export_all():
         dims = (b[3] - b[0], b[4] - b[1], b[5] - b[2])
         p_tmp = OUT_DIR / f'{name}.stl'
         stl(mesh, p_tmp)
-        shutil.copy2(p_tmp, PERM_DIR / f'{name}.stl')
         print(f'  {name:20s}  status={st.name:7s}  vol={vol:7.1f} mm3  ({vol*0.00124*0.35:4.1f} g)  '
               f'dims={dims[0]:.1f}x{dims[1]:.1f}x{dims[2]:.1f} mm')
 

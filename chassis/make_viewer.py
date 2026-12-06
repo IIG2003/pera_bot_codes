@@ -137,7 +137,7 @@ def chassis_fasteners(kit):
         kit.add(g, 'M3 nyloc nut', nut((claw.PIV_X, s * claw.LINK_Y[1], claw.PIV_Z + dz), (0, s, 0), nyloc=True))
     xc = claw.PIV_X - claw.SV_SHAFT + claw.SV_L / 2
     for d in (-claw.SV_TAB_HOLES / 2, claw.SV_TAB_HOLES / 2):
-        kit.add('lift servo (MG90S)', 'M2 x 8 mm self-tapping screw (servo bag)', screw((xc + d, claw.MAST_Y[0], claw.PIV_Z), (0, 1, 0), 'M2', 8))
+        kit.add('lift servo (MG90S)', 'M2 x 8 mm self-tapping screw (servo bag)', screw((xc + d, claw.MAST_Y[0] - 2.5, claw.PIV_Z), (0, 1, 0), 'M2', 8))   # head on the 2.5 mm tab
     # VL53L0X modules: all M3 from tronic.lk (M3x8 for CJVL53L0XV2; M3x10 + 1 mm nylon washer for GY-530)
     for name, sx, sy, yaw, kind in TOF:
         d, t = frame(yaw)

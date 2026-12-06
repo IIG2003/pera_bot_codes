@@ -38,6 +38,9 @@ from fasteners import Kit
 from layouts import ITEMS, LAYOUTS, layout_fasteners, layout_parts
 
 
+MG90S_COL = '#141414'      # metal-gear MG90S: black case
+SG90_COL = '#2f6fe0'       # SG90: blue case
+
 def build_parts():
     """Build combined parts list with `variant` = 'normal' | 'optimized' | None (shared)."""
     parts = []
@@ -72,7 +75,7 @@ def build_parts():
     # --- Optimus Geared 4-Bar Parallel Gripper (variant='optimus', live gear-meshed 4-bar!) ---
     parts.append(part('optimus base plate', og.make_base_plate(), '#d63031', 'carriage', kind='printed', variant='optimus', ex=explode('claw carriage')))
     parts.append(part('optimus top bridge', og.make_top_bridge(), '#d63031', 'carriage', kind='printed', variant='optimus', ex=(explode('claw carriage')[0], 0, 26)))
-    parts.append(part('optimus grip servo (MG90S)', og.grip_servo_body(), '#3a3f48', 'carriage', kind='bought', variant='optimus', ex=(explode('claw carriage')[0], 0, -24)))
+    parts.append(part('optimus grip servo (MG90S)', og.grip_servo_body(), MG90S_COL, 'carriage', kind='bought', variant='optimus', ex=(explode('claw carriage')[0], 0, -24)))
     parts.append(part('optimus pinion (12T)', og.make_pinion(), '#e5e7eb', 'opt_rot', kind='printed', variant='optimus',
                       piv=[og.X_PIN, og.Y_PIN, og.Z_GEAR_Z0], ratio=-(og.Z_MAS / og.Z_PIN), phase=og.PIN_PHASE,
                       ex=(explode('claw carriage')[0], 0, 8)))
@@ -95,6 +98,12 @@ def build_parts():
                 nm = f'lift link {"L" if s > 0 else "R"} {"upper" if up else "lower"}'
                 parts.append(part(nm + suffix, m if s > 0 else m.mirror([0, 1, 0]),
                                   MOVING, 'link', kind='printed', side=s, upper=up, variant=var, ex=explode(nm)))
+
+    # MG90S horn on the lift servo spline, bolted under the left lower link (turns with it)
+    parts.append(part('lift servo horn', claw.lift_horn(), '#f2f2f2', 'link', kind='bought', side=1, upper=False,
+                      variant=None, ex=explode('lift link L lower')))
+    parts.append(part('screws: lift horn', ch.union([m for _, m in claw.lift_horn_screws()]), STEEL, 'link',
+                      kind='fastener', side=1, upper=False, variant=None, ex=explode('lift link L lower')))
 
     # --- Shared printed parts (FEA-validated and intentionally preserved solid) ---
     cradle = ch.make_cradle()
@@ -141,8 +150,8 @@ def build_parts():
     parts.append(part('line sensor board (IR + header)', l_sens, '#1c1c1c', ex=explode('line sensor board'), variant=None))
     parts.append(part('line sensor board (pins)', l_pins, '#d9b44a', ex=explode('line sensor board'), variant=None))
 
-    parts.append(part('lift servo (MG90S)', claw.lift_servo(), '#3a3a3a', variant=None))
-    parts.append(part('camera tilt servo (SG90)', cam.tilt_servo(), '#3a3f48', variant=None))
+    parts.append(part('lift servo (MG90S)', claw.lift_servo(), MG90S_COL, variant=None))       # MG90S: black
+    parts.append(part('camera tilt servo (SG90)', cam.tilt_servo(), SG90_COL, variant=None))   # SG90: blue
 
     for L in LAYOUTS:
         lv = {name: z for name, _, _, _, z, _ in ITEMS[L]}
@@ -170,7 +179,8 @@ def build_parts():
                           ex=(explode('claw carriage')[0] + 18, s * 22, 6)))
 
     import make_top_cover as tc                     # removable top cover (hidden by its checkbox / the hw view)
-    parts.append(part('top cover', tc.make_top_cover(), '#4b5563', kind='printed', variant=['optimized', 'optimus']))
+    import make_top_cover_opt as tco
+    parts.append(part('top cover', tco.make_top_cover_opt(), '#4b5563', kind='printed', variant=['optimized', 'optimus']))
 
     kit = Kit()
     mv.chassis_fasteners(kit)
@@ -276,7 +286,8 @@ def main():
   const path = decodeURIComponent(location.pathname);
   const base = /\/cad\/[^/]+\/[^/]*$/.test(path) ? '../../tools/circuit/' : '../firmware/tools/circuit/';
   const pages = [['#', '3D assembly', true], [base + 'index.html', 'Wiring map'], [base + 'schematic.html', 'Schematic'],
-                 [base + 'perfboard.html', 'Dot board'], [base + 'shopping.html', 'Shopping list']];
+                 [base + 'perfboard.html', 'Dot board'], [base + 'shopping.html', 'Shopping list'],
+                 [base + 'concept_option2.html', 'Concept: Option 2']];
   document.getElementById('pbnav').innerHTML = pages.map(([h, t, cur]) =>
     '<a href="' + h + '"' + (cur ? ' aria-current="page"' : '') + '>' + t + '</a>').join('');
 })();

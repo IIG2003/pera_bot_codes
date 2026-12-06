@@ -222,7 +222,7 @@ def solve_fea(
 
     - fixed_fn(node_coords (N,3)) -> bool mask of fixed (Dirichlet u=0) nodes
     - loads: list of (node_mask_fn, total_force_vector_N) distributed evenly over matching nodes
-    - gravity_vec: optional acceleration vector in mm/s^2 (e.g. [0, 0, -9810] * shock_factor)
+    - gravity_vec: optional acceleration vector in m/s^2 (e.g. [0, 0, -9.81] * shock_factor)
     """
     nx, ny, nz = occ.shape
     dx, dy, dz = voxel_mm

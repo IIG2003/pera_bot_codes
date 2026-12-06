@@ -23,7 +23,7 @@ import functools
 from make_chassis import M, box, cyl, cyl_axis, union, hull, M3, M3_TAP, DECK2_X, DECK2_Y, DECK2_REAR_R
 from layouts import DECK
 
-WALL = 1.8
+WALL = 1.4                       # 3 perimeters at 0.45 mm (was 1.8: FEA showed FoS 5.9 at 1.8)
 GROW = 0.4                       # the cover outline sits 0.4 mm outside the deck edge
 FRONT_C = 12.6                   # centre section front (camera sweep comes to x = 13.0 at z ~80)
 FRONT_W = 16.5                   # wing fronts (masts start at x = 17)
@@ -31,7 +31,8 @@ CTR_Y = 47.5                     # centre section half width (dot board is +-45)
 FRONT_OPEN_Z = 76.0              # centre front wall starts here (dot board top 72.6, its screw heads 75.1)
 WING_OPEN_Z = 72.0               # left wing front open below this (joystick PCB, its screw heads, cables)
 OLED_OPEN_Z = 67.5               # right front corner open below this: deck-lug screw heads, OLED posts
-FENCE = (12.8, 14.6, 70.5)       # deck fence in front of the dot board: x0, x1, top z
+FENCE = (12.8, 14.6, 70.5)       # deck fence in front of the dot board: x0, x1, top z (|y| <= 40)
+PILASTER = (12.6, 14.6, 40.3)    # posts carrying the front wall's ends to the deck: x0, x1, inner |y|
 X0 = DECK2_X[0] - GROW           # rear face
 XI = X0 + WALL                   # rear inner face
 YO = DECK2_Y + GROW              # side faces
@@ -90,10 +91,12 @@ def make_top_cover():
     inner = union([box(x0, x1, y0, y1, DECK - 1, top) for x0, x1, y0, y1, top in CAVITY])
     inner = inner ^ outline(GROW - WALL, DECK - 2, 200)
     shell = outer - inner
-    adds = [cyl(*KY_LED, 97.0, 115.0, 4.5, 32)]                                  # light pipe round the LED
+    adds = [cyl(*KY_LED, 100.5, 115.0, 4.5, 32)]                                 # light pipe round the LED
+    adds += [box(PILASTER[0], PILASTER[1], y0, y1, DECK, 115.0)                   # front-wall end posts (FEA)
+             for y0, y1 in ((PILASTER[2], CTR_Y), (-45.8, -PILASTER[2]))]          # right one stops at the OLED
     cuts = [box(FRONT_C - WALL - 1, FRONT_C + 1, -CTR_Y + WALL, CTR_Y - WALL, DECK - 1, FRONT_OPEN_Z),   # cable gap
             box(FRONT_W - WALL - 1, FRONT_W + 1, 45.9 + WALL, YI, DECK - 1, WING_OPEN_Z),
-            box(FRONT_C, FRONT_W + 1, -YI, -43.0, DECK - 1, OLED_OPEN_Z),
+            box(FRONT_C, FRONT_W + 1, -YI + 0.9, -43.0, DECK - 1, OLED_OPEN_Z),   # corner stays down to the deck
             cyl(STICK[0], STICK[1], 80.0, 90.0, STICK[2], 32),
             cyl(*KY_LED, 90.0, 120.0, 3.0, 32)]
     cuts += [cyl(x, y, 80.0, 90.0, 1.6, 16) for x, y in BUTTONS]
@@ -108,7 +111,7 @@ def make_top_cover():
 def deck_adds():
     """Printed on the deck: the 4 screw fins and the cable fence."""
     fins = [box(x0, x1, y0, y1, DECK - 0.5, z1) for (x0, x1, y0, y1, z1), _, _ in FINS]
-    fence = box(FENCE[0], FENCE[1], -43.7, 43.7, DECK - 0.5, FENCE[2])
+    fence = box(FENCE[0], FENCE[1], -40.0, 40.0, DECK - 0.5, FENCE[2])
     return fins + [fence]
 
 

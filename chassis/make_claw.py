@@ -155,10 +155,42 @@ def make_spacer():
 
 
 # ------------------------------------------------------------------ bought parts
+SPLINE_H = 3.7                         # MG90S output spline above the shaft face
+HORN_HUB = (3.5, 4.2)                  # single-arm horn: hub radius, hub height (spline to link face)
+HORN_ARM = (15.0, 1.6)                 # arm length (screw holes at 7 / 10 / 13 mm), arm thickness
+
+
 def lift_servo():
+    """MG90S on the left mast: body through the mast, tabs on the inner face, output spline towards the link."""
     x0 = PIV_X - SV_SHAFT
-    top = MAST_Y[0] + SV_TAB_TOP
-    return box(x0, x0 + SV_L, top - SV_H, top, PIV_Z - SV_W / 2, PIV_Z + SV_W / 2)
+    top = MAST_Y[0] + SV_TAB_TOP                                     # shaft face
+    body = box(x0, x0 + SV_L, top - SV_H, top, PIV_Z - SV_W / 2, PIV_Z + SV_W / 2)
+    xc, ext = x0 + SV_L / 2, (32.2 - SV_L) / 2
+    tabs = box(x0 - ext, x0 + SV_L + ext, MAST_Y[0] - 2.5, MAST_Y[0], PIV_Z - SV_W / 2, PIV_Z + SV_W / 2)
+    spline = cyl_axis([PIV_X, top, PIV_Z], [0, 1, 0], 2.4, SPLINE_H, 24)
+    return union([body, tabs, spline])
+
+
+def lift_horn_screws():
+    """[(label, solid)] in the servo link's frame: the centre screw goes through the link's 5.5 mm access hole
+    into the spline; 2 small screws go from the horn side through the horn arm and self-tap into the link's
+    1.5 mm pilot holes (put them in before pushing the horn onto the spline). All from the MG90S bag."""
+    from fasteners import screw
+    length, t_arm = HORN_ARM
+    out = [('M2 x 5 mm horn centre screw (servo bag)', screw((0, 0, 0), (0, -1, 0), 'M2', 5))]
+    out += [('M2 x 5 mm self-tapping horn screw (servo bag)', screw((x, -t_arm, 0), (0, 1, 0), 'M2', 5)) for x in (7, 13)]
+    return out
+
+
+def lift_horn():
+    """Single-arm servo horn in the servo link's own frame (pivot at the origin, link along +x, link inner
+    face at y = 0): hub on the spline, arm under the link's three horn-screw holes. Turns with the link."""
+    r, h = HORN_HUB
+    length, t = HORN_ARM
+    hub = cyl_axis([0, -h, 0], [0, 1, 0], r, h, 32) - cyl_axis([0, -h - 1, 0], [0, 1, 0], 2.45, h + 2, 24)
+    arm = M.batch_hull([cyl_axis([0, -t, 0], [0, 1, 0], r, t, 32), cyl_axis([length, -t, 0], [0, 1, 0], 2.0, t, 24)])
+    holes = [cyl_axis([x, -t - 1, 0], [0, 1, 0], 1.1, t + 2, 12) for x in (7, 10, 13)]   # M2 clearance
+    return union([hub, arm]) - union(holes + [cyl_axis([0, -t - 1, 0], [0, 1, 0], 1.1, t + 2, 16)])
 
 
 def finger_servos(r):
