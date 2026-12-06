@@ -142,12 +142,13 @@ camera once with the cable: `xmake flash -p /dev/cu.usbserial-110 esp32cam`. Det
 
 ### 9. GitHub
 
-The GitHub repo is `https://github.com/IIG2003/pera_bot_codes` (branch `firmware`). Inside it:
-`chassis/` and `chassis_optimized/` are the 3D scripts, and `firmware/` is a copy of this whole folder.
+The GitHub repo is `https://github.com/IIG2003/pera_bot_codes`. Use the **`main`** branch: it has everything.
+(`firmware` is the same work under its old name; `stm32-ir-bringup` is the early IR-sensor work, already inside `main`.)
+Inside the repo: `chassis/` and `chassis_optimized/` are the 3D scripts, and `firmware/` is a copy of this whole folder.
 To keep your own copy for pushing:
 
 ```fish
-git clone -b firmware https://github.com/IIG2003/pera_bot_codes.git ~/projects/pera_bot_codes
+git clone -b main https://github.com/IIG2003/pera_bot_codes.git ~/projects/pera_bot_codes
 ```
 
 ### 10. Keeping the folder tidy
