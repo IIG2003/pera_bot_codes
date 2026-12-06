@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PeraBots Wiring Map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an engineering pinout sheet the team wires the robot from
+   IDEA the DevEBox STM32H743 seen from above: two 2x22 headers either side of the chip, silkscreen labels outward
+   PICTURE the board itself: every header pin a pad coloured by the module wired to it; click to inspect
+   COLOUR white sheet, ink, black soldermask board with gold pads, one wire colour per module, cobalt for selection
+   TYPE Space Grotesk 600 for titles and pin names + Inter for text
+   LAYOUT laptop: board left, inspector + module list right; 720px: board full width, panels below; phone: J2 then J3 stacked */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0c0f14);--ink:light-dark(#11151b,#e7ebf1);--soft:light-dark(#5b6472,#9aa4b2);--line:light-dark(#dfe3e9,#262c36);--panel:light-dark(#f4f6f9,#151a22);--board:light-dark(#16191e,#05070a);--gold:#d6ad4f;--sel:#1f4fff;--bad:#e0322b;--warn:#c98a00}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;letter-spacing:-.02em;margin:0}
+h1{font-size:clamp(30px,4vw,44px);line-height:1.05}
+h2{font-size:20px;margin-bottom:10px}
+h3{font-size:16px}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}
+.top{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:end;justify-content:space-between;border-bottom:1px solid var(--line)}
+.top p{margin:6px 0 0;color:var(--soft);max-width:60ch}
+.stats{display:flex;flex-wrap:wrap;gap:8px 24px}
+.stat b{display:block;font:600 28px/1 "Space Grotesk",sans-serif}
+.stat span{font-size:13px;color:var(--soft)}
+.stat.bad b{color:var(--bad)}
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:18px}
+input,select,button{font:inherit;font-size:16px;color:var(--ink)}
+input,select{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 12px;min-height:44px}
+button{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 14px;min-height:44px;cursor:pointer}
+button:hover{border-color:var(--soft)}
+button.pri{background:var(--sel);border-color:var(--sel);color:#fff}
+:focus-visible{outline:3px solid var(--sel);outline-offset:2px}
+.main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,380px);gap:28px;align-items:start}
+@media(max-width:1100px){.main{grid-template-columns:minmax(0,1fr)}}
+.boardwrap{overflow-x:auto}
+.board{background:var(--board);border-radius:14px;padding:18px 14px;display:grid;grid-template-columns:minmax(0,1fr) 120px minmax(0,1fr);gap:14px;min-width:680px;box-shadow:inset 0 0 0 1px #2a2f38}
+.chip{align-self:center;justify-self:center;width:104px;aspect-ratio:1;background:#22262d;border-radius:6px;display:grid;place-items:center;text-align:center;color:#9aa1ab;font:500 13px/1.3 "Space Grotesk",sans-serif;box-shadow:0 0 0 6px #1b1e24}
+.hdr h3{color:#f3f4f6;text-align:center;margin-bottom:8px;font-size:15px}
+.rows{display:grid;gap:3px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 26px 26px minmax(0,1fr);gap:4px;align-items:center}
+.pad{width:22px;height:22px;border-radius:50%;background:var(--gold);border:4px solid #3a3326;justify-self:center;cursor:pointer;padding:0;min-height:0}
+.pad.sq{border-radius:4px}
+.lab{font:500 13px/1.2 "Space Grotesk",sans-serif;padding:4px 7px;border-radius:5px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#eef0f3;border:1px solid transparent;min-height:26px;background:none;text-align:left}
+.lab.l{text-align:right}
+.lab small{opacity:.75;font-weight:400}
+.lab.free{border:1px dashed #59606b;color:#aab1bb}
+.lab.res{background:repeating-linear-gradient(135deg,#2a2e35 0 5px,#22262c 5px 10px);color:#8d949e}
+.lab.pwr{color:#ffb4a8}
+.lab.gnd{color:#9aa1ab}
+.lab.dim,.pad.dim{opacity:.22}
+.lab.hit,.pad.hit{outline:2px solid #fff;outline-offset:1px}
+.lab.conf{box-shadow:0 0 0 2px var(--bad)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--soft);margin-top:12px}
+.legend i{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px}
+.side{display:grid;gap:22px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.card p{margin:4px 0;color:var(--soft);font-size:15px}
+.kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 14px;font-size:15px;margin-top:8px}
+.kv dt{color:var(--soft)}
+.kv dd{margin:0}
+.mods{display:grid;gap:6px}
+.mod{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;width:100%;background:var(--bg)}
+.mod i{width:14px;height:14px;border-radius:3px}
+.mod span{font-size:13px;color:var(--soft);white-space:nowrap}
+.mod.on{border-color:var(--sel);box-shadow:0 0 0 1px var(--sel)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;font-size:13px;color:var(--soft)}
+td.n{white-space:nowrap;font-family:"Space Grotesk",sans-serif}
+.scroll{overflow-x:auto}
+.issues li{margin:4px 0}
+.issues .e{color:var(--bad)}
+.issues .w{color:var(--warn)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:28px}
+.plan{display:grid;gap:10px}
+.plan .line{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px;gap:8px}
+.note{font-size:13px;color:var(--soft)}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:15px;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.show{opacity:1}
+@media(prefers-reduced-motion:reduce){.toast{transition:none}}
+@media(max-width:760px){.board{grid-template-columns:minmax(0,1fr);min-width:0}.chip{display:none}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:2px 0}.stack td::before{content:attr(data-l);color:var(--soft)}}
+</style>
+</head>
+<body>
+<header class="band top">
+  <div>
+    <h1>PeraBots wiring map</h1>
+    <p>DevEBox STM32H743 headers J2 and J3, with every module the firmware drives. Click a pin or a module. Tick wires as you connect them.</p>
+  </div>
+  <div class="stats" id="stats"></div>
+  <div class="tools" style="flex-basis:100%">
+    <input id="q" type="search" placeholder="Find pin or signal (PB6, XSHUT, SDA)" aria-label="Find pin or signal" style="flex:1 1 260px">
+    <select id="cap" aria-label="Free pins by capability">
+      <option value="">Highlight free pins…</option>
+      <option value="any">Any free pin</option>
+      <option value="ADC">Free with ADC</option>
+      <option value="PWM">Free with PWM</option>
+      <option value="UART">Free with UART</option>
+      <option value="SPI">Free with SPI</option>
+    </select>
+    <button id="clear">Clear</button>
+  </div>
+</header>
+
+<section class="band main">
+  <div>
+    <div class="boardwrap"><div class="board" id="board"></div></div>
+    <div class="legend" id="legend"></div>
+  </div>
+  <aside class="side">
+    <div class="card" id="detail" aria-live="polite"></div>
+    <div>
+      <h2>Modules</h2>
+      <div class="mods" id="mods"></div>
+    </div>
+  </aside>
+</section>
+
+<section class="band cols" style="border-top:1px solid var(--line)">
+  <div>
+    <h2>Checks</h2>
+    <ul class="issues" id="issues"></ul>
+    <h2 style="margin-top:22px">Plan a new module</h2>
+    <form class="plan card" id="plan">
+      <input id="pname" placeholder="Module name (e.g. Gripper servos)" required aria-label="Module name">
+      <div id="plines"></div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <button type="button" id="padd">Add signal</button>
+        <button type="submit" class="pri">Save module</button>
+      </div>
+      <p class="note">Planned modules are saved in this browser and drawn dashed. Copy the JSON into this file's PLANNED list to keep them for the team.</p>
+    </form>
+  </div>
+  <div>
+    <h2>Pin table</h2>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+      <button id="cpmd">Copy as Markdown</button>
+      <button id="cpjson">Copy JSON</button>
+      <button id="resetw">Clear ticks</button>
+    </div>
+    <div class="scroll"><table class="stack" id="table"></table></div>
+    <p class="note">Generated from the KiCad carrier netlist (pcb/perabots-carrier.kicad_pcb) and the STM32 firmware drivers. Alternate functions are a guide: check the STM32H743 datasheet before you commit to one.</p>
+  </div>
+</section>
+<div class="toast" id="toast"></div>
+
+<script>
+{
+// ---- header pinout (KiCad carrier netlist, pin 1..44) --------------------------------------
+const J2 = ['+5V','+5V','3V3','3V3','GND','GND','PD9','PD8','PD11','PD10','PD13','PD12','PD15','PD14','PC7','PC6','PC9','PC8','PA9','PA8','PA11','PA10','PA15','PA12','PC11','PC10','PD0','PC12','PD2','PD1','PD4','PD3','PD6','PD5','PB3','PD7','PB5','PB4','PB7','PB6','PB9','PB8','PE1','PE0'];
+const J3 = ['3V3','3V3','GND','GND','VDDA','VREF+','PB15','PB14','PB13','PB12','PB11','PB10','PE15','PE14','PE13','PE12','PE11','PE10','PE9','PE8','PE7','PB2','PB1','PB0','PC5','PC4','PA7','PA6','PA5','PA4','PA3','PA2','PA1','PA0','PC3','PC2','PC1','PC0','PC13','PE6','PE5','PE4','PE3','PE2'];
+
+// ---- modules: [signal, MCU pin, note]; bus = shared on purpose ------------------------------
+const MODS = [
+  {id:'qtr', name:'QTR-8RC line array', color:'#e8a33d', note:'VCC 5 V. RC discharge timing, IR LED switchable.',
+   pins:[['D1','PC0'],['D2','PC2'],['D3','PA0'],['D4','PA2'],['D5','PA4'],['D6','PA6'],['D7','PC4'],['D8','PB0'],['IR LED','PE6']]},
+  {id:'tof', name:'8× VL53L0X ToF', color:'#3fb7c9', note:'I2C1 100 kHz, addresses 0x30–0x37 set at boot via XSHUT.',
+   pins:[['SCL','PB8','I2C1'],['SDA','PB9','I2C1'],['XSHUT T1','PB2'],['XSHUT T2','PE8'],['XSHUT T3','PE10'],['XSHUT T4','PE12'],['XSHUT T5','PE14'],['XSHUT T6','PB10'],['XSHUT T7','PB12'],['XSHUT T8','PB14']]},
+  {id:'cam', name:'ESP32-CAM link', color:'#9b7bff', note:'USART2 115200 baud. Common GND is mandatory.',
+   pins:[['RX ← ESP IO13','PD6'],['TX → ESP IO14','PD5']]},
+  {id:'mot', name:'TB6612FNG motor driver', color:'#ef5a4c', note:'Logic VCC 3.3 V. Add 10 kΩ pull-down on STBY.',
+   pins:[['AIN1','PD8'],['AIN2','PD9'],['BIN1','PD10'],['BIN2','PD11'],['STBY','PD12'],['PWMA','PD14','TIM4 CH3'],['PWMB','PD15','TIM4 CH4']]},
+  {id:'enc', name:'N20 encoders', color:'#f07fb0', note:'RB0267: black = 3.3 V, blue = GND (reversed colours).',
+   pins:[['Left C1','PC6','TIM8 CH1'],['Left C2','PC7','TIM8 CH2'],['Right C1','PA8','TIM1 CH1'],['Right C2','PA9','TIM1 CH2']]},
+  {id:'mpu', name:'MPU-6050 gyro', color:'#5bc06b', note:'Aux bus I2C4 400 kHz, address 0x68. Keep still for 1 s at boot.',
+   pins:[['SCL','PB6','I2C4'],['SDA','PB7','I2C4']]},
+  {id:'oled', name:'SSD1306 OLED', color:'#2fa05a', note:'Same I2C4 wires as the gyro, address 0x3C. VCC 3.3 V.',
+   pins:[['SCL','PB6','I2C4'],['SDA','PB7','I2C4']]},
+  {id:'joy', name:'5-way joystick', color:'#4f8dff', note:'COM → GND (J3 pin 3). Internal pull-ups. RST is a normal key.',
+   pins:[['UP','PB15'],['DWN','PB13'],['LFT','PB11'],['RHT','PE15'],['MID','PE13'],['SET','PE11'],['RST','PE9']]},
+  {id:'board', name:'On-board parts', color:'#8b929c', kind:'res', note:'Fixed on the DevEBox board: leave these pins alone.',
+   pins:[['microSD D0','PC8'],['microSD D1','PC9'],['microSD D2','PC10'],['microSD D3','PC11'],['microSD CK','PC12'],['microSD CMD','PD2'],['USB D−','PA11'],['USB D+','PA12'],['K1 calibrate','PE3'],['K2 page','PC5'],['LED D2','PA1']]},
+];
+// Agreed future use (README): shown dashed
+const PLANNED = [
+  {id:'servo', name:'Gripper servos (planned)', color:'#c9a227', planned:true, note:'TIM3 CH1/CH2, 5 V servo supply separate.',
+   pins:[['Servo 1','PB4','TIM3 CH1'],['Servo 2','PB5','TIM3 CH2']]},
+];
+const CAPS = {PA3:'ADC',PA5:'ADC · SPI1 SCK · PWM (TIM2)',PA7:'ADC · SPI1 MOSI · PWM (TIM3)',PB1:'ADC · PWM (TIM3 CH4)',PC1:'ADC',PC3:'ADC',
+  PD0:'UART4 RX',PD1:'UART4 TX',PA10:'USART1 RX',PA15:'PWM (TIM2 CH1); JTDI, free with SWD',PB3:'PWM (TIM2 CH2); SWO trace if used',
+  PD13:'PWM (TIM4 CH2)',PE5:'PWM (TIM15 CH1)',PE4:'GPIO',PC13:'GPIO, weak 3 mA: button input only',PD3:'GPIO',PD4:'GPIO',PD7:'GPIO',PE0:'GPIO',PE1:'GPIO',PE2:'GPIO',PE7:'GPIO'};
+const POWER = {'+5V':'pwr','3V3':'pwr','VDDA':'pwr','VREF+':'pwr','GND':'gnd'};
+
+// ---- state (this browser only) -----------------------------------------------------------
+const KEY = 'pb-wiring-v1';
+let S = {wired:{}, custom:[]};
+try { S = Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+let sel = null;          // {type:'pin', pin} | {type:'mod', id}
+let capF = '', q = '';
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = id => document.getElementById(id);
+const allMods = () => MODS.concat(PLANNED, S.custom.map(m => Object.assign({planned:true, custom:true}, m)));
+const where = p => { const a = J2.indexOf(p), b = J3.indexOf(p); return a >= 0 ? ['J2', a + 1] : b >= 0 ? ['J3', b + 1] : null; };
+
+function usage() {
+  const u = {};
+  for (const m of allMods()) for (const [sig, pin, bus] of m.pins) (u[pin] = u[pin] || []).push({m, sig, bus});
+  return u;
+}
+function conflicts(u) {
+  const out = [];
+  for (const [pin, list] of Object.entries(u)) {
+    if (list.length < 2) continue;
+    const buses = new Set(list.map(x => x.bus || ''));
+    const shared = buses.size === 1 && list[0].bus && list[0].bus.startsWith('I2C');
+    if (!shared) out.push({pin, list, sev: list.some(x => x.m.kind === 'res') ? 'e' : (list.every(x => !x.m.planned) ? 'e' : 'w')});
+  }
+  return out;
+}
+const isFree = (p, u) => !POWER[p] && !u[p];
+const capMatch = p => capF === 'any' ? true : (CAPS[p] || '').includes(capF);
+
+function pinCell(hdr, n, sig, u, cf, side) {
+  const list = u[sig] || [];
+  const first = list[0];
+  let cls = 'lab ' + side, style = '', text = esc(sig), sub = '';
+  if (POWER[sig]) cls += ' ' + POWER[sig];
+  else if (!first) cls += ' free';
+  else if (first.m.kind === 'res') { cls += ' res'; sub = first.sig; }
+  else {
+    const c = first.m.color;
+    style = first.m.planned ? `border:1px dashed ${c};color:${c}` : `background:${c}26;border-color:${c}99`;
+    sub = list.length > 1 && list.every(x => x.bus) ? list[0].sig + ' (bus)' : first.sig;
+  }
+  if (cf.some(x => x.pin === sig)) cls += ' conf';
+  const hit = matches(sig, list);
+  if (hit === false) cls += ' dim'; else if (hit === true) cls += ' hit';
+  const label = sub ? `${text} <small>${esc(sub)}</small>` : text;
+  return `<button class="${cls}" style="${style}" data-pin="${esc(sig)}" title="${hdr} pin ${n}">${side === 'l' ? label + ' <small>' + n + '</small>' : '<small>' + n + '</small> ' + label}</button>`;
+}
+// true = highlight, false = dim, null = neutral
+function matches(sig, list) {
+  if (sel && sel.type === 'mod') return list.some(x => x.m.id === sel.id) ? true : false;
+  if (sel && sel.type === 'pin') return sig === sel.pin ? true : null;
+  if (capF) return (!POWER[sig] && !list.length && capMatch(sig)) ? true : false;
+  if (q) { const t = (sig + ' ' + list.map(x => x.sig + ' ' + x.m.name).join(' ')).toLowerCase(); return t.includes(q) ? true : false; }
+  return null;
+}
+function header(name, pins, u, cf) {
+  let rows = '';
+  for (let i = 0; i < 44; i += 2) {
+    const a = pins[i], b = pins[i + 1];
+    const pa = matches(a, u[a] || []), pb = matches(b, u[b] || []);
+    rows += `<div class="row">${pinCell(name, i + 1, a, u, cf, 'l')}<button class="pad${i === 0 ? ' sq' : ''}${pa === false ? ' dim' : ''}" data-pin="${esc(a)}" aria-label="${name} pin ${i + 1}"></button><button class="pad${pb === false ? ' dim' : ''}" data-pin="${esc(b)}" aria-label="${name} pin ${i + 2}"></button>${pinCell(name, i + 2, b, u, cf, 'r')}</div>`;
+  }
+  return `<div class="hdr"><h3>${name}</h3><div class="rows">${rows}</div></div>`;
+}
+
+function render() {
+  const u = usage(), cf = conflicts(u);
+  const pins = J2.concat(J3).filter(p => !POWER[p]);
+  const used = pins.filter(p => u[p] && u[p].some(x => !x.m.planned && x.m.kind !== 'res')).length;
+  const res = pins.filter(p => u[p] && u[p].some(x => x.m.kind === 'res')).length;
+  const free = pins.filter(p => !u[p]).length;
+  const wires = MODS.filter(m => m.kind !== 'res').reduce((n, m) => n + m.pins.length, 0);
+  const done = MODS.filter(m => m.kind !== 'res').reduce((n, m) => n + m.pins.filter(p => S.wired[m.id + ':' + p[0]]).length, 0);
+  $('stats').innerHTML = [[used, 'pins in use'], [free, 'free'], [res, 'on-board, fixed'], [`${done}/${wires}`, 'wires ticked'], [cf.filter(c => c.sev === 'e').length, 'conflicts', 'bad']]
+    .map(([v, l, c]) => `<div class="stat ${c && v ? c : ''}"><b>${v}</b><span>${l}</span></div>`).join('');
+  $('board').innerHTML = header('J2', J2, u, cf) + '<div class="chip">STM32<br>H743VIT6</div>' + header('J3', J3, u, cf);
+  $('legend').innerHTML = allMods().filter(m => m.kind !== 'res').map(m => `<span><i style="background:${m.planned ? 'transparent' : m.color};border:1px ${m.planned ? 'dashed' : 'solid'} ${m.color}"></i>${esc(m.name)}</span>`).join('')
+    + '<span><i style="border:1px dashed #59606b"></i>Free</span><span><i style="background:repeating-linear-gradient(135deg,#8b929c 0 3px,transparent 3px 6px)"></i>On-board, fixed</span>';
+  $('mods').innerHTML = allMods().map(m => `<button class="mod${sel && sel.type === 'mod' && sel.id === m.id ? ' on' : ''}" data-mod="${esc(m.id)}"><i style="background:${m.planned ? 'transparent' : m.color};border:1px ${m.planned ? 'dashed' : 'solid'} ${m.color}"></i>${esc(m.name)}<span>${m.kind === 'res' ? 'fixed' : m.pins.filter(p => S.wired[m.id + ':' + p[0]]).length + '/' + m.pins.length + ' wired'}</span></button>`).join('');
+  renderDetail(u);
+  renderIssues(u, cf);
+  renderTable(u);
+}
+
+function renderDetail(u) {
+  const d = $('detail');
+  if (sel && sel.type === 'pin') {
+    const p = sel.pin, w = where(p), list = u[p] || [];
+    d.innerHTML = `<h2>${esc(p)}</h2><dl class="kv"><dt>Header</dt><dd>${w ? w[0] + ' pin ' + w[1] : 'not on a header'}</dd>`
+      + (POWER[p] ? `<dt>Type</dt><dd>${POWER[p] === 'gnd' ? 'Ground' : 'Supply'}</dd>` :
+        list.length ? list.map(x => `<dt>${esc(x.m.name)}</dt><dd>${esc(x.sig)}${x.bus ? ' · ' + esc(x.bus) : ''}${x.m.planned ? ' · planned' : ''}</dd>`).join('') : `<dt>Status</dt><dd>Free</dd>`)
+      + (CAPS[p] ? `<dt>Can do</dt><dd>${esc(CAPS[p])}</dd>` : '') + '</dl>'
+      + (list.length > 1 && !list.every(x => x.bus) ? '<p style="color:var(--bad)">Two modules claim this pin.</p>' : '')
+      + (list.length > 1 && list.every(x => x.bus) ? '<p>Shared bus: these modules are wired in parallel on purpose.</p>' : '');
+  } else if (sel && sel.type === 'mod') {
+    const m = allMods().find(x => x.id === sel.id);
+    if (!m) { sel = null; return renderDetail(u); }
+    d.innerHTML = `<h2>${esc(m.name)}</h2><p>${esc(m.note || '')}</p><div class="scroll"><table><thead><tr><th>Signal</th><th>Pin</th><th>Header</th>${m.kind === 'res' ? '' : '<th>Wired</th>'}</tr></thead><tbody>`
+      + m.pins.map(([sig, pin, bus]) => { const w = where(pin), k = m.id + ':' + sig;
+        return `<tr><td>${esc(sig)}${bus ? ' <span class="note">' + esc(bus) + '</span>' : ''}</td><td class="n">${esc(pin)}</td><td class="n">${w ? w[0] + '-' + w[1] : '—'}</td>${m.kind === 'res' ? '' : `<td><input type="checkbox" data-wire="${esc(k)}" ${S.wired[k] ? 'checked' : ''} aria-label="${esc(sig)} wired" style="width:22px;height:22px;min-height:0"></td>`}</tr>`; }).join('')
+      + '</tbody></table></div>' + (m.custom ? `<button data-del="${esc(m.id)}" style="margin-top:10px">Delete planned module</button>` : '');
+  } else {
+    d.innerHTML = '<h2>Pick a pin or a module</h2><p>Pads and labels are clickable. Choose a module on the right to see its wiring and tick each wire as you connect it. Use the menu above to light up free pins that can do ADC, PWM, UART or SPI.</p>';
+  }
+}
+
+function renderIssues(u, cf) {
+  const li = [];
+  for (const c of cf) li.push(`<li class="${c.sev}">${esc(c.pin)} is claimed by ${c.list.map(x => esc(x.m.name) + ' (' + esc(x.sig) + ')').join(' and ')}</li>`);
+  for (const m of allMods()) for (const [sig, pin] of m.pins) if (!where(pin)) li.push(`<li class="w">${esc(m.name)}: ${esc(pin)} (${esc(sig)}) is not on J2 or J3</li>`);
+  li.push('<li>I2C4 (PB6/PB7) is shared by the gyro and the OLED on purpose: different addresses, one pair of wires.</li>');
+  li.push('<li>Joystick COM and every module GND go to a GND pin (J2 5/6, J3 3/4). The ESP32-CAM GND must be common too.</li>');
+  $('issues').innerHTML = li.join('');
+}
+
+function rowsFlat(u) {
+  const out = [];
+  for (const [h, arr] of [['J2', J2], ['J3', J3]]) arr.forEach((p, i) => {
+    const list = u[p] || [];
+    out.push({h, n: i + 1, p, use: POWER[p] ? (POWER[p] === 'gnd' ? 'Ground' : 'Supply') : list.length ? list.map(x => x.m.name + ': ' + x.sig + (x.m.planned ? ' (planned)' : '')).join('; ') : 'free', cap: CAPS[p] || ''});
+  });
+  return out;
+}
+function renderTable(u) {
+  const r = rowsFlat(u).filter(x => !POWER[x.p]);
+  $('table').innerHTML = '<thead><tr><th>Pin</th><th>MCU</th><th>Used by</th><th>Can do (if free)</th></tr></thead><tbody>'
+    + r.map(x => `<tr><td class="n" data-l="Pin">${x.h}-${x.n}</td><td class="n" data-l="MCU">${esc(x.p)}</td><td data-l="Used by">${esc(x.use)}</td><td data-l="Can do">${x.use === 'free' ? esc(x.cap) : ''}</td></tr>`).join('') + '</tbody>';
+}
+
+// ---- planner ------------------------------------------------------------------------------
+function freeOptions() {
+  const u = usage();
+  return J2.concat(J3).filter(p => isFree(p, u)).map(p => { const w = where(p); return `<option value="${p}">${p} · ${w[0]}-${w[1]}${CAPS[p] ? ' · ' + esc(CAPS[p]) : ''}</option>`; }).join('');
+}
+function addLine() {
+  const div = document.createElement('div');
+  div.className = 'line';
+  div.innerHTML = `<input placeholder="Signal (e.g. PWM)" aria-label="Signal name"><select aria-label="Pin">${freeOptions()}</select><button type="button" aria-label="Remove signal">×</button>`;
+  div.querySelector('button').onclick = () => div.remove();
+  $('plines').appendChild(div);
+}
+function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.remove('show'), 1600); }
+async function copy(text, what) {
+  try { await navigator.clipboard.writeText(text); toast(what + ' copied'); } catch (e) { toast('Copy was blocked by the browser'); }
+}
+
+// ---- events -------------------------------------------------------------------------------
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-pin],[data-mod],[data-del]');
+  if (!t) return;
+  if (t.dataset.pin) sel = (sel && sel.type === 'pin' && sel.pin === t.dataset.pin) ? null : {type: 'pin', pin: t.dataset.pin};
+  else if (t.dataset.mod) sel = (sel && sel.type === 'mod' && sel.id === t.dataset.mod) ? null : {type: 'mod', id: t.dataset.mod};
+  else if (t.dataset.del) { S.custom = S.custom.filter(m => m.id !== t.dataset.del); save(); sel = null; }
+  capF = ''; $('cap').value = '';
+  render();
+});
+document.addEventListener('change', e => {
+  if (e.target.dataset.wire) { S.wired[e.target.dataset.wire] = e.target.checked; save(); render(); }
+});
+$('q').addEventListener('input', e => { q = e.target.value.trim().toLowerCase(); sel = null; render(); });
+$('cap').addEventListener('change', e => { capF = e.target.value; sel = null; render(); });
+$('clear').onclick = () => { sel = null; capF = ''; q = ''; $('q').value = ''; $('cap').value = ''; render(); };
+$('padd').onclick = addLine;
+$('plan').addEventListener('submit', e => {
+  e.preventDefault();
+  const name = $('pname').value.trim();
+  const pins = [...$('plines').children].map(l => [l.querySelector('input').value.trim() || 'signal', l.querySelector('select').value]).filter(p => p[1]);
+  if (!name || !pins.length) { toast('Give it a name and at least one signal'); return; }
+  const colors = ['#c9a227', '#d16bd6', '#33a9a0', '#d0743c', '#7d8cff'];
+  S.custom.push({id: 'c' + Date.now(), name, color: colors[S.custom.length % colors.length], note: 'Planned in this browser.', pins});
+  save();
+  $('pname').value = ''; $('plines').innerHTML = ''; addLine();
+  sel = {type: 'mod', id: S.custom[S.custom.length - 1].id};
+  render();
+  toast('Planned module saved');
+});
+$('cpmd').onclick = () => {
+  const r = rowsFlat(usage()).filter(x => !POWER[x.p]);
+  copy('| Pin | MCU | Used by |\n| :-- | :-- | :-- |\n' + r.map(x => `| ${x.h}-${x.n} | ${x.p} | ${x.use} |`).join('\n'), 'Markdown table');
+};
+$('cpjson').onclick = () => copy(JSON.stringify(allMods().map(m => ({name: m.name, planned: !!m.planned, pins: m.pins.map(([s, p, b]) => ({signal: s, pin: p, header: (where(p) || []).join('-'), bus: b || undefined}))})), null, 2), 'JSON');
+$('resetw').onclick = () => { S.wired = {}; save(); render(); toast('Ticks cleared'); };
+
+addLine();
+sel = null;
+render();
+}
+</script>
+</body>
+</html>
