@@ -215,9 +215,9 @@ def make_base_opt(layout='A'):
     for s in (1, -1):
         y0s, y1s = sorted((s * 20.0, s * 32.0))
         keep.append(box(-11.0, 3.0, y0s, y1s, z0 - 1, z1 + 1))
-    # 6. Layout A floor electronics & battery rails
-    if layout == 'A':
-        for name, maker, x0m, y0m, zm, rot in lay.ITEMS['A']:
+    # 6. Floor electronics & battery rails (layouts A and C)
+    if layout in ('A', 'C'):                 # layouts with electronics on the floor
+        for name, maker, x0m, y0m, zm, rot in lay.ITEMS[layout]:
             if zm != 'floor':
                 continue
             res = maker()
