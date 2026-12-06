@@ -67,7 +67,8 @@ TOP_T = 3.0                        # electronics deck thickness
 TOF_Z = 45.0                       # VL53L0X sensor centre height
 M3, M3_TAP, M2, M2_TAP = 3.4, 2.8, 2.3, 1.8   # clearance / self-tap
 
-WHEEL_GAP = 1.5                    # gearbox face to wheel
+WHEEL_GAP = 4.0                    # gearbox face to the wheel's tyre / rim face (was 1.5: no room for the hub boss)
+HUB_BOSS_D, HUB_BOSS_L = 10.0, 3.0 # plastic hub boss round the D-hole on the wheel's inner side; 1 mm left to the gearbox
 GEARBOX_Y = BY                     # motors under the floor plate, gearbox at its edge
 WHEEL_Y = GEARBOX_Y + WHEEL_GAP + WHEEL_W / 2   # wheel centre, = track / 2
 
@@ -460,7 +461,10 @@ def rb0003_wheel_meshes(side=1):
     hub = cyl_axis([AXLE_X, wy - hub_w / 2, AXLE_Z], [0, 1, 0], 13.5, hub_w, 36)
     d_bore = (cyl_axis([AXLE_X, wy - hub_w / 2 - 0.5, AXLE_Z], [0, 1, 0], 1.55, hub_w + 1.0, 20)
               - box(AXLE_X - 2, AXLE_X + 2, wy - hub_w, wy + hub_w, AXLE_Z + SHAFT_FLAT - SHAFT_D / 2 + 0.05, AXLE_Z + 2))
-    hub = hub - d_bore
+    y_in = wy - side * WHEEL_W / 2                       # inner (body-side) face of the wheel
+    boss = cyl_axis([AXLE_X, min(y_in, y_in - side * HUB_BOSS_L), AXLE_Z], [0, 1, 0], HUB_BOSS_D / 2, HUB_BOSS_L, 28)
+    boss = boss - cyl_axis([AXLE_X, min(y_in, y_in - side * HUB_BOSS_L) - 0.5, AXLE_Z], [0, 1, 0], 1.55, HUB_BOSS_L + 1, 20)
+    hub = union([hub, boss]) - d_bore
     return tire, hub, n20_shaft(side)
 
 
@@ -544,7 +548,7 @@ def n20_motor_meshes(side=1):
 def n20_motor_solid(side=1):
     """One solid of the whole motor for fit and collision checks: the shaft only up to the wheel
     (the 8.5 mm that sits in the wheel hub's D-hole is meant to be there)."""
-    return union([m for _, m, _ in n20_motor_meshes(side)] + [_n20_cyl(side, 0.0, WHEEL_GAP - 0.05, SHAFT_D / 2, 20)])
+    return union([m for _, m, _ in n20_motor_meshes(side)] + [_n20_cyl(side, 0.0, WHEEL_GAP - HUB_BOSS_L - 0.05, SHAFT_D / 2, 20)])
 
 
 # ------------------------------------------------------------------ bought parts (preview / fit checks)
@@ -553,7 +557,10 @@ def bought_parts():
     parts = []
     for s, side in ((1, 'L'), (-1, 'R')):
         wy = s * WHEEL_Y
-        parts.append((f'wheel {side} (RB0003 43x19mm)', cyl_axis([AXLE_X, wy - WHEEL_W / 2, AXLE_Z], [0, 1, 0], WHEEL_R, WHEEL_W)))
+        y_in = wy - s * WHEEL_W / 2
+        parts.append((f'wheel {side} (RB0003 43x19mm)', union([
+            cyl_axis([AXLE_X, wy - WHEEL_W / 2, AXLE_Z], [0, 1, 0], WHEEL_R, WHEEL_W),
+            cyl_axis([AXLE_X, min(y_in, y_in - s * HUB_BOSS_L), AXLE_Z], [0, 1, 0], HUB_BOSS_D / 2, HUB_BOSS_L)])))
         parts.append((f'motor {side}', n20_motor_solid(s)))
     ball, housing = rb0265_caster_meshes()
     parts.append(('caster ball (RB0265 12D steel)', union([ball, housing])))

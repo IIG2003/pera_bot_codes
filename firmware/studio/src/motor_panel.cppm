@@ -26,8 +26,8 @@ import perabots.protocol;
 export namespace perabots {
 
 struct RobotParams {
-    float wheel_diameter_mm = 44.0f;
-    float wheelbase_mm      = 120.0f;
+    float wheel_diameter_mm = 43.0f;    // RB0003 43 x 19 mm (chassis CAD)
+    float wheelbase_mm      = 139.0f;   // track from chassis/make_chassis.py (wheel centres)
     float ticks_per_rev     = 1400.0f;  // N20 7 PPR x 50:1 x4 quadrature (the ESP32 sketch counted x1 = 350)
     bool  invert_left       = false;
     bool  invert_right      = false;

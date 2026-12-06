@@ -415,9 +415,9 @@ void busy_wait_us(uint64_t us);
 // N20s never match (makes odometry curve like the real robot).
 constexpr double kMaxTicksPerS = 2840.0;  // ~28 cm/s no-load on a 44 mm wheel (motor_ui.py figure)
 double wheel_tps[2] = {0, 0}, wheel_ticks[2] = {0, 0};
-// Ground truth: the REAL robot differs from what the firmware assumes (44 mm wheel) - the real wheel
-// is 44.8 mm, and turns scrub 3 % (tyres slip sideways), so encoder-only heading over-reads turns.
-constexpr double kTrueWheelMm = 44.8, kTrueBaseMm = 120.0, kTicksPerRev = 1400.0, kTurnScrub = 0.97;
+// Ground truth: the REAL robot differs from what the firmware assumes (43 mm wheel, 139 mm track) - the real wheel
+// is 43.8 mm (nominal 43), and turns scrub 3 % (tyres slip sideways), so encoder-only heading over-reads turns.
+constexpr double kTrueWheelMm = 43.8, kTrueBaseMm = 139.0, kTicksPerRev = 1400.0, kTurnScrub = 0.97;
 constexpr double kPiD = 3.14159265358979;
 double gt_x = 0, gt_y = 0, gt_hd = 90.0;   // mm, mm, deg (starts facing +Y like the firmware)
 double gt_yaw_dps = 0;
