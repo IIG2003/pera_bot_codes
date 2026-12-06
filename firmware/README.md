@@ -111,6 +111,8 @@ cd ~/projects/perabots; and xmake studio
 >
 > **Dot board layout:** open `tools/circuit/perfboard.html`. It is the controller board built on a 7 × 9 cm green double-sided prototype board (24 × 30 holes), drawn to scale with every hole addressed (A1…X30). The top view shows the DevEBox sockets and headers. The bottom view (mirrored) shows the tinned rails, solder bridges and insulated jumpers, plus an X-ray view. It has a 75-step build checklist, and an electrical check (shorts / opens against the schematic nets) that runs on load.
 >
+> **Board data for CAD:** `node tools/circuit/export_board.js` writes `board_dot.json` / `board_strip.json` from the layout page. It refuses to export a board that fails its short/open check. The robot's 3D model (`chassis/layouts.py`, layout C) builds its controller board hole for hole from `board_dot.json`, so the 3D model and the build sheet are always the same board.
+>
 > **Wiring map UI:** open `tools/circuit/index.html` in a browser. It shows both headers (J2 / J3) pin by pin, coloured by module. Click a module to see its wiring and tick each wire as you connect it. You can also light up free pins by capability (ADC / PWM / UART / SPI), plan a new module (pin conflicts are flagged) and copy the pin table as Markdown or JSON. When you change a pin in firmware, update the `MODS` list at the top of that file too.
 
 ### Sensors & Comms (Wired & Verified)
