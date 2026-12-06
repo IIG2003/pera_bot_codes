@@ -90,6 +90,8 @@ def is_expected_fastener_mate(fastener_name: str, part_name: str) -> bool:
         return True
     if fastener_name.startswith('fastener [module clamps]:') and 'self-tapping into the deck' in fastener_name and part_name == 'electronics deck':
         return True
+    if fastener_name.startswith('fastener [top cover]:') and part_name == 'electronics deck':
+        return True                                    # self-tapping into the deck fin
     if fastener_name.startswith('fastener [OLED / joystick mounting]:') and 'printed post' in fastener_name and part_name == 'electronics deck':
         return True
     if fastener_name.startswith('fastener [XL4015 mounting]:') and 'self-tapping into the boss' in fastener_name and part_name == 'base':
@@ -172,6 +174,8 @@ def collect_static(layout: str):
     parts.append(('lift servo (MG90S)', claw.lift_servo()))
     parts += list(ch.bought_parts())
     parts += [(n, m) for n, m, _ in layout_parts(layout)]
+    import make_top_cover as tc
+    parts.append(('top cover', tc.make_top_cover()))
     return parts
 
 
@@ -266,6 +270,8 @@ def run_checks(layout: str, threshold: float, step: float, include_all: bool, ch
         chassis_fasteners(kit)
         cam.camera_fasteners(kit)
         layout_fasteners(layout, kit)
+        import make_top_cover as tc
+        tc.cover_fasteners(kit)
         f_static = [(f'fastener [{g}]: {lbl}', m) for g, lbl, m in kit.items]
         all_hits += check_pairs(f_static, static, threshold, include_all, context=f'layout {layout} static fasteners')
 

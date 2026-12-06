@@ -83,7 +83,7 @@ def explode(name):
         a = math.radians(TOF_YAW[name[4:]])
         return [35 * math.cos(a), 35 * math.sin(a), 0]
     table = {
-        'base': (0, 0, 0), 'electronics deck': (0, 0, DECK_UP),
+        'base': (0, 0, 0), 'electronics deck': (0, 0, DECK_UP), 'top cover': (0, 0, DECK_UP + 75),
         'motor cradle': (0, 35 * side, -35), 'motor': (0, 35 * side, -35), 'wheel': (0, 80 * side, -35),
         'caster': (0, 0, -45), 'caster ball': (0, 0, -75), 'line sensor board': (45, 0, -30),
         'lift mast': (25, 40 * side, DECK_UP), 'lift spacer': (25, 55 * side, DECK_UP + 15), 'lift servo (MG90S)': (25, 80, DECK_UP),

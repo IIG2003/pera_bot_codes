@@ -143,6 +143,10 @@ def make_deck2_opt(layout='C'):
         keep.append(cyl(hx, hy, z0 - 1, z1 + 1, 7.2, 24))
     for hx, hy, _ in lay.ui_mounts(layout):                # OLED / joystick printed posts
         keep.append(cyl(hx, hy, z0 - 1, z1 + 1, 5.5, 24))
+    import make_top_cover as tc                            # top cover fins + cable fence stand on solid deck
+    for a in tc.deck_adds():
+        b = a.bounding_box()
+        keep.append(box(b[0] - 3, b[3] + 3, b[1] - 3, b[4] + 3, z0 - 1, z1 + 1))
     # 4. Solid margins around wire slots, button/LED holes, and battery tie slots
     keep.append(slot(-18, 0, 0, 0, z0 - 1, z1 + 1, 10.5))
     for s in (1, -1):
@@ -397,6 +401,11 @@ def optimized_printed_parts(layout='C'):
     }
 
 
+def _top_cover():
+    import make_top_cover as tc
+    return tc.make_top_cover()
+
+
 def export_all_stls():
     """Export the complete standalone set of optimized STLs into chassis_optimized/."""
     print(f'Exporting the printable set (optimized chassis, layout C) to {OUT}/; Optimus gripper parts: optimus_gripper/')
@@ -423,6 +432,7 @@ def export_all_stls():
         ('camera_cover', cam.make_cover().rotate([0, -90, 0]), cam.make_cover().rotate([0, -90, 0]), False),
         ('camera_tower', make_tower_opt().rotate([90, 0, 0]), cam.make_tower().rotate([90, 0, 0]), False),
         ('camera_pivot', make_pivot_opt().rotate([90, 0, 0]), cam.make_pivot().rotate([90, 0, 0]), False),
+        ('top_cover', _top_cover(), _top_cover(), True),            # printed upside down: centre roof on the bed
     ]
     for name, m_opt, m_orig, flip in shared:
         assert m_opt.status().name == 'NoError' and not m_opt.is_empty(), name

@@ -557,12 +557,14 @@ def deck_cuts(L):
         cuts += [cyl(x, y, DECK - 2.5, DECK + 1, PILOT_R[sz], 16) for x, y, _, sz, lvl in sc if lvl == 'deck']
     if L in ('A', 'C'):
         cuts.append(slot(-18, 0, 0, 0, z0, z1, 7))                       # wires up from the base
-    return cuts
+    import make_top_cover as tc
+    return cuts + tc.deck_cuts()
 
 
 def deck_adds(L):
     """Solids added to the printed deck: the OLED / joystick posts (no bought standoffs)."""
-    return [cyl(x, y, DECK - 0.5, DECK + UI_STANDOFF, UI_POST_R[sz], 24) for x, y, sz in ui_mounts(L)]
+    import make_top_cover as tc                                   # + the top cover's screw fins and cable fence
+    return [cyl(x, y, DECK - 0.5, DECK + UI_STANDOFF, UI_POST_R[sz], 24) for x, y, sz in ui_mounts(L)] + tc.deck_adds()
 
 
 def base_cuts(L):

@@ -169,9 +169,13 @@ def build_parts():
                           'opt_jaw', kind='fastener', side=s, variant='optimus',
                           ex=(explode('claw carriage')[0] + 18, s * 22, 6)))
 
+    import make_top_cover as tc                     # removable top cover (hidden by its checkbox / the hw view)
+    parts.append(part('top cover', tc.make_top_cover(), '#4b5563', kind='printed', variant=['optimized', 'optimus']))
+
     kit = Kit()
     mv.chassis_fasteners(kit)
     cam.camera_fasteners(kit)
+    tc.cover_fasteners(kit)
     common_counts = kit.bom()
     for g, m in kit.by_group().items():
         ex = explode('electronics deck') if g == 'deck to base' else explode(g)
@@ -279,6 +283,10 @@ def main():
 </script>
 </body>"""
     tpl = tpl.replace('</body>', nav_js, 1)
+    # top cover checkbox, next to the electronics toggle
+    lab = '<label><input type="checkbox" id="showBoards" checked> Electronics</label>'
+    assert lab in tpl
+    tpl = tpl.replace(lab, '<label><input type="checkbox" id="showCover" checked> Top cover</label>\n    ' + lab, 1)
 
     # 2b. Wire Optimus geared 4-bar parallel kinematics into Three.js scene & apply()
     tpl = tpl.replace(
@@ -386,6 +394,7 @@ function vis() {
     let v = (!p.layout || p.layout === L) && matchVar(p.variant, variant);
     if (p.kind === 'elec') v = v && showE;
     if (p.kind === 'fastener') v = v && showS;
+    if (p.name === 'top cover' || p.name === 'screws: top cover') v = v && $('showCover').checked && !hw;
     if (hw && (p.group === 'carriage' || p.group === 'finger' || p.group === 'link' || p.group === 'opt_rot' || p.group === 'opt_jaw')) v = false;
     ex.visible = v;
   }
@@ -396,6 +405,7 @@ function vis() {
                      + list('Bought', b.electronics) + list('Screws, nuts, standoffs, ties', b.fasteners);
   renderFeaCard(L);
 }
+$('showCover').onchange = vis;
 document.querySelectorAll('.tab').forEach(btn => btn.onclick = () => {
   variant = btn.dataset.variant;
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b === btn));

@@ -88,6 +88,17 @@ To make room for the 49 mm-wide pocket and its servo, the claw masts and links m
 
 Print settings: PLA or PETG, 0.2 mm layers, 3 walls, 25–30 % infill, no supports.
 
+## Top cover
+
+`top_cover.stl` (chassis_optimized/, 69 g) is a hood over everything behind the camera / mast line, so nobody
+can poke the boards on the bus or in the pits. It never touches a moving part (camera tilt, lift links and
+the hand all stay in front of x = 12.8 mm). Stepped roofs: dot board 115 mm, MPU 90, OLED 74 (with a
+window), OLED plug strip 96, joystick 84 (stick hole; SET / RST are pin holes, so a pen is needed and they
+can't be pressed by accident). Light pipe over the RGB LED, 2 mm vent slots over the DevEBox. The front is
+open under z = 76 for the camera / servo / hand cables; a fence printed on the deck closes the bottom, leaving
+a 3.5 mm cable slot. 4 x M3x10 screws go in sideways (2 rear, 1 each side) into fins printed on the deck.
+Print it upside down (the high roof on the bed). The viewer has a "Top cover" checkbox.
+
 ## Screws and hardware
 
 The viewer's parts list has every piece. For buying, `firmware/tools/circuit/shopping.html` merges them into seven bulk items (M3×20 and M3×10 cut down to the shorter lengths, M3 nuts, M3 nylocs, M2×8 self-tapping, two standoff lengths) with exact counts. Where this table differs, the viewer and the shopping page are right.

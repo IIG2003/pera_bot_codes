@@ -135,7 +135,7 @@ const GROUPS = [
  ]},
  {id:'fix', title:'Screws, nuts and standoffs', note:'Seven bulk items cover the whole robot: no countersunk screws, no odd lengths. Quantities include spares. The servo-bag screws come free with the servos.', rows:[
   {item:'M3 × 20 pan-head screw', qty:19, buy:25, code:'', uses:'Lift spacers ×3; cut to 16 (motor cradles ×4, hand idlers ×2), 14 (hand masters ×2, inner jaw pivots ×2), 12 (lift ears ×4, outer jaw pivots ×2)', tags:['bulk']},
-  {item:'M3 × 10 pan-head screw', qty:46, buy:55, code:'', uses:'ToF ×3, camera tower + pivot ×4, masts ×4, deck lugs ×4, caster ×2, joystick posts ×4; cut to 8 (ToF ×10) and 6 (×15: dot board, line sensor, XL4015)', tags:['bulk']},
+  {item:'M3 × 10 pan-head screw', qty:50, buy:60, code:'', uses:'ToF ×3, camera tower + pivot ×4, masts ×4, deck lugs ×4, caster ×2, joystick posts ×4, top cover ×4; cut to 8 (ToF ×10) and 6 (×15: dot board, line sensor, XL4015)', tags:['bulk']},
   {item:'M3 hex nut', qty:31, buy:40, code:'', uses:'Every nut trap in the base, deck and towers, plus the 4 hand gear pivots (captive in hex pockets)', tags:['bulk']},
   {item:'M3 nyloc nut', qty:11, buy:15, code:'', uses:'Joints that turn on the bolt: jaw pivots ×4, lift ears ×4, lift spacers ×3. All sit captive in hex pockets', tags:['bulk']},
   {item:'M2 × 8 self-tapping screw', qty:19, buy:30, code:'', uses:'Module clamps ×6, OLED posts ×4, servo tabs ×6; tilt horn + hand pinion ×3 (cut to 6, or use the servo-bag screws)', tags:['bulk']},
@@ -143,7 +143,7 @@ const GROUPS = [
   {item:'M3 × 15 standoff, female-female', qty:2, buy:4, code:'', uses:'Line sensor board under the deck', tags:[]},
  ]},
  {id:'print', title:'3D printing', note:'Printable set: chassis_optimized/*.stl (13) + optimus_gripper/*.stl (8). The camera case snaps shut: no screws.', rows:[
-  {item:'PETG filament 1 kg', qty:1, buy:1, code:'', uses:'All 21 printed parts, with plenty left for reprints', tags:[]},
+  {item:'PETG filament 1 kg', qty:1, buy:1, code:'', uses:'All 22 printed parts incl. the 69 g top cover, with plenty left for reprints', tags:[]},
  ]},
 ];
 
@@ -153,7 +153,7 @@ const CUTS = [
  ['M3 × 16', 'cut from M3 × 20', '6 (motor cradles ×4, hand idler pivots ×2)'],
  ['M3 × 14', 'cut from M3 × 20', '4 (hand master pivots ×2, inner jaw pivots ×2)'],
  ['M3 × 12', 'cut from M3 × 20', '6 (lift ears ×4, outer jaw pivots ×2)'],
- ['M3 × 10', 'as is', '21 (ToF, camera tower / pivot, masts, deck lugs, caster, joystick posts)'],
+ ['M3 × 10', 'as is', '25 (ToF, camera tower / pivot, masts, deck lugs, caster, joystick posts, top cover)'],
  ['M3 × 8', 'cut from M3 × 10', '10 (ToF sensors)'],
  ['M3 × 6', 'cut from M3 × 10', '15 (dot board standoffs, line sensor, XL4015 bosses)'],
  ['M2 × 8 self-tapping', 'as is', '16 (module clamps, OLED posts, servo tabs)'],
