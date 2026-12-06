@@ -12,6 +12,21 @@ A dual-processor autonomous competition robot built around an **STM32H743VIT6** 
 Everything you need day to day, in plain words. Copy a command, paste it in the terminal, done.
 All paths are from the project folder `~/projects/perabots`.
 
+### 0a. What to install (new Mac or a new teammate)
+
+Everything comes from Homebrew. One go:
+
+```fish
+brew install xmake uv node cmake ninja llvm raylib arduino-cli open-ocd
+brew install --cask gcc-arm-embedded
+arduino-cli core install esp32:esp32
+```
+
+What each is for: `xmake` builds and flashes everything, `cmake` + `ninja` + `gcc-arm-embedded` build the STM32
+firmware, `llvm` + `raylib` build PeraBots Studio and the simulator, `arduino-cli` (with the ESP32 core) builds the
+camera and dongle code, `open-ocd` talks to the ST-Link, `uv` runs the 3D scripts, `node` exports the dot board.
+Check it all works: `xmake build stm32h7` and `cd studio; xmake build -P .` should both say `build ok`.
+
 ### 0. One-time setup (saves a lot of typing)
 
 The 3D scripts need a few Python libraries. `uv` fetches them for you, but the command is long, so make a
