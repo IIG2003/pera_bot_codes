@@ -1,0 +1,553 @@
+#!/usr/bin/env python3
+"""Live 3D MuJoCo Physics Preview running your REAL PeraBots_UC submission algorithms!
+
+Bridges Webots `controller.Robot` directly onto MuJoCo (`perabots_visual.xml`) so your actual
+unmodified `PeraBots_UC/controllers/main_controller/main_controller.py` (OccupancyGrid + A* +
+clearance-aware smoothing + Pure Pursuit + Frontier Maze Exploration + Arc Corners + Stall
+Fail-Safe + Tile Counting + Majority LED) drives your real Option 2: Mars Rover CAD robot
+through the full 3D competition arena in real MuJoCo physics!
+
+Run (fish):
+  cd ~/projects/perabots; and uv run --python 3.12 --with mujoco mjpython sim/physics/preview_3d.py --scene start
+  # Scenes: start (Trial 1 -> Trial 2), maze (Trial 2), line (Trial 3)
+  # Add --speed 2.0 for 2x fast-forward playback!
+"""
+import argparse
+import importlib.util
+import json
+import math
+import os
+import subprocess
+import sys
+import time
+import types
+from pathlib import Path
+
+import mujoco
+try:
+    import mujoco.viewer
+except ImportError:   # plain python (no mjpython): fine for --video and --headless-check
+    pass
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+XML_PATH = HERE / 'perabots_visual.xml' if (HERE / 'perabots_visual.xml').exists() else HERE / 'perabots.xml'
+SCENES_PATH = HERE / 'scenes.json'
+SUBMISSION_CTRL = Path('/Users/kenura/work/projects/PeraBots_UC/controllers/main_controller/main_controller.py')
+
+BASIC_STEP_MS = 16
+
+
+class _MuJoCoMotor:
+    def __init__(self, idx: int, state: dict):
+        self._idx = idx
+        self._state = state
+
+    def setPosition(self, _pos: float):
+        pass
+
+    def setVelocity(self, rad_s: float):
+        self._state['w_cmd'][self._idx] = float(rad_s)
+
+
+class _MuJoCoEncoder:
+    def __init__(self, qpos_adr: int, data):
+        self._adr = qpos_adr
+        self._data = data
+
+    def enable(self, _ms: int):
+        pass
+
+    def getValue(self) -> float:
+        return float(self._data.qpos[self._adr])
+
+
+class _MuJoCoIMU:
+    def __init__(self, rq: int, data):
+        self._rq = rq
+        self._data = data
+
+    def enable(self, _ms: int):
+        pass
+
+    def getRollPitchYaw(self):
+        qw, qx, qy, qz = self._data.qpos[self._rq + 3 : self._rq + 7]
+        sinr = 2.0 * (qw * qx + qy * qz)
+        cosr = 1.0 - 2.0 * (qx * qx + qy * qy)
+        roll = math.atan2(sinr, cosr)
+        sinp = max(-1.0, min(1.0, 2.0 * (qw * qy - qz * qx)))
+        pitch = math.asin(sinp)
+        siny = 2.0 * (qw * qz + qx * qy)
+        cosy = 1.0 - 2.0 * (qy * qy + qz * qz)
+        yaw = math.atan2(siny, cosy)
+        return (roll, pitch, yaw)
+
+
+class _MuJoCoDistanceSensor:
+    def __init__(self, name: str, ctx: dict):
+        self._name = name
+        self._ctx = ctx
+        self._geomgroup = np.array([1, 0, 0, 0, 0, 0], dtype=np.uint8)  # arena geoms only (group 0)
+        self._geomid = np.zeros(1, dtype=np.int32)
+
+    def enable(self, _ms: int):
+        pass
+
+    def getValue(self) -> float:
+        cfg = self._ctx['cfg']
+        sx, sy, sang = cfg.DISTANCE_SENSOR_MOUNTING_POSES[self._name]
+        model, data, rq, rbid = self._ctx['model'], self._ctx['data'], self._ctx['rq'], self._ctx['rbid']
+        x, y = float(data.qpos[rq]), float(data.qpos[rq + 1])
+        qw, qx, qy, qz = data.qpos[rq + 3 : rq + 7]
+        yaw = math.atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
+        cy, syaw = math.cos(yaw), math.sin(yaw)
+        # Sensor origin in world frame (z = 0.045 m = mid-height of 100 mm walls/obstacles)
+        px = x + sx * cy - sy * syaw
+        py = y + sx * syaw + sy * cy
+        ang = yaw + sang
+        pos = np.array([px, py, 0.045], dtype=np.float64)
+        vec = np.array([math.cos(ang), math.sin(ang), 0.0], dtype=np.float64)
+        d = mujoco.mj_ray(model, data, pos, vec, self._geomgroup, 1, rbid, self._geomid)
+        rmax = cfg.DISTANCE_SENSOR_MAXIMUM_RANGE_METERS
+        return rmax if (d < 0 or d > rmax) else float(d)
+
+
+class _MuJoCoFloorCamera:
+    def __init__(self, ctx: dict):
+        self._ctx = ctx
+        self._geomgroup = np.array([1, 0, 0, 0, 0, 0], dtype=np.uint8)
+        self._geomid = np.zeros(1, dtype=np.int32)
+
+    def enable(self, _ms: int):
+        pass
+
+    def getImage(self):
+        cfg = self._ctx['cfg']
+        model, data, rq, rbid = self._ctx['model'], self._ctx['data'], self._ctx['rq'], self._ctx['rbid']
+        x, y = float(data.qpos[rq]), float(data.qpos[rq + 1])
+        qw, qx, qy, qz = data.qpos[rq + 3 : rq + 7]
+        yaw = math.atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
+        lead = cfg.CAMERA_FORWARD_OFFSET_METERS
+        pos = np.array([x + lead * math.cos(yaw), y + lead * math.sin(yaw), 0.02], dtype=np.float64)
+        vec = np.array([0.0, 0.0, -1.0], dtype=np.float64)
+        self._geomid[0] = -1
+        mujoco.mj_ray(model, data, pos, vec, self._geomgroup, 1, rbid, self._geomid)
+        gid = int(self._geomid[0])
+        if gid < 0:
+            return (0, 0, 0)
+        r, g, b = model.geom_rgba[gid][:3]
+        return (int(round(r * 220)), int(round(g * 220)), int(round(b * 220)))
+
+    @staticmethod
+    def imageGetRed(img, _w, _x, _y): return img[0]
+    @staticmethod
+    def imageGetGreen(img, _w, _x, _y): return img[1]
+    @staticmethod
+    def imageGetBlue(img, _w, _x, _y): return img[2]
+
+
+class _MuJoCoLED:
+    def __init__(self, name: str):
+        self._name = name
+        self._val = 0
+
+    def set(self, val: int):
+        if val != self._val:
+            self._val = val
+            print(f'[LED] {self._name} = {"ON" if val else "OFF"}', flush=True)
+
+
+def draw_sensor_rays(viewer, ctx: dict):
+    """Render live VL53L0X laser rays + downward floor-camera ray inside MuJoCo's 3D viewer!"""
+    scn = viewer.user_scn
+    scn.ngeom = 0
+    cfg = ctx['cfg']
+    if cfg is None:
+        return
+    model, data, rq, rbid = ctx['model'], ctx['data'], ctx['rq'], ctx['rbid']
+    x, y = float(data.qpos[rq]), float(data.qpos[rq + 1])
+    qw, qx, qy, qz = data.qpos[rq + 3 : rq + 7]
+    yaw = math.atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
+    cy, syaw = math.cos(yaw), math.sin(yaw)
+    geomgroup = np.array([1, 0, 0, 0, 0, 0], dtype=np.uint8)
+    geomid = np.zeros(1, dtype=np.int32)
+    rmax = cfg.DISTANCE_SENSOR_MAXIMUM_RANGE_METERS
+
+    # Draw the 8 primary VL53L0X laser rays (red when < 0.16 m hit, yellow < 0.30 m, green open)
+    show_names = ('ds_f0', 'ds_cl', 'ds_cr', 'ds_left_front', 'ds_right_front', 'ds_l', 'ds_r', 'ds_rear')
+    for nm in show_names:
+        if nm not in cfg.DISTANCE_SENSOR_MOUNTING_POSES or scn.ngeom >= scn.maxgeom:
+            continue
+        sx, sy, sang = cfg.DISTANCE_SENSOR_MOUNTING_POSES[nm]
+        px = x + sx * cy - sy * syaw
+        py = y + sx * syaw + sy * cy
+        ang = yaw + sang
+        p0 = np.array([px, py, 0.045], dtype=np.float64)
+        vec = np.array([math.cos(ang), math.sin(ang), 0.0], dtype=np.float64)
+        d = mujoco.mj_ray(model, data, p0, vec, geomgroup, 1, rbid, geomid)
+        dist = rmax if (d < 0 or d > rmax) else float(d)
+        p1 = p0 + vec * dist
+        rgba = np.array([1.0, 0.15, 0.15, 0.9] if dist < 0.16 else [1.0, 0.85, 0.1, 0.8] if dist < 0.30 else [0.15, 0.95, 0.35, 0.55], dtype=np.float32)
+        g = scn.geoms[scn.ngeom]
+        mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.eye(3).flatten(), rgba)
+        mujoco.mjv_connector(g, mujoco.mjtGeom.mjGEOM_CAPSULE, 0.0018, p0, p1)
+        scn.ngeom += 1
+
+    # Draw the downward camera-to-floor ray (cyan!)
+    if scn.ngeom < scn.maxgeom:
+        lead = cfg.CAMERA_FORWARD_OFFSET_METERS
+        c0 = np.array([x + 0.040 * cy, y + 0.040 * syaw, 0.140], dtype=np.float64)
+        c1 = np.array([x + lead * cy, y + lead * syaw, 0.003], dtype=np.float64)
+        g = scn.geoms[scn.ngeom]
+        mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.eye(3).flatten(),
+                            np.array([0.1, 0.85, 1.0, 0.7], dtype=np.float32))
+        mujoco.mjv_connector(g, mujoco.mjtGeom.mjGEOM_CAPSULE, 0.0015, c0, c1)
+        scn.ngeom += 1
+
+
+def make_mujoco_robot_class(ctx: dict):
+    class MuJoCoWebotsRobot:
+        def __init__(self):
+            self._ctx = ctx
+            self._t_sim = 0.0
+            self._last_wall = time.perf_counter()
+            self._devices = {
+                'left_wheel_motor':  _MuJoCoMotor(0, ctx),
+                'right_wheel_motor': _MuJoCoMotor(1, ctx),
+                'left_wheel_sensor':  _MuJoCoEncoder(ctx['l_qpos'], ctx['data']),
+                'right_wheel_sensor': _MuJoCoEncoder(ctx['r_qpos'], ctx['data']),
+                'imu':       _MuJoCoIMU(ctx['rq'], ctx['data']),
+                'floor_cam': _MuJoCoFloorCamera(ctx),
+                'led_blue':  _MuJoCoLED('BLUE'),
+                'led_green': _MuJoCoLED('GREEN'),
+            }
+
+        def getBasicTimeStep(self):
+            return BASIC_STEP_MS
+
+        def getDevice(self, name: str):
+            if name in self._devices:
+                return self._devices[name]
+            if name in self._ctx['cfg'].DISTANCE_SENSOR_MOUNTING_POSES:
+                dev = _MuJoCoDistanceSensor(name, self._ctx)
+                self._devices[name] = dev
+                return dev
+            return None
+
+        def step(self, ms: int) -> int:
+            viewer = self._ctx['viewer']
+            if viewer is not None and not viewer.is_running():
+                return -1
+            max_s = self._ctx['max_sim_seconds']
+            if max_s is not None and self._t_sim >= max_s:
+                return -1
+
+            model, data = self._ctx['model'], self._ctx['data']
+            dt = model.opt.timestep
+            n_sub = max(1, int(round((ms / 1000.0) / dt)))
+            l_dof, r_dof = self._ctx['l_dof'], self._ctx['r_dof']
+            wl_cmd, wr_cmd = self._ctx['w_cmd']
+            w_int = self._ctx['w_int']
+            # Stable GA12-N20 PI velocity controller (with reflected gearbox armature=5e-4 -> kp*dt/I = 0.024 << 1!)
+            kp, ki, tau_max = 0.012, 0.06, 0.12
+
+            for _ in range(n_sub):
+                el = wl_cmd - data.qvel[l_dof]
+                er = wr_cmd - data.qvel[r_dof]
+                w_int[0] = float(np.clip(w_int[0] + el * dt, -1.5, 1.5))
+                w_int[1] = float(np.clip(w_int[1] + er * dt, -1.5, 1.5))
+                if abs(wl_cmd) < 1e-4: w_int[0] = 0.0
+                if abs(wr_cmd) < 1e-4: w_int[1] = 0.0
+                data.ctrl[0] = float(np.clip(kp * el + ki * w_int[0], -tau_max, tau_max))
+                data.ctrl[1] = float(np.clip(kp * er + ki * w_int[1], -tau_max, tau_max))
+                mujoco.mj_step(model, data)
+
+            self._t_sim += ms / 1000.0
+            if viewer is not None:
+                draw_sensor_rays(viewer, self._ctx)
+                viewer.sync()
+                target_dt = (ms / 1000.0) / self._ctx['speed']
+                rem = target_dt - (time.perf_counter() - self._last_wall)
+                if rem > 0:
+                    time.sleep(rem)
+                self._last_wall = time.perf_counter()
+            return 0
+
+    return MuJoCoWebotsRobot
+
+
+def calibrate_for_mars_rover(cfg):
+    """Adapt PeraBots_UC RobotConfiguration dimensions to our real Option 2: Mars Rover (153 mm wide)."""
+    cfg.WHEEL_RADIUS_METERS                    = 0.0219
+    cfg.WHEEL_TRACK_WIDTH_METERS               = 0.139
+    cfg.AXLE_FORWARD_OFFSET_METERS             = 0.008
+    cfg.MAXIMUM_WHEEL_SPEED_RADIANS_PER_SECOND = 11.0     # ~0.24 m/s
+    cfg.MAXIMUM_SPEED_METERS_PER_SECOND        = 0.22
+    cfg.MAZE_CRUISE_SPEED_METERS_PER_SECOND    = 0.21
+    cfg.ARC_SPEED_METERS_PER_SECOND            = 0.14     # safe inside 238 mm maze cells with 153 mm track!
+    cfg.ARC_CORNERS_ENABLED                    = 0        # crisp in-place 90 deg pivots for our 153 mm wide Mars Rover!
+    cfg.PIVOT_MAXIMUM_TURN_RATE_RADIANS_PER_SECOND = 4.0
+    cfg.PIVOT_PROPORTIONAL_GAIN                = 12.0
+    cfg.PRINT_PROGRESS                         = True
+
+    # Real Mars Rover perimeter sensor mounting poses (+x forward, +y left, rad)
+    cfg.DISTANCE_SENSOR_MOUNTING_POSES = {
+        "ds_f0":          ( 0.045,  0.000,     0.0),
+        "ds_fl15":        ( 0.044,  0.015,  0.2618),
+        "ds_fl30":        ( 0.042,  0.030,  0.5236),
+        "ds_fr15":        ( 0.044, -0.015, -0.2618),
+        "ds_fr30":        ( 0.042, -0.030, -0.5236),
+        "ds_cl":          ( 0.039,  0.044,  0.7854),
+        "ds_cr":          ( 0.039, -0.044, -0.7854),
+        "ds_l":           ( 0.000,  0.058,  1.5708),
+        "ds_r":           ( 0.000, -0.058, -1.5708),
+        "ds_rear":        (-0.062,  0.000,  3.1416),
+        "ds_rear_left":   (-0.055,  0.048,  2.3562),
+        "ds_rear_right":  (-0.055, -0.048, -2.3562),
+        "ds_left_front":  ( 0.030,  0.053,  1.1781),
+        "ds_right_front": ( 0.030, -0.053, -1.1781),
+        "ds_left_rear":   (-0.030,  0.058,  1.9635),
+        "ds_right_rear":  (-0.030, -0.058, -1.9635),
+    }
+    # Centered against 238 mm clear maze walls (0.119 m half-cell):
+    cfg.SIDE_SENSOR_READING_WHEN_CENTERED_AGAINST_WALL_METERS   = 0.119 - 0.058   # 0.061 m
+    cfg.FRONT_SENSOR_READING_WHEN_CELL_CENTER_FACES_WALL_METERS = 0.119 - 0.045   # 0.074 m
+    cfg.WALL_DETECTION_THRESHOLD_METERS                         = 0.145
+    # Inflation & stop distances sized for our real Option 2 Mars Rover (150 mm collider width, keeps 220 mm Section 1 gaps open to A*!)
+    cfg.NORMAL_INFLATION_RADIUS_METERS  = 0.090
+    cfg.TIGHT_INFLATION_RADIUS_METERS   = 0.076
+    cfg.CLEARANCE_PENALTY_RADIUS_METERS = 0.145
+    cfg.STOP_DISTANCE_METERS            = 0.075
+    cfg.STALL_CONTACT_DISTANCE_METERS   = 0.055
+
+
+def set_robot_pose(model, data, rq: int, x: float, y: float, heading_deg: float):
+    mujoco.mj_resetData(model, data)
+    q = data.qpos
+    q[rq + 0], q[rq + 1], q[rq + 2] = x, y, 0.002
+    a = math.radians(heading_deg) * 0.5
+    q[rq + 3], q[rq + 4], q[rq + 5], q[rq + 6] = math.cos(a), 0.0, 0.0, math.sin(a)
+    mujoco.mj_forward(model, data)
+
+
+# ------------------------------------------------------------------ trained-controller replays (sim/train)
+ROOT = HERE.parent.parent
+TASKS = {'drive': 0, 'curve': 1, 'grid': 2, 'turn': 3}
+
+
+def record_demo(name, task, seed, naive=False):
+    """Run the controller once in MuJoCo physics (sim/bin/motion_bench) and save the motion."""
+    params = ROOT / 'sim' / 'train' / 'out' / 'opt2' / f'{name}_params.txt'   # Option 2: the robot shown here
+    if not params.exists():
+        raise SystemExit(f'{params} not found: train first (uv run --with cma --with numpy python sim/train/tune.py opt2 {name})')
+    out = ROOT / 'sim' / 'train' / 'out' / 'opt2' / f'demo_{name}_{task}_{seed}.json'
+    env = dict(os.environ, **({'MB_NAIVE': '1'} if naive else {}))   # turn task: plain spin instead of plan_spin
+    if naive:
+        out = out.with_name(out.stem + '_naive.json')
+    subprocess.run([str(ROOT / 'sim' / 'bin' / 'motion_bench'), 'record', str(params), str(TASKS[task]), str(seed), str(out)],
+                   cwd=ROOT, check=True, env=env)
+    return out
+
+
+def test_floor_model(track, line_w, walls=()):
+    """The visual robot on a plain test floor (arena removed) with the scenario's line taped down."""
+    keep = []
+    in_piece = False
+    for line in XML_PATH.read_text(encoding='utf-8').splitlines():
+        t = line.strip()
+        if 'class="arena"' in t and t.startswith('<geom'):
+            continue                                   # arena floors, walls, obstacles
+        if t.startswith('<body name="board_') or t.startswith('<body name="piece_'):
+            continue                                   # loose pieces (one-line bodies)
+        keep.append(line)
+        if t == '<asset>':
+            keep.append('    <texture name="tf" type="2d" builtin="checker" rgb1="0.96 0.96 0.96" rgb2="0.89 0.89 0.91" '
+                        'width="512" height="512"/>')
+            keep.append('    <material name="tf" texture="tf" texrepeat="20 20"/>')
+        if t.startswith('<light'):
+            keep.append('    <geom name="test_floor" type="plane" size="30 30 0.1" material="tf" group="0"/>')
+            for (x, y, z, hx, hy, hz) in walls:              # maze test cell (white walls, like the arena)
+                keep.append(f'    <geom type="box" size="{hx} {hy} {hz}" pos="{x} {y} {z}" rgba="0.97 0.97 0.97 1" group="0"/>')
+            for i in range(len(track) - 1):
+                (x0, y0), (x1, y1) = track[i], track[i + 1]
+                L = math.hypot(x1 - x0, y1 - y0)
+                if L < 1e-6:
+                    continue
+                keep.append(f'    <geom type="box" size="{L / 2 + 0.0012:.5f} {line_w / 2:.5f} 0.0003" '
+                            f'pos="{(x0 + x1) / 2:.5f} {(y0 + y1) / 2:.5f} 0.0003" '
+                            f'euler="0 0 {math.degrees(math.atan2(y1 - y0, x1 - x0)):.3f}" '
+                            f'rgba="0.03 0.03 0.03 1" contype="0" conaffinity="0" group="0"/>')
+    tmp = HERE / '_replay_tmp.xml'                     # same folder: mesh paths stay valid
+    tmp.write_text('\n'.join(keep), encoding='utf-8')
+    try:
+        return mujoco.MjModel.from_xml_path(str(tmp))
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def describe(rec):
+    r, w = rec['result'], rec['world']
+    task = {v: k for k, v in TASKS.items()}[rec['kind']]
+    if task == 'turn':
+        what = f'maze turn {rec["turn_deg"]:+.0f} deg' + (' (dead end: reverse out first)' if abs(rec['turn_deg']) > 100 else '')
+        res = f'touched a wall in {rec["hits"]} control steps, heading error {r["head_err_deg"]:.1f} deg'
+    elif task == 'drive':
+        m = rec['moves']
+        what = f'move {m[0]:.0f} mm, turn {m[1]:.0f} deg, move {m[2]:.0f} mm, turn {m[3]:.0f} deg'
+        res = f'ended {r["pos_err_mm"]:.1f} mm / {r["head_err_deg"]:.1f} deg from target'
+    else:
+        what = f'{task} line, {rec["line_w"] * 1000:.0f} mm wide'
+        res = f'RMS {r["rms_mm"]:.2f} mm off the line, worst {r["max_off_mm"]:.1f} mm'
+    world = ('carrying a 40 g block, ' if rec.get('carry') else '') + (f'payload x{w["mass_k"]:.2f}, CoG {w["cog_dx_mm"]:+.1f} mm, grip {w["grip"]:.2f}, '
+             f'motors L{w["motor_l"]:.2f} R{w["motor_r"]:.2f}, battery {w["battery"]:.2f}')
+    status = 'FINISHED' if r['finished'] else ('TIPPED' if r['tipped'] else 'did not finish')
+    return what, f'{status} in {r["time_s"]:.1f} s, {res}, max pitch {r["max_pitch_deg"]:.1f} deg', world
+
+
+def replay(path, video=None):
+    rec = json.loads(Path(path).read_text())
+    model = test_floor_model(rec['track'], rec.get('line_w', 0.02), rec.get('walls', []))
+    data = mujoco.MjData(model)
+    rq = int(model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, 'robot_free')])
+    wq = [int(model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, n)]) for n in ('wheel_left', 'wheel_right')]
+    robot_bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, 'robot')
+    frames = rec['frames']
+    what, result, world = describe(rec)
+    print(f'{Path(path).name}: {what}\n  {result}\n  world: {world}')
+
+    def pose(f):
+        data.qpos[rq:rq + 7] = f[1:8]
+        data.qpos[wq[0]], data.qpos[wq[1]] = f[8], f[9]
+        mujoco.mj_forward(model, data)
+
+    def trail(scn, upto):   # append the path the robot really drove so far (orange) to a scene
+        pts = [f[1:3] for f in frames[:upto + 1:4]]
+        for a, b in zip(pts, pts[1:]):
+            if scn.ngeom >= scn.maxgeom:
+                break
+            g = scn.geoms[scn.ngeom]
+            mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.zeros(9),
+                                np.array([1.0, 0.45, 0.0, 0.9], dtype=np.float32))
+            mujoco.mjv_connector(g, mujoco.mjtGeom.mjGEOM_CAPSULE, 0.002,
+                                 np.array([a[0], a[1], 0.001]), np.array([b[0], b[1], 0.001]))
+            scn.ngeom += 1
+
+    if video:
+        renderer = mujoco.Renderer(model, 480, 640)
+        cam = mujoco.MjvCamera()
+        cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+        cam.trackbodyid = robot_bid
+        cam.distance, cam.elevation, cam.azimuth = 0.9, -40.0, 135.0
+        ff = subprocess.Popen(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', '640x480',
+                               '-r', '60', '-i', '-', '-pix_fmt', 'yuv420p', '-vcodec', 'libx264', str(video)],
+                              stdin=subprocess.PIPE)
+        for i, f in enumerate(frames):
+            pose(f)
+            renderer.update_scene(data, camera=cam)
+            trail(renderer.scene, i)
+            ff.stdin.write(renderer.render().tobytes())
+        ff.stdin.close()
+        ff.wait()
+        print(f'wrote {video} ({len(frames) / 60:.1f} s)')
+        return
+
+    print('Controls: Left-drag = orbit, Right-drag = pan, Scroll = zoom. Plays in real time and loops.')
+    with mujoco.viewer.launch_passive(model, data) as viewer:
+        viewer.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+        viewer.cam.trackbodyid = robot_bid
+        viewer.cam.distance, viewer.cam.elevation, viewer.cam.azimuth = 0.9, -40.0, 135.0
+        while viewer.is_running():
+            t0 = time.perf_counter()
+            for i, f in enumerate(frames):
+                if not viewer.is_running():
+                    break
+                pose(f)
+                with viewer.lock():
+                    viewer.user_scn.ngeom = 0
+                    trail(viewer.user_scn, i)
+                viewer.sync()
+                rem = f[0] - frames[0][0] - (time.perf_counter() - t0)
+                if rem > 0:
+                    time.sleep(rem)
+            time.sleep(1.5)
+
+
+def main():
+    scenes = json.loads(SCENES_PATH.read_text(encoding='utf-8'))
+    ap = argparse.ArgumentParser(description='Run real PeraBots_UC submission algorithms in 3D MuJoCo physics!')
+    ap.add_argument('--scene', default='start', choices=list(scenes.keys()),
+                    help='Starting scene: start (Trial 1 -> Trial 2), maze (Trial 2), line, piece')
+    ap.add_argument('--speed', type=float, default=1.5, help='Playback speed multiplier (default 1.5x)')
+    ap.add_argument('--headless-seconds', type=float, default=None,
+                    help='Run headlessly for N simulated seconds to verify algorithm completion')
+    ap.add_argument('--demo', metavar='NAME', help='record and replay a trained controller: hand_pid, hand_lqr, pid, lqr')
+    ap.add_argument('--task', default='grid', choices=list(TASKS), help='--demo task (default grid)')
+    ap.add_argument('--seed', type=int, default=1, help='--demo scenario number (each one is a different random world)')
+    ap.add_argument('--replay', metavar='JSON', help='replay a run recorded by sim/bin/motion_bench record')
+    ap.add_argument('--naive', action='store_true', help='--task turn: spin where it stands (old way) instead of the safe turn')
+    ap.add_argument('--video', metavar='MP4', help='with --demo/--replay: render to an MP4 instead of a window')
+    args = ap.parse_args()
+    if args.demo or args.replay:
+        replay(record_demo(args.demo, args.task, args.seed, args.naive) if args.demo else args.replay, args.video)
+        return
+
+    if not SUBMISSION_CTRL.exists():
+        raise FileNotFoundError(f'Missing PeraBots_UC submission controller: {SUBMISSION_CTRL}')
+
+    model = mujoco.MjModel.from_xml_path(str(XML_PATH))
+    model.opt.timestep = 0.001  # 1 kHz implicitfast physics -> smooth 60 FPS real-time 3D preview!
+    data = mujoco.MjData(model)
+    rbid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, 'robot')
+    rq = int(model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, 'robot_free')])
+    l_jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, 'wheel_left')
+    r_jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, 'wheel_right')
+    # Realistic GA12-N20 1:50 gearbox reflected armature so wheel velocity control is 100% chatter-free!
+    model.dof_armature[int(model.jnt_dofadr[l_jid])] = 5e-4
+    model.dof_armature[int(model.jnt_dofadr[r_jid])] = 5e-4
+    if args.scene == 'maze':
+        # Spawn at the Red B maze entrance corridor facing +y (90 deg) so detect_start_mode() enters Trial 2 MAZE cleanly!
+        sc = {'label': 'Trial 2: maze entrance corridor (Red B -> 9x4 Labyrinth)', 'x': 0.220, 'y': 1.275, 'heading': 90.0}
+    else:
+        sc = scenes[args.scene]
+    set_robot_pose(model, data, rq, sc['x'], sc['y'], sc['heading'])
+
+    ctx = dict(
+        model=model, data=data, rbid=rbid, rq=rq,
+        l_qpos=int(model.jnt_qposadr[l_jid]), r_qpos=int(model.jnt_qposadr[r_jid]),
+        l_dof=int(model.jnt_dofadr[l_jid]),   r_dof=int(model.jnt_dofadr[r_jid]),
+        w_cmd=[0.0, 0.0], w_int=[0.0, 0.0], viewer=None, cfg=None, speed=args.speed,
+        max_sim_seconds=args.headless_seconds,
+    )
+
+    # Inject virtual `controller` module so PeraBots_UC/main_controller.py runs unmodified!
+    ctrl_mod = types.ModuleType('controller')
+    ctrl_mod.Robot = make_mujoco_robot_class(ctx)
+    sys.modules['controller'] = ctrl_mod
+
+    spec = importlib.util.spec_from_file_location('perabots_uc_main', str(SUBMISSION_CTRL))
+    mc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mc)
+    mc.ENABLE_RUN_MONITOR = False
+    calibrate_for_mars_rover(mc.RobotConfiguration)
+    ctx['cfg'] = mc.RobotConfiguration
+
+    print(f'=== Running REAL PeraBots_UC submission algorithms in MuJoCo 3D ===')
+    print(f'  Scene: {args.scene} ({sc["label"]}) | Speed: {args.speed}x')
+
+    if args.headless_seconds is not None:
+        mc.main()
+        print(f'Headless run finished at t={args.headless_seconds:.1f}s -> pose=({data.qpos[rq]:.3f}, {data.qpos[rq+1]:.3f})')
+        return
+
+    with mujoco.viewer.launch_passive(model, data) as viewer:
+        ctx['viewer'] = viewer
+        viewer.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+        viewer.cam.trackbodyid = rbid
+        viewer.cam.distance = 1.25
+        viewer.cam.elevation = -42.0
+        viewer.cam.azimuth = 135.0
+        mc.main()
+
+
+if __name__ == '__main__':
+    main()

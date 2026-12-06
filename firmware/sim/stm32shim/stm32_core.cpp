@@ -64,6 +64,7 @@ extern "C" volatile uint8_t g_oled_page, g_oled_on, g_oled_menu, g_joy_keys, g_r
 extern "C" volatile int16_t g_mot_base;
 extern "C" volatile uint32_t g_vision_rx_count;
 extern "C" volatile uint8_t  g_tof_mask;
+extern "C" volatile uint8_t  g_mot_cmd;
 extern "C" volatile uint16_t g_tof_mm[8];
 extern "C" volatile uint8_t  g_sd_state;
 extern "C" volatile uint32_t g_sd_file, g_sd_bytes, g_sd_errors, g_sd_dropped, g_sd_max_write_us;
@@ -922,6 +923,7 @@ void handle_ctrl(const std::string &c) {
     else if (std::sscanf(c.c_str(), "gyro_dead %d", &v) == 1) mpu.dead = v;
     else if (std::sscanf(c.c_str(), "k2 %d", &v) == 1) F.k2 = v;
     else if (std::sscanf(c.c_str(), "joy %d", &v) == 1) F.joy = v;
+    else if (c.rfind("mot ", 0) == 0 && c.size() >= 5) g_mot_cmd = static_cast<uint8_t>(c[4]);   // as Studio: 'T' 'F' 'R' 'w' 'x' ...
     else if (std::sscanf(c.c_str(), "oled_dead %d", &v) == 1) {        // Unplug: panel loses power + config
         oled.dead = v;
         if (v) { oled.on = false; oled.pump = false; oled.dirty = true; std::memset(oled.ram, 0, sizeof(oled.ram)); }

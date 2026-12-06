@@ -184,7 +184,10 @@ inline void tick_1khz() {
         set_targets_for_mode('x');
         failsafe = failsafe + 1U;
     }
-    const int nl = slew(applied_l, target_l), nr = slew(applied_r, target_r);
+    // Raw mode ('r') = the motion controller (control/motion_ctrl.hpp) drives: it plans its own acceleration
+    // (tuned in MuJoCo), so the extra slew here would only add lag it was not tuned for.
+    const bool raw = (mode == 'r');
+    const int nl = raw ? target_l : slew(applied_l, target_l), nr = raw ? target_r : slew(applied_r, target_r);
     if (nl != applied_l) { applied_l = nl; apply(true, nl); }
     if (nr != applied_r) { applied_r = nr; apply(false, nr); }
 }

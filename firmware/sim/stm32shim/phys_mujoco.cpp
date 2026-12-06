@@ -207,7 +207,7 @@ double wheel_omega(int w) { return on ? d->qvel[dadr[w]] : 0.0; }
 double yaw_rate_dps() {
     if (!on) return 0;
     mjtNum v[6];
-    mj_objectVelocity(m, d, mjOBJ_BODY, robot_body, v, 1);   // local frame: v[2] = rate about the robot's z
+    mj_objectVelocity(m, d, mjOBJ_XBODY, robot_body, v, 1);   // body frame (mjOBJ_BODY = inertia frame, tilted 45 deg): v[2] = yaw rate
     return v[2] * 180.0 / kPi;
 }
 

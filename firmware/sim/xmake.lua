@@ -35,7 +35,7 @@ target("stm32_sim")
               "../stm32h7/app/app_main.cpp",
               "../stm32h7/app/drivers/*.cppm",
               "../stm32h7/app/third_party/fatfs/ff.c")
-    add_includedirs("stm32shim", "../stm32h7/app", "../stm32h7/app/drivers", "../stm32h7/app/third_party/fatfs")
+    add_includedirs("stm32shim", "../stm32h7/app", "../stm32h7/app/drivers", "../stm32h7/app/control", "../stm32h7/app/third_party/fatfs")
     add_cxflags("-Wno-unused-parameter", "-Wno-deprecated-volatile", "-Wno-unused-function")
     -- MuJoCo physics (SIM_PHYS=1): linked in when the framework is installed (brew install --cask mujoco)
     add_files("stm32shim/phys_mujoco.cpp")
@@ -71,3 +71,17 @@ target("sd_tool")
     add_defines("PB_SIM")
     add_files("stm32shim/sd_tool.cpp", "../stm32h7/app/third_party/fatfs/ff.c")
     add_includedirs("../stm32h7/app/third_party/fatfs")
+
+-- Motion-control trainer: the firmware's controller (stm32h7/app/control/motion_ctrl.hpp) on 1000s of
+-- randomised MuJoCo scenarios. Driven by sim/train/tune.py; records runs for preview_3d.py --replay
+target("motion_bench")
+    set_kind("binary")
+    set_languages("c++20")
+    add_files("train/motion_bench.cpp")
+    add_includedirs("../stm32h7/app/control")
+    on_load(function (target)
+        local fw = "/Applications/MuJoCo.app/Contents/Frameworks"
+        local libs = os.files(fw .. "/mujoco.framework/Versions/A/libmujoco.*.dylib")
+        target:add("cxflags", "-F" .. fw, {force = true})
+        if #libs > 0 then target:add("ldflags", libs[1], "-Wl,-rpath," .. fw, {force = true}) end
+    end)

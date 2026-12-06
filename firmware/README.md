@@ -164,6 +164,39 @@ models, encoders count 1400 per wheel turn, forward positive, right motor 4 % we
 driving matches the simple model to within 1 % (speed, ticks, 80 ms response, distance); turns differ a few % because
 physics includes real tyre and inertia effects.
 
+**Teaching the robot to drive (motion tuning).** The robot's driving brain is one file,
+`stm32h7/app/control/motion_ctrl.hpp`, used by both the firmware and the trainer. It has two versions you can switch
+between: **PID** (simple: push harder the further off you are, plus a motor model that predicts the power needed) and
+**LQR** (maths picks the best push from a model of the robot; for the line it also has a Kalman filter that guesses how
+sharply the line curves). Nobody tunes the numbers by hand. The computer tries thousands of variations on randomised
+worlds (heavier robot, slippery floor, weak motor, flat battery, noisy sensors, ...) and keeps what works everywhere.
+
+| I want to... | Command |
+|---|---|
+| Build the trainer | `xmake build -P sim motion_bench` |
+| Train the PID version (~45 min) | `uv run --with cma --with numpy python sim/train/tune.py opt2 pid` |
+| Train the LQR version (~45 min) | `uv run --with cma --with numpy python sim/train/tune.py opt2 lqr` |
+| Score everything on 1000 new scenarios, write the firmware numbers | `uv run --with cma --with numpy python sim/train/tune.py opt2 compare` (Option 1: `opt1` instead of `opt2`; both side by side: `tune.py robots`) |
+| Watch a trained run in 3D | `uv run --python 3.12 --with mujoco mjpython sim/physics/preview_3d.py --demo lqr --task grid --seed 3` |
+| Same, saved as a video | `uv run --python 3.12 --with mujoco python sim/physics/preview_3d.py --demo lqr --task curve --video demo.mp4` |
+
+`--task` is `drive` (move, turn, reverse, turn), `curve` (curvy line), `grid` (line with 90° corners, like the
+arena) or `turn` (turning in a maze cell; add `--naive` to see the old plain spin scrape a dead end's wall); every
+`--seed` is a different random world. About a third of the worlds have a 40 g block in the jaws.
+
+**On the real robot** the trained numbers are already in the firmware (`stm32h7/app/control/motion_tuned.hpp`, the
+PID set: it beat LQR and the hand-tuned sets on 1000 unseen worlds). Send these letters from Studio's console like
+`w`/`x`: **`T`** test drive (500 mm, turn left, back 300 mm, turn right), **`F`** follow the line, **`R`** safe
+180° turn; any of `w s a d x` hands back to manual. While it runs, every 10 ms goes to the SD card as `#MOT` lines
+(duties, encoder ticks, gyro, speeds, line offset, heading): that is what calibrating the simulator to the real
+robot uses. Try it in the simulator first: the real firmware on MuJoCo physics answers the same letters.
+
+Why the maze turn is special: the jaws reach 135 mm ahead of the wheels, so a spin sweeps a 257 mm circle, wider
+than a maze cell (238 mm). 90° turns are still fine (the jaws only sweep towards the open exit), but a 180° turn in a
+dead end would scrape the side wall. So the robot reverses out, keeping centred between the walls with its side ToF,
+until the jaws are past the wall ends, then turns (`plan_spin` in `motion_ctrl.hpp`). Results land in `sim/train/out/` and the tuned numbers go into
+`stm32h7/app/control/motion_tuned.hpp` for the firmware.
+
 Sensor order the physics assumes (wire the robot the same way): ToF1 front, ToF2 front-left 45°, ToF3 front-right 45°,
 ToF4 left 70°, ToF5 right 70°, ToF6 left, ToF7 right, ToF8 back. Line sensor D1 is on the robot's **left**, D8 on its right.
 
