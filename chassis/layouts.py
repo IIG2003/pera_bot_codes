@@ -97,6 +97,25 @@ def tb6612_model():        # TB6612FNG breakout, 20.3 x 20.3 mm, pins up
                   [(1.27, 1.27, 8, 'x'), (1.27, 19.03, 8, 'x')])
 
 
+def xl4015_model():        # Tronic.lk MD0788: XL4015 5A CC/CV buck, 52 x 26.5 x 14 mm, 4 x M3 corner holes
+    """XL4015 CC/CV step-down (servo 5 V). IN pads left, OUT pads right, CV + CC trimmers (3296) by the output.
+    Mounted on 4 printed bosses (XL_BOSS_H) with M3 self-tapping screws through its corner holes."""
+    L, W, t = 52.0, 26.5, 1.6
+    out = {'pcb_blue': box(0, L, 0, W, 0, t) - union([cyl(x, y, -1, t + 1, 1.6, 16) for x, y in XL_HOLES])}
+    out['elcap'] = union([cyl(9.0, 13.25, t, t + 11.0, 3.2, 24), cyl(43.5, 20.0, t, t + 11.0, 3.2, 24)])   # in / out caps
+    out['chips'] = union([box(15.5, 28.0, 7.0, 19.5, t, t + 7.0),         # power inductor
+                          box(29.0, 39.0, 3.0, 12.0, t, t + 4.5),         # XL4015 (TO-263)
+                          box(29.5, 35.0, 14.5, 18.5, t, t + 2.3)])       # Schottky diode
+    out['pot_blue'] = union([box(x, x + 4.8, 6.0, 15.5, t, t + 10.0) for x in (39.5, 44.8)])  # CV / CC trimmers (3296)
+    out['pad'] = union([box(6.0, 9.5, 4.5, 8.0, t, t + 0.08), box(6.0, 9.5, 18.5, 22.0, t, t + 0.08),      # IN+ / IN-
+                        box(48.5, 51.5, 16.3, 18.3, t, t + 0.08), box(48.5, 51.5, 18.6, 20.6, t, t + 0.08)])  # OUT+ / OUT-
+    return out, (L, W)
+
+
+XL_HOLES = [(2.8, 2.8), (49.2, 2.8), (2.8, 23.7), (49.2, 23.7)]   # measure yours: corner holes, M3
+XL_BOSS_H = 8.0                    # printed bosses lift it over the right encoder board + its wires (up to FLOOR + 7.1)
+
+
 def pcf_model():           # PCF8574 I/O expander, 41 x 20 mm
     return module(41, 20, 'pcb_blue', [('chips', (11, 31, 6.7, 13.3, 4.5))],
                   [(1.27, 3.8, 5, 'y'), (39.7, 3.8, 5, 'y')])
@@ -207,7 +226,7 @@ COL.update({'perf_green': '#1f7a46', 'pad': '#c6cbd1', 'hole': '#121416', 'solde
             'w_gnd': '#1b1b1b', 'w_5v': '#e0262b', 'w_3v3': '#f08a00', 'w_mot': '#ff5a4a', 'w_enc': '#f07fb0',
             'w_uart': '#9b7bff', 'w_i2c4': '#38c172', 'w_i2c1': '#2fb6c9', 'w_servo': '#e3c22e', 'w_joy': '#4f8dff',
             'w_xshut': '#19a7a0', 'w_qtr': '#f0a33d', 'bms_pcb': '#1f8f3e', 'lead_black': '#1b1b1b',
-            'lead_yellow': '#f2c200', 'lead_blue': '#1f5fd6', 'lead_red': '#d62828', 'glass': '#0c0d10', 'oled_blue': '#4fb3ff', 'oled_yellow': '#ffd23f'})
+            'lead_yellow': '#f2c200', 'lead_blue': '#1f5fd6', 'lead_red': '#d62828', 'pot_blue': '#2f6fd6', 'glass': '#0c0d10', 'oled_blue': '#4fb3ff', 'oled_yellow': '#ffd23f'})
 
 
 def hole_uv(h):
@@ -387,8 +406,8 @@ LAYOUTS = {
     'C': dict(label='C: dot-board controller (recommended)',
               note='The 7 x 9 cm dot board on the deck (tools/circuit/perfboard.html, hole for hole): DevEBox STM32H743 '
                    'in two 2 x 22 sockets, every sensor / motor / UI cable on male headers round the edge. '
-                   'TB6612FNG, both MP1584 bucks and the MPU-6050 sit low in the base and plug in by cable '
-                   '(JM, JPWR, JI2C). The ESP32-CAM stays in the tilting pocket (JCAM + JCP).'),
+                   'TB6612FNG, the MP1584 (5 V logic), the XL4015 CC/CV (5 V servos) and the BMS sit in the base, the '
+                   'MPU-6050 on the deck; all plug in by cable (JM, JPWR, JI2C). The ESP32-CAM stays in the tilting pocket (JCAM + JCP).'),
     'A': dict(label='A: low centre of gravity',
               note='Battery, BMS, buck converters and motor driver inside the base. STM32H743 and IMU on the deck (no PCF8574 needed).'),
     'B': dict(label='B: everything on the deck',
@@ -409,9 +428,9 @@ ITEMS = {
         ('2x18650 battery holder', battery_model, -50, -20.5, 'floor', 0),
         ('2S BMS', bms_model, -50, 27.25, 'floor', 0),    # MD0909 2S 20A balanced; clamp feet clear holder + wall
         ('TB6612FNG motor driver', tb6612_model, 3.0, 31.5, 'floor', 0),  # clamp feet clear the BMS and the ToF braces
-        ('buck 5 V logic (MP1584)', buck_model, -46, -47, 'floor', 0),
-        ('buck 5 V servos (MP1584)', buck_model, -22, -47, 'floor', 0),
-        ('MPU-6050 IMU', mpu_model, 4.8, -48.5, 'floor', 0),             # clamp feet clear the servo buck + ToF braces
+        ('buck 5 V logic (MP1584)', buck_model, -57, -47, 'floor', 0),    # rear right corner, clamped
+        ('buck 5 V servos (XL4015 CC/CV)', xl4015_model, -32, -47.5, FLOOR + XL_BOSS_H, 0),   # MD0788 on 4 bosses
+        ('MPU-6050 IMU', mpu_model, -40, -66, 'deck', 0),                # on the deck: rotation is the same anywhere
         ('carrier PCB', carrier_model, CARRIER_X0, CARRIER_Y0, 'carrier', 0),
         # UI: joystick on the left strip next to the buttons / LEDs, OLED on the right strip; both cable to the board
         ('5-way joystick (MD1073)', joystick_model, -28.5, 48.0, DECK + UI_STANDOFF, 0),
@@ -514,6 +533,8 @@ def deck_cuts(L):
     cuts = [cyl(x, y, z0, z1, M3 / 2) for x, y in stm32_holes(L)]
     cuts += [cyl(x, y, z0, z1, (2.4 if sz == 'M2' else M3) / 2) for x, y, sz in ui_mounts(L)]
     cuts += [cyl(22.5, 69.0, z0, z1, 1.2), cyl(30.5, 69.0, z0, z1, 1.2)]      # LED legs
+    for _, _, sc in clamps(L):                               # pilot holes for clamps screwed into the deck
+        cuts += [cyl(x, y, DECK - 2.5, DECK + 1, PILOT_R[sz], 16) for x, y, _, sz, lvl in sc if lvl == 'deck']
     if L in ('A', 'C'):
         cuts.append(slot(-18, 0, 0, 0, z0, z1, 7))                       # wires up from the base
     return cuts
@@ -527,16 +548,43 @@ def base_cuts(L):
             for s in (1, -1)]
     # no battery cable-tie slots: the 2x18650 holder retains its cells (inward corner lips)
     for _, _, sc in clamps(L):                               # 2.6 mm pilot holes for the clamp screws
-        cuts += [cyl(x, y, FLOOR - 2.5, FLOOR + 1, PILOT_R[sz], 16) for x, y, _, sz in sc]
+        cuts += [cyl(x, y, FLOOR - 2.5, FLOOR + 1, PILOT_R[sz], 16) for x, y, _, sz, lvl in sc if lvl == 'floor']
+    cuts += [cyl(x, y, FLOOR - 2.0, FLOOR + XL_BOSS_H + 1, 1.3, 16) for x, y in xl_holes(L)]   # boss pilot holes
     return cuts
+
+
+def xl_holes(L):
+    """Robot xy of the XL4015 corner holes that get a boss in layout L. A hole within 6.5 mm of a motor-cradle
+    screw (countersunk in the floor) is skipped: a boss there would bury that screw. 3 screws hold the board."""
+    from make_chassis import AXLE_X, CRADLE_Y
+    yh = sum(CRADLE_Y) / 2
+    cradle = [(AXLE_X + dx, s_ * yh) for dx in (-11.2, 11.2) for s_ in (1, -1)]
+    out = []
+    for name, maker, x0, y0, z, rot in ITEMS[L]:
+        if maker is xl4015_model:
+            _, size = maker()
+            pt, _ = _transform(rot, size, x0, y0, 0)
+            for x, y in XL_HOLES:
+                px, py = pt(x, y)[:2]
+                if all(math.hypot(px - cx, py - cy) >= 6.5 for cx, cy in cradle):
+                    out.append((px, py))
+    return out
+
+
+def base_adds(L):
+    """Solids added to the printed base for layout L: the XL4015's 4 bosses (Ø6.5, XL_BOSS_H tall)."""
+    return [cyl(x, y, FLOOR - 0.5, FLOOR + XL_BOSS_H, 3.25, 24) for x, y in xl_holes(L)]
 
 
 def layout_fasteners(L, kit):
     """Add layout L's screws and standoffs to a fasteners.Kit."""
     for name, _, sc in clamps(L):
-        for x, y, zt, sz in sc:
-            ln = round(zt - FLOOR + 2.5)
-            kit.add('module clamps', f'{sz} x {ln} mm screw (self-tapping into the floor)', screw((x, y, zt), (0, 0, -1), sz, ln))
+        for x, y, zt, sz, lvl in sc:
+            ln = round(zt - _level(lvl) + 2.5)
+            kit.add('module clamps', f'{sz} x {ln} mm screw (self-tapping into the {"floor" if lvl == "floor" else "deck"})',
+                    screw((x, y, zt), (0, 0, -1), sz, ln))
+    for x, y in xl_holes(L):
+        kit.add('XL4015 mounting', 'M3 x 6 mm screw (self-tapping into the boss)', screw((x, y, FLOOR + XL_BOSS_H + 1.6), (0, 0, -1), 'M3', 6))
     holes, st, t = board_mount(L)
     zs = DECK + st
     g = 'carrier mounting' if L == 'C' else 'STM32 mounting'
@@ -596,9 +644,9 @@ def clamps(L):
     """[(name, solid in robot coords, [(x, y, z top) screw points])] for layout L's floor modules."""
     out = []
     for name, maker, x0, y0, z, rot in ITEMS[L]:
-        if maker in CLAMP_SPEC and z == 'floor':
+        if maker in CLAMP_SPEC and (z == 'floor' or (z == 'deck' and L == 'C')):   # deck clamps: layout C only
             _, size = maker()
             pt, man = _transform(rot, size, x0, y0, _level(z))
             m, sc = clamp_local(maker)
-            out.append((f'{name} clamp', man(m), [(*pt(x, y, zt), CLAMP_SPEC[maker]['screw']) for x, y, zt in sc]))
+            out.append((f'{name} clamp', man(m), [(*pt(x, y, zt), CLAMP_SPEC[maker]['screw'], z) for x, y, zt in sc]))
     return out

@@ -308,6 +308,8 @@ def make_base(layout='A'):
     # rear wall: power switch (6.5 mm toggle) and DC charge jack (8 mm)
     cuts.append(cyl_axis([BX_R - 1, -14, 52], [1, 0, 0], 3.25, 4))
     cuts.append(cyl_axis([BX_R - 1, 14, 52], [1, 0, 0], 4.0, 4))
+    from layouts import base_adds
+    solid += base_adds(layout)
     cuts += base_cuts(layout)
     return union(solid) - union(cuts)
 

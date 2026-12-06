@@ -217,8 +217,11 @@ def make_base_opt(layout='A'):
         keep.append(box(-11.0, 3.0, y0s, y1s, z0 - 1, z1 + 1))
     # 5b. Solid floor round every module-clamp screw (self-tapping into a pilot hole needs material)
     for _, _, sc in lay.clamps(layout):
-        for x, y, _, _ in sc:
-            keep.append(box(x - 4.5, x + 4.5, y - 4.5, y + 4.5, z0 - 1, z1 + 1))
+        for x, y, _, _, lvl in sc:
+            if lvl == 'floor':
+                keep.append(box(x - 4.5, x + 4.5, y - 4.5, y + 4.5, z0 - 1, z1 + 1))
+    for x, y in lay.xl_holes(layout):                  # XL4015 bosses stand on solid floor
+        keep.append(box(x - 5.0, x + 5.0, y - 5.0, y + 5.0, z0 - 1, z1 + 1))
     # 6. Floor electronics & battery rails (layouts A and C)
     if layout in ('A', 'C'):                 # layouts with electronics on the floor
         for name, maker, x0m, y0m, zm, rot in lay.ITEMS[layout]:

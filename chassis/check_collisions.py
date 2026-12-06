@@ -64,6 +64,10 @@ def is_expected_fastener_mate(fastener_name: str, part_name: str) -> bool:
     # printed module clamps: screws cut their own thread in the floor's pilot hole
     if fastener_name.startswith('fastener [module clamps]:') and 'self-tapping into the floor' in fastener_name and part_name == 'base':
         return True
+    if fastener_name.startswith('fastener [module clamps]:') and 'self-tapping into the deck' in fastener_name and part_name == 'electronics deck':
+        return True
+    if fastener_name.startswith('fastener [XL4015 mounting]:') and 'self-tapping into the boss' in fastener_name and part_name == 'base':
+        return True
     if fastener_name == 'fastener [camera]: M2 x 8 mm self-tapping screw (servo bag)' and part_name == 'camera pocket':
         return True
     if fastener_name == 'fastener [camera]: M2 x 6 mm self-tapping screw (servo bag / horn)' and part_name in (
