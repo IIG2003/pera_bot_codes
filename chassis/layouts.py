@@ -106,8 +106,37 @@ def mpu_model():           # MPU-6050 GY-521, 21 x 16 mm
     return module(21, 16, 'pcb_blue', [('chips', (8.5, 12.5, 7, 11, 1.0))], [(1.6, 1.27, 8, 'x')])
 
 
-def bms_model():           # 2S BMS
-    return module(40, 16, 'pcb_green', [('chips', (5, 11, 5, 11, 1.2)), ('chips', (16, 34, 4, 12, 1.0))])
+def bms_model():           # Tronic.lk MD0909: Li-ion 2S 20A BMS with balanced charging (green, ~48 x 20 mm)
+    """MD0909 2S 20A balanced BMS, laid out from the seller photo. No header pins: wires solder to its pads.
+    Pads: 8.4V = B+ (top left), 0V = B- (bottom left), 4.2V = BM (right edge), P- / P+ (charge / discharge, right).
+    Leads: B+ red and B- black leave the left end towards the cells; BM yellow, P- blue and P+ red leave the
+    bottom edge (towards the power switch / bucks), away from the TB6612."""
+    L, W, t = BMS_SIZE
+    out = {'bms_pcb': box(0, L, 0, W, 0, t)}
+    chips = [box(x, x + 9.0, y, y + 7.0, t, t + 2.3) for x in (9.5, 19.5) for y in (2.0, 10.5)]   # 4 x DPAK MOSFET
+    chips += [box(31.0, 35.0, 6.0, 12.0, t, t + 1.0)]                                          # protection IC + parts
+    chips += [box(x, x + 6.3, 15.8, 18.6, t, t + 0.6) for x in (6.0, 37.0)]                   # 2 x "430" balance R (2512)
+    out['chips'] = union(chips)
+    out['pad'] = union([box(x0, x1, y0, y1, t, t + 0.08) for x0, x1, y0, y1 in BMS_PADS.values()])
+    leads = {}
+    for name, (x0, x1, y0, y1) in BMS_PADS.items():
+        yc, xc = (y0 + y1) / 2, (x0 + x1) / 2
+        key = {'B+': 'lead_red', 'B-': 'lead_black', 'BM': 'lead_yellow', 'P-': 'lead_blue', 'P+': 'lead_red'}[name]
+        if name in ('B+', 'B-'):
+            m = box(-6.0, xc, yc - 0.9, yc + 0.9, t + 0.08, t + 1.9)
+        else:
+            dx = {'BM': 0.0, 'P-': 1.0, 'P+': -1.0}[name]           # P- / P+ leads side by side, P- over the P+ pad
+            m = box(xc + dx - 0.8, xc + dx + 0.8, -6.0, yc, t + 0.08 + (0.0 if name == 'BM' else 1.9),
+                    t + 1.9 + (0.0 if name == 'BM' else 1.9))
+        leads.setdefault(key, []).append(m)
+    out.update({k: union(v) for k, v in leads.items()})
+    return out, (L, W)
+
+
+BMS_SIZE = (48.0, 20.0, 1.6)
+BMS_PADS = {'B+': (0.6, 4.4, 14.6, 18.4), 'B-': (0.6, 4.4, 1.6, 5.4),          # 8.4V / 0V
+            'BM': (44.0, 47.4, 8.3, 11.7),                                       # 4.2V
+            'P-': (38.6, 42.0, 11.6, 15.0), 'P+': (38.6, 42.0, 5.0, 8.4)}         # charge / discharge (- / +)
 
 
 def button_model():
@@ -177,7 +206,8 @@ _LET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 COL.update({'perf_green': '#1f7a46', 'pad': '#c6cbd1', 'hole': '#121416', 'solder': '#d9dde2',
             'w_gnd': '#1b1b1b', 'w_5v': '#e0262b', 'w_3v3': '#f08a00', 'w_mot': '#ff5a4a', 'w_enc': '#f07fb0',
             'w_uart': '#9b7bff', 'w_i2c4': '#38c172', 'w_i2c1': '#2fb6c9', 'w_servo': '#e3c22e', 'w_joy': '#4f8dff',
-            'w_xshut': '#19a7a0', 'w_qtr': '#f0a33d', 'glass': '#0c0d10', 'oled_blue': '#4fb3ff', 'oled_yellow': '#ffd23f'})
+            'w_xshut': '#19a7a0', 'w_qtr': '#f0a33d', 'bms_pcb': '#1f8f3e', 'lead_black': '#1b1b1b',
+            'lead_yellow': '#f2c200', 'lead_blue': '#1f5fd6', 'lead_red': '#d62828', 'glass': '#0c0d10', 'oled_blue': '#4fb3ff', 'oled_yellow': '#ffd23f'})
 
 
 def hole_uv(h):
@@ -377,11 +407,11 @@ COMMON = [
 ITEMS = {
     'C': [
         ('2x18650 battery holder', battery_model, -50, -20.5, 'floor', 0),
-        ('2S BMS', bms_model, -46, 30, 'floor', 0),
-        ('TB6612FNG motor driver', tb6612_model, 4, 33, 'floor', 0),     # clear of the left encoder slot
+        ('2S BMS', bms_model, -50, 27.25, 'floor', 0),    # MD0909 2S 20A balanced; clamp feet clear holder + wall
+        ('TB6612FNG motor driver', tb6612_model, 3.0, 31.5, 'floor', 0),  # clamp feet clear the BMS and the ToF braces
         ('buck 5 V logic (MP1584)', buck_model, -46, -47, 'floor', 0),
-        ('buck 5 V servos (MP1584)', buck_model, -18, -47, 'floor', 0),
-        ('MPU-6050 IMU', mpu_model, 4, -48.5, 'floor', 0),               # clear of the right encoder slot
+        ('buck 5 V servos (MP1584)', buck_model, -22, -47, 'floor', 0),
+        ('MPU-6050 IMU', mpu_model, 4.8, -48.5, 'floor', 0),             # clamp feet clear the servo buck + ToF braces
         ('carrier PCB', carrier_model, CARRIER_X0, CARRIER_Y0, 'carrier', 0),
         # UI: joystick on the left strip next to the buttons / LEDs, OLED on the right strip; both cable to the board
         ('5-way joystick (MD1073)', joystick_model, -28.5, 48.0, DECK + UI_STANDOFF, 0),
@@ -389,8 +419,8 @@ ITEMS = {
     ] + COMMON,
     'A': [
         ('2x18650 battery holder', battery_model, -50, -20.5, 'floor', 0),
-        ('2S BMS', bms_model, -46, 30, 'floor', 0),
-        ('TB6612FNG motor driver', tb6612_model, 4, 33, 'floor', 0),
+        ('2S BMS', bms_model, -50, 27.25, 'floor', 0),    # MD0909 2S 20A balanced; clamp feet clear holder + wall
+        ('TB6612FNG motor driver', tb6612_model, 3.0, 31.5, 'floor', 0),
         ('buck 5 V logic (MP1584)', buck_model, -46, -47, 'floor', 0),
         ('buck 5 V servos (MP1584)', buck_model, -18, -47, 'floor', 0),
         ('STM32H743 board', stm32_model, -58, -34, 'stm32', 90),
@@ -438,7 +468,7 @@ def _placed(L):
 
 def layout_parts(L):
     """[(name, solid, colour)] of every module in layout L, robot coordinates."""
-    out = []
+    out = [(n, m, '#e8e2d0') for n, m, _ in clamps(L)]          # printed module clamps (natural PLA)
     for name, parts, pt, man in _placed(L):
         for k, m in parts.items():
             out.append((f'{name} ({k})', man(m), COL[k]))
@@ -496,11 +526,17 @@ def base_cuts(L):
             else box(ENC_SLOT_X[0], ENC_SLOT_X[1], -ENC_SLOT_ABS_Y[1], -ENC_SLOT_ABS_Y[0], FLOOR - 4, FLOOR + 1)
             for s in (1, -1)]
     # no battery cable-tie slots: the 2x18650 holder retains its cells (inward corner lips)
+    for _, _, sc in clamps(L):                               # 2.6 mm pilot holes for the clamp screws
+        cuts += [cyl(x, y, FLOOR - 2.5, FLOOR + 1, PILOT_R[sz], 16) for x, y, _, sz in sc]
     return cuts
 
 
 def layout_fasteners(L, kit):
     """Add layout L's screws and standoffs to a fasteners.Kit."""
+    for name, _, sc in clamps(L):
+        for x, y, zt, sz in sc:
+            ln = round(zt - FLOOR + 2.5)
+            kit.add('module clamps', f'{sz} x {ln} mm screw (self-tapping into the floor)', screw((x, y, zt), (0, 0, -1), sz, ln))
     holes, st, t = board_mount(L)
     zs = DECK + st
     g = 'carrier mounting' if L == 'C' else 'STM32 mounting'
@@ -516,3 +552,53 @@ def layout_fasteners(L, kit):
 
 
 UI_HOLES.update({oled_model: (OLED_HOLES, 'M2'), joystick_model: (JOY_HOLES, 'M3')})
+
+
+# ------------------------------------------------------------------ printed clamps for modules without mounting holes
+# A bar across the module (6 mm wide, 2 mm thick) with a foot on each side screwed into the floor (M3 self-tapping
+# into a 2.6 mm pilot hole, 2.5 mm deep) and a lip on each side that presses only on the bare PCB edge (1.5 mm).
+#   along: 'x' = the bar spans the module's length (lips on its short edges), 'y' = spans its width.
+#   at:    where the bar crosses (mm along the other axis, module frame).  h: tallest part under the bar (mm).
+CLAMP_SPEC = {
+    tb6612_model: dict(along='x', at=10.15, h=1.2, screw='M2'),   # headers on both long edges: clamp the short edges
+    buck_model:   dict(along='y', at=6.5, h=4.0, screw='M3'),     # over the chip end, lips clear of the 4 corner pads
+    bms_model:    dict(along='y', at=31.5, h=2.3, screw='M2'),    # between the MOSFETs and the P pads, clear of the resistors
+    mpu_model:    dict(along='x', at=10.0, h=1.0, screw='M2'),    # away from the 8-pin header edge
+}
+CLAMP_W, CLAMP_T, CLAMP_LIP = 6.0, 2.0, 1.5
+CLAMP_FOOT = {'M3': 6.5, 'M2': 4.5}                  # foot length along the bar: room for the screw head
+PILOT_R = {'M3': 1.3, 'M2': 0.8}                     # self-tapping pilot hole radius in the PLA floor
+PCB_T = 1.6
+
+
+def clamp_local(maker):
+    """(clamp solid, [(x, y, top z)] screw positions) in the module's own frame, z = 0 at the floor."""
+    spec = CLAMP_SPEC[maker]
+    _, (Lm, Wm) = maker()
+    zb = PCB_T + spec['h'] + 0.6                            # bar underside: 0.6 mm over the tallest part
+    zt = zb + CLAMP_T
+    foot = CLAMP_FOOT[spec['screw']]
+    span = Lm if spec['along'] == 'x' else Wm
+    a0, a1 = spec['at'] - CLAMP_W / 2, spec['at'] + CLAMP_W / 2
+    def blk(s0, s1, z0, z1):                                # s along the bar, a across it
+        return box(s0, s1, a0, a1, z0, z1) if spec['along'] == 'x' else box(a0, a1, s0, s1, z0, z1)
+    parts = [blk(-foot, span + foot, zb, zt),                              # bar
+             blk(-foot, -0.3, 0.0, zt), blk(span + 0.3, span + foot, 0.0, zt),     # feet
+             blk(-0.3, CLAMP_LIP, PCB_T + 0.05, zt), blk(span - CLAMP_LIP, span + 0.3, PCB_T + 0.05, zt)]  # lips
+    sc = [(-foot / 2 - 0.15, spec['at']), (span + foot / 2 + 0.15, spec['at'])]
+    if spec['along'] == 'y':
+        sc = [(b, a) for a, b in sc]
+    holes = union([cyl(x, y, -1, zt + 1, (M3 / 2 if spec['screw'] == 'M3' else 1.1) + 0.1, 16) for x, y in sc])
+    return union(parts) - holes, [(x, y, zt) for x, y in sc]
+
+
+def clamps(L):
+    """[(name, solid in robot coords, [(x, y, z top) screw points])] for layout L's floor modules."""
+    out = []
+    for name, maker, x0, y0, z, rot in ITEMS[L]:
+        if maker in CLAMP_SPEC and z == 'floor':
+            _, size = maker()
+            pt, man = _transform(rot, size, x0, y0, _level(z))
+            m, sc = clamp_local(maker)
+            out.append((f'{name} clamp', man(m), [(*pt(x, y, zt), CLAMP_SPEC[maker]['screw']) for x, y, zt in sc]))
+    return out
