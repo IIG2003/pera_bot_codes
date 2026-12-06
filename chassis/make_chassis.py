@@ -32,12 +32,26 @@ OUT = Path(__file__).resolve().parent
 SEG = 48
 
 # ------------------------------------------------------------------ dimensions
-WHEEL_R, WHEEL_W = 20.0, 10.0
-AXLE_X, AXLE_Z = 8.0, 20.0
-MOTOR_W, MOTOR_H = 12.0, 10.0      # N20 cross-section (flats top and bottom)
-MOTOR_LEN = 31.0                   # gearbox face to back of the encoder: measure yours
+# Exact Tronic.lk RB0003 (K346): D-hole Big Rubber Wheel for N20 Motor (43 x 19 mm, 3 mm D-hole)
+WHEEL_R, WHEEL_W = 21.5, 19.0
+AXLE_X, AXLE_Z = 8.0, 21.5
+# Exact Tronic.lk RB0267: GA12-N20 6 V 300 RPM (50:1) gear motor with Hall quadrature encoder.
+# Dimensions from the GA12-N20 encoder-motor outline drawing (JGA12-N20 family):
+#   3 mm D-shaft x 10 mm (flat at 2.5 mm), Ø4 front bushing boss, 12 x 10 mm section,
+#   gearbox 9 mm + motor can 15 mm (= 24 mm), 2 x M1.6 holes 9 mm apart on the gearbox face,
+#   encoder PCB 10.5 mm wide, overhangs the 10 mm side by 2.5 mm, JST-SH 6P sticks out 3.6 mm,
+#   Ø9.12 magnet disc, encoder section ~5.8 mm.
+MOTOR_W, MOTOR_H = 12.0, 10.0      # N20 cross-section: Ø12 can with flats top and bottom (10 mm)
+GEARBOX_L, CAN_L = 9.0, 15.0       # gearbox, motor can (24 mm together, per drawing)
+ENDCAP_L, ENC_PCB_T, MAGNET_L = 0.8, 1.0, 4.0
+ENC_PCB_W, ENC_OVERHANG, ENC_CONN_OUT = 10.5, 2.5, 3.6
+MAGNET_D = 9.12
+SHAFT_D, SHAFT_FLAT, SHAFT_L = 3.0, 2.5, 10.0
+BOSS_D, BOSS_L = 4.0, 0.8
+N20_HOLE_SPACING, N20_HOLE_D = 9.0, 1.6
+MOTOR_LEN = GEARBOX_L + CAN_L + ENDCAP_L + ENC_PCB_T + MAGNET_L   # 29.8 mm gearbox face to back of magnet
 
-DECK_Z0, DECK_T = 25.0, 3.0        # floor plate: underside sits on the motors
+DECK_Z0, DECK_T = 26.5, 3.0        # floor plate: underside sits on the motors (AXLE_Z + MOTOR_H/2)
 DECK_Z1 = DECK_Z0 + DECK_T
 WALL_T = 2.0
 BX_F, BX_R, BY = 42.0, -60.0, 56.0  # base front x, rear x, half width
@@ -51,10 +65,9 @@ WHEEL_GAP = 1.5                    # gearbox face to wheel
 GEARBOX_Y = BY                     # motors under the floor plate, gearbox at its edge
 WHEEL_Y = GEARBOX_Y + WHEEL_GAP + WHEEL_W / 2   # wheel centre, = track / 2
 
-# Top deck: straight front at x = 44 (claw masts), rounded rear corners so
-# every point stays inside a 95 mm circle round the axle (turns in a maze cell).
+# Top deck: straight front at x = 44 (claw masts), widened to 152 mm (matching 153 mm RB0003 tires!)
 DECK2_X = (-66.0, 44.0)
-DECK2_Y = 72.0
+DECK2_Y = 76.0
 DECK2_REAR_R = 24.0
 
 # VL53L0X positions on the real chassis (name, x, y, yaw deg, kind): module front face.
@@ -81,7 +94,10 @@ LINE_T = 1.6
 LINE_Z0 = DECK_Z0 - LINE_STANDOFF - LINE_T  # 8.4 mm (IR emitters at z = 5.9 mm, optimal 3..9.5 mm)
 LINE_HOLE_X, LINE_HOLE_Y = 31.4, 18.5
 
-CASTER_X, BALL_D = -48.0, 12.7
+# Exact Tronic.lk RB0265 (12D) Stainless Steel Ball Transfer Caster (Ø12 ball, Ø16.5 body, 17 mm height, M5 stud)
+CASTER_X, BALL_D = -54.0, 12.0
+RB0265_BODY_H = 17.0               # ball bottom (z=0) to housing shoulder (z=17.0 mm)
+RB0265_BODY_D = 16.5
 
 # Tilting camera (make_camera.py): the whole ESP32-CAM turns about a y axis
 # on an SG90 held by a tower at the front right and a coaxial pivot support at the front left.
@@ -244,9 +260,10 @@ def make_base(layout='A'):
                               + [[lx + u, s * (BY + 6), WALL_TOP - 3] for u in (-4, 4)]
                               + [[lx + u, y0, WALL_TOP - 9] for u in (-4, 4)]))
             cuts.append(cyl(lx, s * LUG_Y, WALL_TOP - 12, WALL_TOP + 1, M3_TAP / 2))
-    # motor cradles and caster: countersunk from inside, nuts underneath
+    # motor cradles and caster: countersunk from inside, nuts underneath + M5 stud hole for RB0265 caster
     for x, y in CRADLE_HOLES + CASTER_HOLES:
         cuts.append(csk(x, y, DECK_Z1))
+    cuts.append(cyl(CASTER_X, 0.0, DECK_Z0 - 1.0, DECK_Z1 + 1.0, 2.7, 24))
     # line sensor board: M3 slots at x = 31.4 (spacing 30..45 mm, nominal 37 mm) + 11-pin wire pass-through
     for s in (1, -1):
         cuts.append(slot(LINE_HOLE_X, s * 15.0, LINE_HOLE_X, s * 22.5, DECK_Z0 - 1, DECK_Z1 + 1, M3 / 2))
@@ -276,24 +293,39 @@ def make_cradle():
     return body - union([channel] + holes + nuts)
 
 
-# ------------------------------------------------------------------ caster
+# ------------------------------------------------------------------ caster (RB0265 12D M5 spacer mount)
 def make_caster():
-    r_ball = BALL_D / 2
-    zc = r_ball                       # ball touches the floor
-    r_cav, r_open = r_ball + 0.2, r_ball - 0.35
-    z_bot = zc - math.sqrt(r_cav ** 2 - r_open ** 2)
-    fl_z0 = DECK_Z0 - 4
-    body = union([cyl(CASTER_X, 0, z_bot, DECK_Z0, 9.0),
-                  rplate(CASTER_X - 7, CASTER_X + 7, -18.5, 18.5, fl_z0, DECK_Z0, 3)])
-    cuts = [M.sphere(r_cav, 64).translate([CASTER_X, 0, zc]),
-            cyl(CASTER_X, 0, z_bot - 1, zc, r_open)]
-    for a in (0, 90):                  # 4 flex slits so the ball snaps in
-        sl = box(-12, 12, -0.6, 0.6, z_bot - 1, zc + 1.5).rotate([0, 0, a + 45])
-        cuts.append(sl.translate([CASTER_X, 0, 0]))
+    """Printed 9.5 mm spacer mount for Tronic.lk RB0265 (12D) stainless steel ball caster (M5 stud).
+    RB0265 sits from z = 0..17.0 mm; this mount bridges z = 17.0..DECK_Z0 (26.5 mm) with an M5 bore
+    and captive M5 nut recess so the M5 stud bolts in cleanly with 0 mm protrusion into the battery bay.
+    """
+    z_sh = RB0265_BODY_H              # 17.0 mm shoulder of RB0265 housing
+    fl_z0 = DECK_Z0 - 4.0
+    body = union([
+        cyl(CASTER_X, 0, z_sh, DECK_Z0, 10.5, 36),
+        rplate(CASTER_X - 7.0, CASTER_X + 7.0, -18.5, 18.5, fl_z0, DECK_Z0, 3.0),
+    ])
+    # M5 through-bore (Ø5.4 mm) + captive M5 hex nut trap (8.1 mm AF, 4.2 mm tall) inside the spacer
+    m5_bore = cyl(CASTER_X, 0, z_sh - 1.0, DECK_Z0 + 1.0, 2.7, 24)
+    m5_nut  = cyl(CASTER_X, 0, z_sh + 3.0, z_sh + 7.4, 8.2 / 2.0 / math.cos(math.pi / 6.0), 6)
+    cuts = [m5_bore, m5_nut]
     for x, y in CASTER_HOLES:
-        cuts.append(cyl(x, y, fl_z0 - 1, DECK_Z0 + 1, M3 / 2))
+        cuts.append(cyl(x, y, fl_z0 - 1.0, DECK_Z0 + 1.0, M3 / 2.0))
         cuts.append(nut_trap(x, y, fl_z0 - 0.01, 2.7))
     return body - union(cuts)
+
+
+def rb0265_caster_meshes():
+    """Exact visual model of Tronic.lk RB0265 (12D) Stainless Steel Ball Caster (Ø12 ball, 17 mm body, M5 stud)."""
+    ball = M.sphere(BALL_D / 2.0, 36).translate([CASTER_X, 0.0, BALL_D / 2.0])
+    # Galvanized steel housing: Ø16.5 mm upper cup (z=2.5..14.0) + Ø13.0 mm lower base (z=14.0..17.0)
+    housing = union([
+        cyl(CASTER_X, 0.0, 2.5, 13.5, RB0265_BODY_D / 2.0, 36),
+        cyl(CASTER_X, 0.0, 13.5, RB0265_BODY_H, 13.0 / 2.0, 32),
+    ]) - M.sphere(BALL_D / 2.0 + 0.3, 32).translate([CASTER_X, 0.0, BALL_D / 2.0])
+    # M5 threaded stud rising into spacer mount (trimmed/seated inside M5 captive nut at z=26.5)
+    stud = cyl(CASTER_X, 0.0, RB0265_BODY_H, DECK_Z0 + 2.5, 2.5, 20)
+    return ball, union([housing, stud])
 
 
 # ------------------------------------------------------------------ electronics deck
@@ -368,17 +400,118 @@ def line_sensor_module():
     return pcb, union(sensors + [hdr]), union(pins)
 
 
+def rb0003_wheel_meshes(side=1):
+    """Exact visual model of Tronic.lk RB0003 (K346) 43x19mm D-hole Big Rubber Wheel for N20."""
+    wy = side * WHEEL_Y
+    y0 = wy - WHEEL_W / 2
+    # Black treaded rubber tire (Ø43 x 19 mm, 18 tread grooves around circumference, Ø27 mm inner rim)
+    tire_outer = cyl_axis([AXLE_X, y0, AXLE_Z], [0, 1, 0], WHEEL_R, WHEEL_W, 54)
+    grooves = []
+    for k in range(18):
+        ang = math.radians(k * 20.0)
+        gx = AXLE_X + (WHEEL_R - 0.6) * math.cos(ang)
+        gz = AXLE_Z + (WHEEL_R - 0.6) * math.sin(ang)
+        grooves.append(cyl_axis([gx, y0 - 0.5, gz], [0, 1, 0], 1.15, WHEEL_W + 1.0, 10))
+    tire_bore = cyl_axis([AXLE_X, y0 - 0.5, AXLE_Z], [0, 1, 0], 13.5, WHEEL_W + 1.0, 36)
+    tire = tire_outer - union(grooves + [tire_bore])
+    # White plastic hub (Ø27 mm, recessed slightly inside rubber width, 3 mm D-shaft hole)
+    hub_w = WHEEL_W - 2.4
+    hub = cyl_axis([AXLE_X, wy - hub_w / 2, AXLE_Z], [0, 1, 0], 13.5, hub_w, 36)
+    d_bore = (cyl_axis([AXLE_X, wy - hub_w / 2 - 0.5, AXLE_Z], [0, 1, 0], 1.55, hub_w + 1.0, 20)
+              - box(AXLE_X - 2, AXLE_X + 2, wy - hub_w, wy + hub_w, AXLE_Z + SHAFT_FLAT - SHAFT_D / 2 + 0.05, AXLE_Z + 2))
+    hub = hub - d_bore
+    return tire, hub, n20_shaft(side)
+
+
+# ------------------------------------------------------------------ GA12-N20 encoder motor (Tronic.lk RB0267)
+def _n20_y(side, a, b):
+    """y range for distances a..b from the gearbox face (positive = outward, towards the wheel)."""
+    return sorted((side * (GEARBOX_Y + a), side * (GEARBOX_Y + b)))
+
+
+def _n20_box(side, a, b, x0, x1, z0, z1):
+    y0, y1 = _n20_y(side, a, b)
+    return box(AXLE_X + x0, AXLE_X + x1, y0, y1, AXLE_Z + z0, AXLE_Z + z1)
+
+
+def _n20_cyl(side, a, b, r, n=32):
+    y0, y1 = _n20_y(side, a, b)
+    return cyl_axis([AXLE_X, y0, AXLE_Z], [0, 1, 0], r, y1 - y0, n)
+
+
+def n20_shaft(side=1):
+    """3 mm steel D-shaft, 10 mm out of the gearbox face, flat 2.5 mm across (flat faces up)."""
+    d = _n20_cyl(side, 0.0, SHAFT_L, SHAFT_D / 2, 20)
+    return d - _n20_box(side, -1, SHAFT_L + 1, -2, 2, SHAFT_FLAT - SHAFT_D / 2, 2)
+
+
+def n20_motor_meshes(side=1):
+    """Exact visual model of the GA12-N20 encoder motor, [(name, solid, colour)], gearbox face at y = side*GEARBOX_Y.
+    Mounted with the encoder overhang and connector pointing DOWN (away from the floor plate)."""
+    hw, hh = MOTOR_W / 2, MOTOR_H / 2
+    g0, g1 = -GEARBOX_L, 0.0                         # gearbox (inward = negative)
+    c0 = g0 - CAN_L                                  # motor can
+    e0 = c0 - ENDCAP_L                               # plastic end cap
+    p0 = e0 - ENC_PCB_T                              # encoder PCB
+    m0 = p0 - MAGNET_L                               # magnet disc back
+    plate = 0.8
+    holes = union([_n20_cyl(side, -plate - 0.5, 0.5, N20_HOLE_D / 2, 12).translate([sx, 0, 0])
+                   for sx in (-N20_HOLE_SPACING / 2, N20_HOLE_SPACING / 2)])
+    front = _n20_box(side, -plate, 0, -hw, hw, -hh, hh) - holes
+    rear = _n20_box(side, g0, g0 + plate, -hw, hw, -hh, hh)
+    gears = union([_n20_cyl(side, g0 + plate, g1 - plate, 5.4, 40) - _n20_box(side, g0, g1, -7, 7, hh - 0.6, 7)
+                   - _n20_box(side, g0, g1, -7, 7, -7, -hh + 0.6)]
+                  + [_n20_box(side, g0 + plate, g1 - plate, sx - 0.6, sx + 0.6, -0.6, 0.6) for sx in (-4.8, 4.8)])
+    boss = _n20_cyl(side, 0.0, BOSS_L, BOSS_D / 2, 24)
+    flats = _n20_box(side, c0 - 1, g0 + 0.01, -7, 7, -hh, hh)
+    can = _n20_cyl(side, c0, g0, hw, 48) ^ flats
+    can = can - union([_n20_box(side, c0 + 4.0, c0 + 11.0, sx - 0.5, sx + 0.5, hh - 0.25, hh + 1) for sx in (-2.5, 2.5)])
+    cap = _n20_cyl(side, e0, c0, hw - 0.3, 40) ^ _n20_box(side, e0 - 1, c0 + 1, -7, 7, -hh + 0.3, hh - 0.3)
+    pw = ENC_PCB_W / 2
+    pcb = _n20_box(side, p0, e0, -pw, pw, -hh - ENC_OVERHANG, hh - 0.1)
+    pcb = pcb - _n20_cyl(side, p0 - 0.5, e0 + 0.5, 1.6, 16)        # shaft clearance hole for the magnet hub
+    magnet = _n20_cyl(side, m0, m0 + 2.6, MAGNET_D / 2, 40) + _n20_cyl(side, m0 + 2.6, p0, 1.6, 16)
+    zc1 = -hh - ENC_OVERHANG + 4.25 - ENC_CONN_OUT                  # JST-SH 6P side entry, 8.0 x 4.25 x 2.9 mm
+    conn = _n20_box(side, p0 - 2.9, p0, -4.0, 4.0, -hh - ENC_OVERHANG - ENC_CONN_OUT, zc1 + ENC_CONN_OUT - 0.0)
+    conn = conn - _n20_box(side, p0 - 2.5, p0 - 0.4, -3.5, 3.5, -hh - ENC_OVERHANG - ENC_CONN_OUT - 1,
+                           -hh - ENC_OVERHANG - ENC_CONN_OUT + 3.0)
+    pads = union([_n20_box(side, e0 + 0.0, e0 + 0.05, -2.75 + k * 1.1 - 0.35, -2.75 + k * 1.1 + 0.35,
+                           -hh - ENC_OVERHANG + 0.4, -hh - ENC_OVERHANG + 1.6) for k in range(6)])
+    wcols = ['#f2f2f2', '#d62828', '#111111', '#1f5fd6', '#2a9d3a', '#f2c200']   # M1 M2 VCC GND C1 C2 (RB0267 colours)
+    wires = []
+    zw = -hh - ENC_OVERHANG - ENC_CONN_OUT
+    for k, c in enumerate(wcols):
+        y0, y1 = _n20_y(side, p0 - 1.9, p0 - 1.0)
+        xk = AXLE_X - 2.75 + k * 1.1
+        wires.append((c, box(xk - 0.45, xk + 0.45, y0, y1, AXLE_Z + zw - 4.0, AXLE_Z + zw)))
+    out = [('gearbox plates (brass)', union([front, rear]), '#c9a54a'),
+           ('gear train', gears, '#a8adb5'),
+           ('bushing boss', boss, '#d9b44a'),
+           ('motor can', can, '#c8ccd2'),
+           ('end cap', cap, '#1c1c1c'),
+           ('encoder PCB', union([pcb, pads]), '#1f6b3a'),
+           ('encoder magnet', magnet, '#2a2a2a'),
+           ('encoder JST-SH 6P', conn, '#efe7d4')]
+    out += [(f'wire {k + 1}', m, c) for k, (c, m) in enumerate(wires)]
+    return out
+
+
+def n20_motor_solid(side=1):
+    """One solid of the whole motor for fit and collision checks: the shaft only up to the wheel
+    (the 8.5 mm that sits in the wheel hub's D-hole is meant to be there)."""
+    return union([m for _, m, _ in n20_motor_meshes(side)] + [_n20_cyl(side, 0.0, WHEEL_GAP - 0.05, SHAFT_D / 2, 20)])
+
+
 # ------------------------------------------------------------------ bought parts (preview / fit checks)
 def bought_parts():
     """[(name, solid)] of the drive, battery-free chassis parts."""
     parts = []
     for s, side in ((1, 'L'), (-1, 'R')):
         wy = s * WHEEL_Y
-        parts.append((f'wheel {side}', cyl_axis([AXLE_X, wy - WHEEL_W / 2, AXLE_Z], [0, 1, 0], WHEEL_R, WHEEL_W)))
-        y0, y1 = sorted((s * (GEARBOX_Y - MOTOR_LEN), s * GEARBOX_Y))
-        parts.append((f'motor {side}', box(AXLE_X - MOTOR_W / 2, AXLE_X + MOTOR_W / 2, y0, y1,
-                                            AXLE_Z - MOTOR_H / 2, AXLE_Z + MOTOR_H / 2)))
-    parts.append(('caster ball', M.sphere(BALL_D / 2, 32).translate([CASTER_X, 0, BALL_D / 2])))
+        parts.append((f'wheel {side} (RB0003 43x19mm)', cyl_axis([AXLE_X, wy - WHEEL_W / 2, AXLE_Z], [0, 1, 0], WHEEL_R, WHEEL_W)))
+        parts.append((f'motor {side}', n20_motor_solid(s)))
+    ball, housing = rb0265_caster_meshes()
+    parts.append(('caster ball (RB0265 12D steel)', union([ball, housing])))
     for name, sx, sy, yaw, kind in TOF:
         pcb, chip = tof_module(sx, sy, yaw, kind)
         parts.append((f'ToF {name}', union([pcb, chip])))

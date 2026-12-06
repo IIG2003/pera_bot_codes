@@ -70,6 +70,8 @@ volatile uint8_t  g_oled_page       = 0U;     // Page shown now
 volatile uint8_t  g_oled_on         = 1U;     // 0 = screen asleep
 volatile uint8_t  g_oled_menu       = 0U;     // 1 = action menu open
 volatile uint8_t  g_joy_keys        = 0U;     // Joystick keys held: bit0 UP 1 DWN 2 LFT 3 RHT 4 MID 5 SET 6 RST
+volatile uint8_t  g_run_active      = 0U;     // 1 = run started from the OLED menu (mission logic hooks here)
+volatile uint32_t g_run_start_ms    = 0U;
 
 void SysTick_Handler(void) {
     HAL_IncTick();
@@ -231,6 +233,13 @@ const char *sd_word() {
 
 void header(uint32_t now) {
     const uint32_t s = now / 1000U;
+    if (g_run_active) {
+        const uint32_t rs = (now - g_run_start_ms) / 1000U;
+        char rb[24];
+        std::snprintf(rb, sizeof(rb), " RUN %02lu:%02lu   %-7s", static_cast<unsigned long>(rs / 60U),
+                      static_cast<unsigned long>(rs % 60U), kTitles[page]);
+        oled::text(0, 0, rb, true);
+    } else
     oled::textf(0, 0, "%-7s %02lu:%02lu:%02lu %d/%d", kTitles[page], static_cast<unsigned long>(s / 3600U),
                 static_cast<unsigned long>((s / 60U) % 60U), static_cast<unsigned long>(s % 60U), page + 1, kPages);
     const bool cam = (now - last_rx_ms) < 1500U && last_rx_ms != 0U;
@@ -336,20 +345,23 @@ void toast(uint32_t now, const char *t) {
 
 int action_count(int pg) {
     switch (pg) {
-        case 0: return 3;   // auto-sleep, auto-rotate, reboot
+        case 0: return 5;   // start / stop run, calibrate, auto-sleep, auto-rotate, reboot
         case 1: return 2;   // IR, calibrate
         case 2: return 1;   // ToF rescan
         case 3: return 4;   // stop, speed +, speed -, reset odometry
         default: return 0;
     }
 }
-bool action_risky(int pg, int i) { return (pg == 0 && i == 2) || (pg == 3 && i == 3); }
+// Risky = needs MID twice: starting a run (motors may move), reboot, odometry reset
+bool action_risky(int pg, int i) { return (pg == 0 && i == 0 && !g_run_active) || (pg == 0 && i == 4) || (pg == 3 && i == 3); }
 void action_label(int pg, int i, char *b, size_t n) {
     const char *t = "";
     switch (pg * 10 + i) {
-        case 0:  std::snprintf(b, n, "Auto-sleep 2m: %s", auto_sleep ? "ON" : "OFF"); return;
-        case 1:  std::snprintf(b, n, "Auto-rotate:   %s", manual ? "OFF" : "ON"); return;
-        case 2:  t = "Reboot STM32"; break;
+        case 0:  t = g_run_active ? "STOP run" : "START run"; break;
+        case 1:  t = "Calibrate line 5s"; break;
+        case 2:  std::snprintf(b, n, "Auto-sleep 2m: %s", auto_sleep ? "ON" : "OFF"); return;
+        case 3:  std::snprintf(b, n, "Auto-rotate:   %s", manual ? "OFF" : "ON"); return;
+        case 4:  t = "Reboot STM32"; break;
         case 10: std::snprintf(b, n, "IR emitters:   %s", qtr8rc::ir_enabled() ? "ON" : "OFF"); return;
         case 11: t = "Calibrate line 5s"; break;
         case 20: t = "Rescan ToF sensors"; break;
@@ -363,20 +375,24 @@ void action_label(int pg, int i, char *b, size_t n) {
 }
 void action_run(int pg, int i, uint32_t now) {
     switch (pg * 10 + i) {
-        case 0:  auto_sleep = !auto_sleep; toast(now, auto_sleep ? "auto-sleep on" : "auto-sleep off"); break;
-        case 1:  manual = !manual; next_auto_ms = now + 4000U; toast(now, manual ? "auto-rotate off" : "auto-rotate on"); break;
-        case 2:
+        case 0:
+            if (g_run_active) { g_run_active = 0U; motor_command('x'); toast(now, "run stopped"); }
+            else { g_run_active = 1U; g_run_start_ms = now; toast(now, "run started"); }
+            break;
+        case 1: case 11:
+            qtr8rc::reset_calibration();
+            g_cal_until_ms = now + kRemoteCalMs;
+            toast(now, "sweep over line 5s");
+            break;
+        case 2:  auto_sleep = !auto_sleep; toast(now, auto_sleep ? "auto-sleep on" : "auto-sleep off"); break;
+        case 3:  manual = !manual; next_auto_ms = now + 4000U; toast(now, manual ? "auto-rotate off" : "auto-rotate on"); break;
+        case 4:
             sdlog::event("ui reboot");
             motor::emergency_stop();
             sdlog::close();
             SCB->AIRCR = (0x5FAUL << SCB_AIRCR_VECTKEY_Pos) | SCB_AIRCR_SYSRESETREQ_Msk;
             break;
         case 10: g_qtr_ir_cmd = qtr8rc::ir_enabled() ? 0U : 1U; toast(now, g_qtr_ir_cmd ? "IR on" : "IR off"); break;
-        case 11:
-            qtr8rc::reset_calibration();
-            g_cal_until_ms = now + kRemoteCalMs;
-            toast(now, "sweep over line 5s");
-            break;
         case 20: g_tof_rescan_cmd = 1U; toast(now, "ToF rescan"); break;
         case 30: motor_command('x'); toast(now, "motors stopped"); break;
         case 31: case 32: {
@@ -416,6 +432,7 @@ void handle_keys(const joystick::Events &ev, uint32_t now, bool k2) {
         motor_command('x');
         oled::set_on(true);
         last_input_ms = now;
+        g_run_active = 0U;
         toast(now, "STOP (RST hold)");
         return;
     }

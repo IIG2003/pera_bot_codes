@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PeraBots Carrier Circuit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* VOICE work: an engineering reference the team builds from
+   IDEA the board itself, green soldermask with white silkscreen and copper, like a fab drawing you can turn over
+   PICTURE the carrier in 3D, real parts from the CAD, airwires for every net; click a part or a row to trace it
+   COLOUR soldermask green ground, silkscreen white ink, copper accent; one colour per net group
+   TYPE Barlow Semi Condensed (silkscreen-like) + Inter, JetBrains Mono for pin names
+   LAYOUT laptop: title row, 3D board left with the inspector right; phone: title, board, inspector, then tables */
+:root{color-scheme:dark;--bg:#0b2a1b;--bg2:#0f3423;--panel:#123b28;--edge:#2a5a40;--ink:#eef6ef;--mute:#a9c7b3;--cu:#e3a45a;--hi:#ffd27a}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Barlow Semi Condensed",Inter,sans-serif;letter-spacing:-.01em;margin:0}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;text-wrap:balance}
+h2{font-size:28px;line-height:1.1;margin-bottom:6px}
+h3{font-size:19px;line-height:1.2}
+code,.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13.5px}
+.band{padding:clamp(22px,3vw,40px) max(4vw,16px)}
+.wrap{max-width:1320px;margin:0 auto}
+.top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px 32px;align-items:end;padding-bottom:18px}
+.top p{margin:8px 0 0;color:var(--mute);max-width:70ch}
+.stats{display:flex;gap:22px;flex-wrap:wrap}
+.stat b{display:block;font:700 30px/1 "Barlow Semi Condensed",sans-serif;color:var(--cu)}
+.stat span{font-size:13px;color:var(--mute)}
+.main{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px}
+.view{position:relative;min-height:600px;border:1px solid var(--edge);border-radius:10px;overflow:hidden;background:radial-gradient(120% 90% at 30% 20%,#164a31,#0a2418)}
+.view canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#lbls{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.lb{position:absolute;transform:translate(-50%,-120%);font:600 12.5px/1 "JetBrains Mono",monospace;color:#fff;background:rgba(6,24,15,.78);border:1px solid rgba(255,255,255,.22);padding:3px 5px;border-radius:4px;white-space:nowrap}
+.lb.sel{background:var(--hi);color:#1b1200;border-color:var(--hi)}
+#load{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);font-size:14px}
+.tools{position:absolute;left:10px;top:10px;display:flex;gap:6px;flex-wrap:wrap;max-width:calc(100% - 20px)}
+.tools button,.chip,.btn{font:500 14px Inter,sans-serif;color:var(--ink);background:rgba(10,36,24,.86);border:1px solid var(--edge);border-radius:7px;min-height:40px;padding:6px 12px;cursor:pointer}
+.tools button:hover,.chip:hover,.btn:hover{border-color:var(--cu)}
+button:focus-visible,input:focus-visible,select:focus-visible,tr:focus-visible{outline:2px solid var(--hi);outline-offset:2px}
+.hint{position:absolute;left:10px;bottom:10px;font-size:13px;color:var(--mute);background:rgba(10,36,24,.7);padding:4px 8px;border-radius:6px}
+aside{display:flex;flex-direction:column;gap:12px}
+.card{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:14px}
+.card p{margin:6px 0 0;color:var(--mute);font-size:14.5px}
+.sel-title{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.ref{font:600 13.5px "JetBrains Mono",monospace;color:var(--cu)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px}
+.row label{font-size:14.5px}
+input[type=range]{width:100%;accent-color:var(--cu);height:28px}
+.toggles{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;margin-top:8px;font-size:14.5px}
+.toggles label{display:flex;gap:8px;align-items:center;min-height:32px;cursor:pointer}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--cu)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chip{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:4px 10px;font-size:13.5px}
+.chip i{width:12px;height:12px;border-radius:3px;display:inline-block}
+.chip.off{opacity:.42}
+.netlist{max-height:240px;overflow:auto;margin-top:8px;border-top:1px solid var(--edge)}
+.netlist button{display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid rgba(255,255,255,.06);color:var(--ink);font:14px Inter,sans-serif;padding:7px 2px;cursor:pointer}
+.netlist button:hover{color:var(--hi)}
+.netlist small{color:var(--mute);font-family:"JetBrains Mono",monospace}
+section h2+p{color:var(--mute);margin:0 0 16px;max-width:75ch}
+.fig{overflow-x:auto;border:1px solid var(--edge);border-radius:10px;background:var(--bg2);padding:10px}
+.fig svg{display:block;min-width:820px;width:100%;height:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+table{width:100%;border-collapse:collapse;font-size:14.5px}
+th{text-align:left;font-weight:600;color:var(--mute);font-size:13px;border-bottom:1px solid var(--edge);padding:6px 6px}
+td{border-bottom:1px solid rgba(255,255,255,.07);padding:6px 6px;vertical-align:top}
+tbody tr{cursor:pointer}
+tbody tr:hover td{background:rgba(227,164,90,.08)}
+tr.on td{background:rgba(255,210,122,.16)}
+td.n{white-space:nowrap;font-family:"JetBrains Mono",monospace;font-size:13px}
+.sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:1px}
+.checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.checks .card h3{color:var(--hi)}
+.scroll{overflow-x:auto}
+footer{color:var(--mute);font-size:13.5px}
+@media(max-width:980px){.main{grid-template-columns:minmax(0,1fr)}.view{min-height:62svh}aside{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}}
+@media(max-width:600px){.top{grid-template-columns:minmax(0,1fr)}.view{min-height:430px}.hint{display:none}table{font-size:13px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="band" style="padding-bottom:0">
+  <div class="wrap top">
+    <div>
+      <h1>PeraBots carrier circuit</h1>
+      <p>A 76 × 78 mm board on the robot deck. The STM32H743 and MPU-6050 plug in on top. The TB6612FNG and both 5 V bucks sit underneath. Every sensor, motor and servo lead plugs into one connector. Click any part or net to trace it.</p>
+    </div>
+    <div class="stats" id="stats"></div>
+  </div>
+</header>
+
+<main class="band" style="padding-top:8px">
+  <div class="wrap main">
+    <div class="view" id="view">
+      <div id="load">Loading the board…</div>
+      <div id="lbls"></div>
+      <div class="tools" role="toolbar" aria-label="Camera views">
+        <button data-v="iso">3D</button><button data-v="top">Top</button><button data-v="bot">Underside</button><button data-v="edge">Edge</button><button id="reset">Clear selection</button>
+      </div>
+      <div class="hint">Drag to turn · scroll to zoom · right-drag to pan</div>
+    </div>
+    <aside>
+      <div class="card" id="selCard" aria-live="polite">
+        <div class="sel-title"><h3 id="selName">Nothing selected</h3><span class="ref" id="selRef"></span></div>
+        <p id="selInfo">Click a part on the board, a net below, or a row in the connector tables.</p>
+        <div class="netlist" id="selNets" hidden></div>
+      </div>
+      <div class="card">
+        <div class="row"><label for="exp">Lift parts apart</label><span class="mono" id="expV">35 %</span></div>
+        <input id="exp" type="range" min="0" max="100" value="35">
+        <div class="toggles">
+          <label><input type="checkbox" id="tTop" checked> Top side</label>
+          <label><input type="checkbox" id="tBot" checked> Underside</label>
+          <label><input type="checkbox" id="tStm" checked> STM32 board</label>
+          <label><input type="checkbox" id="tLbl" checked> Labels</label>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Nets</h3>
+        <div class="chips" id="groups"></div>
+        <div class="netlist" id="allNets"></div>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<section class="band" style="background:var(--bg2)">
+  <div class="wrap">
+    <h2>Power: one pack, three rails</h2>
+    <p>The 2S pack feeds the motor driver directly. Two MP1584 bucks split 5 V logic from 5 V servos, so a stalled servo cannot brown out the STM32 or the camera. 3V3 comes from the DevEBox regulator through J2 / J3.</p>
+    <div class="fig"><svg id="power" viewBox="0 0 1180 330" role="img" aria-label="Power tree: battery to TB1, then VBAT to the TB6612 motor supply and two MP1584 bucks; the logic buck feeds the STM32, QTR and ESP32-CAM, the servo buck feeds three servos, and the STM32 regulator makes 3V3 for the logic parts"></svg></div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>Connectors, pin by pin</h2>
+    <p>Each row is one pad. Click a row to light its net on the board. STM32 pins match the firmware and <code>tools/circuit/index.html</code>.</p>
+    <div class="grid" id="conns"></div>
+  </div>
+</section>
+
+<section class="band" style="background:var(--bg2)">
+  <div class="wrap">
+    <h2>Check before you make the board</h2>
+    <div class="checks">
+      <div class="card"><h3>6 V motors on a 2S pack</h3><p>The RB0267 is rated 6 V, but VM is the battery: 7.4 V nominal, 8.4 V full. Cap PWM duty at about 70 % (6.0 / 8.4) in <code>motor.cppm</code>, or feed VM from a 6 V buck. The firmware has no cap today.</p></div>
+      <div class="card"><h3>Airwires, not copper yet</h3><p>The lines on the board are the netlist, drawn KiCad ratsnest style. <code>perabots-carrier.kicad_pcb</code> has only J2, J3 and the four holes so far. Route the 3 layers from this netlist.</p></div>
+      <div class="card"><h3>Motor and camera leads reach</h3><p>The RB0267's 150 mm harness plugs straight into J8 / J9. From the encoder, through the floor slot and the deck slot, the run is about 120 mm. J5 needs about a 100 mm lead to the tilting ESP32-CAM, 40 mm of it slack for the tilt.</p></div>
+      <div class="card"><h3>Proposed, not in firmware</h3><p>Camera tilt on S3 uses <code>PB1</code> (TIM3 CH4, free today). Motor A is the left motor (J8). Swap the AO/BO pairs or the firmware mapping if your wiring differs.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>Parts on the carrier</h2>
+    <div class="scroll"><table id="bom"><thead><tr><th>Ref</th><th>Part</th><th>Value</th><th>Side</th></tr></thead><tbody></tbody></table></div>
+    <footer style="margin-top:18px">Generated from <code>cad/chassis/layouts.py</code> by <code>make_circuit_page.py</code>: the same model as the robot assembly (layout C). Board size, part sizes and pin positions are in millimetres.</footer>
+  </div>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script id="inline" type="application/json">/*INLINE*/null</script>
+<script>
+{
+const GROUPS = {power:['Power rails','#ff6f5e'],gnd:['Ground','#b9c6bf'],motor:['Motor driver','#ffb020'],encoder:['Encoders','#ff7fc4'],
+  i2c:['I2C4 gyro + OLED','#7cdcff'],tof:['ToF bus','#b69cff'],qtr:['QTR line array','#f4e04d'],uart:['ESP32-CAM UART','#5ef0a0'],
+  ui:['Joystick','#e7d5b5'],servo:['Servos','#c2f07a']};
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let D = null, sel = null, hidden = new Set();
+const view = $('view');
+
+function drawPower() {
+  const box = (x, y, w, h, t1, t2, c) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="#123b28" stroke="${c}" stroke-width="2"/>
+    <text x="${x + w / 2}" y="${y + h / 2 - (t2 ? 4 : -5)}" text-anchor="middle" fill="#eef6ef" font-family="Barlow Semi Condensed" font-weight="700" font-size="17">${t1}</text>
+    ${t2 ? `<text x="${x + w / 2}" y="${y + h / 2 + 16}" text-anchor="middle" fill="#a9c7b3" font-family="Inter" font-size="13">${t2}</text>` : ''}`;
+  const ar = (pts, c, lab, lx, ly) => `<polyline points="${pts}" fill="none" stroke="${c}" stroke-width="2.5" marker-end="url(#ah)"/>` +
+    (lab ? `<text x="${lx}" y="${ly}" fill="${c}" font-family="JetBrains Mono" font-size="13">${lab}</text>` : '');
+  const R = '#ff6f5e', G = '#c2f07a', B = '#7cdcff';
+  $('power').innerHTML = `<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#eef6ef"/></marker></defs>` +
+    box(10, 125, 150, 66, '2 × 18650', '7.4 V, in the base', R) + box(200, 125, 130, 66, '2S BMS', '+ power switch', R) +
+    box(370, 125, 120, 66, 'TB1', 'VBAT in', R) +
+    box(560, 20, 170, 66, 'U2 TB6612FNG', 'VM: motor supply', '#ffb020') + box(560, 125, 170, 66, 'U3 MP1584', '5 V logic', R) +
+    box(560, 232, 170, 66, 'U4 MP1584', '5 V servos', G) +
+    box(800, 20, 170, 66, 'J8 / J9', 'RB0267 motors', '#ffb020') + box(800, 125, 170, 66, 'U1 STM32H743', '5 V pin, J2 1-2', R) +
+    box(1010, 14, 160, 58, 'J7', 'QTR-8RC line array', R) + box(1010, 80, 160, 58, 'J5', 'ESP32-CAM + C1 470 µF', R) +
+    box(800, 232, 170, 66, 'J12 servos', 'lift, grip, tilt', G) + box(1010, 160, 160, 62, '3V3', 'logic, encoders, IMU', B) +
+    ar('160,158 198,158', R) + ar('330,158 368,158', R) + ar('490,158 520,158 520,53 558,53', R, 'VBAT', 528, 112) + ar('520,158 558,158', R) +
+    ar('520,158 520,265 558,265', R) + ar('730,53 798,53', '#ffb020') + ar('730,158 798,158', R, '+5V', 740, 150) +
+    ar('770,158 770,105 990,105 990,109 1008,109', R) + ar('990,105 990,43 1008,43', R) +
+    ar('730,265 798,265', G, '+5V', 740, 257) + ar('970,191 1008,191', B, '3V3', 974, 184);
+}
+
+function stats() {
+  const pads = D.nets.reduce((a, n) => a + n.pins.length, 0);
+  $('stats').innerHTML = [[D.parts.length, 'parts'], [D.nets.length, 'nets'], [pads, 'pad connections'], ['1.8 mm', '3 × 0.6 mm pressed']]
+    .map(([b, s]) => `<div class="stat"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
+}
+
+function netOf(ref, pin) { return D.nets.findIndex(n => n.pins.some(p => p[0] === ref && p[1] === pin)); }
+function jpin(mcu) { const a = D.j2.indexOf(mcu); if (a >= 0) return 'J2-' + (a + 1); const b = D.j3.indexOf(mcu); return b >= 0 ? 'J3-' + (b + 1) : ''; }
+
+function tables() {
+  const order = ['TB1', 'J8', 'J9', 'J6', 'J7', 'J5', 'J4', 'J10', 'J11', 'J12', 'U2', 'U3', 'U4'];
+  const title = r => (D.parts.find(p => p.ref === r) || {}).title || r;
+  $('conns').innerHTML = order.map(r => {
+    const rows = D.conn[r].map(pin => {
+      const k = netOf(r, pin); const n = D.nets[k];
+      if (!n) return `<tr><td class="n">${esc(pin)}</td><td style="color:var(--mute)">not connected</td><td></td></tr>`;
+      const c = GROUPS[n.group][1];
+      return `<tr tabindex="0" data-net="${k}"><td class="n">${esc(pin)}</td><td><span class="sw" style="background:${c}"></span>${esc(n.name)}</td><td class="n">${esc(n.mcu ? n.mcu + ' · ' + jpin(n.mcu) : '')}</td></tr>`;
+    }).join('');
+    return `<div class="card"><div class="sel-title"><h3>${esc(title(r))}</h3><span class="ref">${esc(r)}</span></div>
+      <table><thead><tr><th>Pin</th><th>Net</th><th>STM32</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  }).join('');
+  $('conns').addEventListener('click', e => { const tr = e.target.closest('tr[data-net]'); if (tr) { pickNet(+tr.dataset.net); view.scrollIntoView({behavior: 'smooth', block: 'center'}); } });
+  $('conns').addEventListener('keydown', e => { const tr = e.target.closest('tr[data-net]'); if (tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pickNet(+tr.dataset.net); } });
+  $('bom').tBodies[0].innerHTML = D.parts.map(p => `<tr data-ref="${esc(p.ref)}"><td class="n">${esc(p.ref)}</td><td>${esc(p.title)}</td><td>${esc(p.value)}</td><td>${p.side > 0 ? 'top' : p.side < 0 ? 'underside' : 'board'}</td></tr>`).join('');
+  $('bom').addEventListener('click', e => { const tr = e.target.closest('tr[data-ref]'); if (tr) { pickPart(tr.dataset.ref); view.scrollIntoView({behavior: 'smooth', block: 'center'}); } });
+}
+
+function chips() {
+  $('groups').innerHTML = Object.entries(GROUPS).map(([g, [n, c]]) => `<button class="chip" data-g="${g}" aria-pressed="true"><i style="background:${c}"></i>${esc(n)}</button>`).join('');
+  $('groups').onclick = e => { const b = e.target.closest('.chip'); if (!b) return; const g = b.dataset.g;
+    hidden.has(g) ? hidden.delete(g) : hidden.add(g); b.classList.toggle('off', hidden.has(g)); b.setAttribute('aria-pressed', !hidden.has(g)); paint(); };
+  $('allNets').innerHTML = D.nets.map((n, k) => `<button data-net="${k}"><span><span class="sw" style="background:${GROUPS[n.group][1]}"></span>${esc(n.name)}</span><small>${n.pins.length}</small></button>`).join('');
+  $('allNets').onclick = e => { const b = e.target.closest('button[data-net]'); if (b) pickNet(+b.dataset.net); };
+}
+
+// ---------------------------------------------------------------- 3D
+let scene, camera, renderer, controls, groups = {}, wires = [], labels = [], pads = null;
+const b64 = (s, T) => { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new T(u.buffer); };
+
+function build3d() {
+  renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  view.prepend(renderer.domElement);
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(35, 1, 1, 3000);
+  camera.up.set(0, 0, 1);
+  controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  scene.add(new THREE.HemisphereLight(0xf2fff6, 0x0a2016, 0.75));
+  const k = new THREE.DirectionalLight(0xffffff, 0.85); k.position.set(80, -120, 200); scene.add(k);
+  const f = new THREE.DirectionalLight(0xffe2bd, 0.35); f.position.set(-120, 90, -140); scene.add(f);
+  for (const p of D.parts) {
+    const g = new THREE.Group(); g.userData = p;
+    for (const m of p.meshes) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(b64(m.v, Float32Array), 3));
+      geo.setIndex(new THREE.BufferAttribute(b64(m.f, Uint32Array), 1));
+      geo.computeVertexNormals();
+      const metal = m.key === 'pins' || m.key === 'metal' || m.key === 'copper';
+      const mat = new THREE.MeshStandardMaterial({color: m.colour, flatShading: true, roughness: metal ? 0.35 : 0.7, metalness: metal ? 0.65 : 0.05});
+      const me = new THREE.Mesh(geo, mat); me.userData.ref = p.ref; g.add(me);
+    }
+    groups[p.ref] = g; scene.add(g);
+    if (p.ref !== 'PCB') { const d = document.createElement('div'); d.className = 'lb'; d.textContent = p.ref; $('lbls').appendChild(d); labels.push([d, g, p]); }
+  }
+  const t = D.t;
+  D.nets.forEach((n, k) => {
+    const pos = [];
+    for (const [a, b] of n.edges) {
+      const A = n.pins[a], B = n.pins[b], z = (A[4] < 0 || B[4] < 0) ? -0.35 : t + 0.35;
+      pos.push(A[2], A[3], z, B[2], B[3], z);
+    }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const ln = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({color: GROUPS[n.group][1], transparent: true, opacity: 0.8}));
+    ln.userData.k = k; wires.push(ln); scene.add(ln);
+  });
+  pads = new THREE.Group(); scene.add(pads);
+  addEventListener('resize', size); size(); setView('iso'); explode(); paint();
+  let down = null;
+  renderer.domElement.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
+  renderer.domElement.addEventListener('pointerup', e => { if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return; pick(e); });
+  (function loop() { requestAnimationFrame(loop); controls.update(); renderer.render(scene, camera); place(); })();
+  $('load').remove();
+}
+
+function size() { const w = view.clientWidth, h = view.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+function setView(v) {
+  const P = {iso: [84, -128, 104], top: [0, -1, 185], bot: [0, -1, -185], edge: [0, -170, 8]}[v];
+  camera.position.set(...P); controls.target.set(0, 0, v === 'iso' ? 2 : 4); controls.update();
+}
+function explode() {
+  const e = $('exp').value / 100; $('expV').textContent = Math.round(e * 100) + ' %';
+  for (const g of Object.values(groups)) { const p = g.userData; g.position.z = p.side * p.tier * e * 16; }
+  groups.PCB.position.z = 0;
+}
+function vis() {
+  for (const g of Object.values(groups)) { const p = g.userData;
+    g.visible = p.side === 0 || (p.side > 0 ? $('tTop').checked : $('tBot').checked);
+    if (p.ref === 'U1') g.visible = g.visible && $('tStm').checked; }
+  $('lbls').style.display = $('tLbl').checked ? '' : 'none';
+}
+const v3 = new THREE.Vector3();
+function place() {
+  const w = view.clientWidth, h = view.clientHeight;
+  for (const [d, g, p] of labels) {
+    if (!g.visible) { d.style.display = 'none'; continue; }
+    new THREE.Box3().setFromObject(g).getCenter(v3); v3.z += p.side >= 0 ? 6 : -6; v3.project(camera);
+    if (v3.z > 1) { d.style.display = 'none'; continue; }
+    d.style.display = ''; d.style.left = ((v3.x + 1) / 2 * w) + 'px'; d.style.top = ((1 - v3.y) / 2 * h) + 'px';
+    d.classList.toggle('sel', !!sel && sel.type === 'part' && sel.ref === p.ref);
+  }
+}
+function paint() {
+  const hot = sel && sel.type === 'net' ? new Set([sel.k]) : sel && sel.type === 'part' ? new Set(D.nets.map((n, k) => n.pins.some(p => p[0] === sel.ref) ? k : -1).filter(k => k >= 0)) : null;
+  for (const ln of wires) { const n = D.nets[ln.userData.k];
+    ln.visible = !hidden.has(n.group) || (hot && hot.has(ln.userData.k));
+    ln.material.opacity = !hot ? 0.75 : hot.has(ln.userData.k) ? 1 : 0.08;
+    ln.material.color.set(hot && hot.has(ln.userData.k) && sel.type === 'net' ? '#ffffff' : GROUPS[n.group][1]); }
+  for (const g of Object.values(groups)) g.traverse(o => { if (o.material) o.material.emissive && o.material.emissive.set(sel && sel.type === 'part' && sel.ref === g.userData.ref ? 0x5a3a00 : 0x000000); });
+  pads.clear();
+  if (sel && sel.type === 'net') {
+    const n = D.nets[sel.k];
+    for (const p of n.pins) { const m = new THREE.Mesh(new THREE.SphereGeometry(0.9, 12, 8), new THREE.MeshBasicMaterial({color: 0xffd27a}));
+      m.position.set(p[2], p[3], p[4] < 0 ? -0.4 : D.t + 0.4); pads.add(m); }
+  }
+  document.querySelectorAll('#conns tr[data-net]').forEach(tr => tr.classList.toggle('on', !!sel && sel.type === 'net' && +tr.dataset.net === sel.k));
+}
+function pick(e) {
+  const r = renderer.domElement.getBoundingClientRect();
+  const m = new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  const rc = new THREE.Raycaster(); rc.setFromCamera(m, camera);
+  const hit = rc.intersectObjects(Object.values(groups).filter(g => g.visible), true).find(h => h.object.visible);
+  if (hit) pickPart(hit.object.userData.ref); else clearSel();
+}
+function pickPart(ref) {
+  const p = D.parts.find(x => x.ref === ref); if (!p) return;
+  sel = {type: 'part', ref};
+  $('selName').textContent = p.title; $('selRef').textContent = p.ref;
+  $('selInfo').textContent = p.value + '. ' + p.info;
+  const ks = D.nets.map((n, k) => [n, k]).filter(([n]) => n.pins.some(q => q[0] === ref));
+  $('selNets').hidden = !ks.length;
+  $('selNets').innerHTML = ks.map(([n, k]) => `<button data-net="${k}"><span><span class="sw" style="background:${GROUPS[n.group][1]}"></span>${esc(n.name)}</span><small>${esc(n.pins.filter(q => q[0] === ref).map(q => q[1]).join(', '))}</small></button>`).join('');
+  paint();
+}
+function pickNet(k) {
+  const n = D.nets[k]; sel = {type: 'net', k};
+  $('selName').textContent = n.name; $('selRef').textContent = GROUPS[n.group][0];
+  $('selInfo').textContent = n.pins.length + ' pads' + (n.mcu ? ', STM32 ' + n.mcu + ' on ' + jpin(n.mcu) : '') + '. Gold dots mark the pads.';
+  $('selNets').hidden = false;
+  $('selNets').innerHTML = n.pins.map(p => `<button data-ref="${esc(p[0])}"><span>${esc(p[0])} · ${esc(p[1])}</span><small>${p[4] < 0 ? 'underside' : 'top'}</small></button>`).join('');
+  paint();
+}
+function clearSel() { sel = null; $('selName').textContent = 'Nothing selected'; $('selRef').textContent = ''; $('selInfo').textContent = 'Click a part on the board, a net below, or a row in the connector tables.'; $('selNets').hidden = true; paint(); }
+$('selNets').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.net) pickNet(+b.dataset.net); else if (b.dataset.ref) pickPart(b.dataset.ref); };
+document.querySelectorAll('[data-v]').forEach(b => b.onclick = () => setView(b.dataset.v));
+$('reset').onclick = clearSel;
+$('exp').oninput = explode;
+['tTop', 'tBot', 'tStm', 'tLbl'].forEach(id => $(id).onchange = vis);
+
+async function load() {
+  const inline = JSON.parse($('inline').textContent);
+  if (inline) return inline;
+  const res = await fetch('carrier.json');
+  const total = +res.headers.get('Content-Length') || 0, rd = res.body.getReader(), chunks = []; let got = 0;
+  for (;;) { const {done, value} = await rd.read(); if (done) break; chunks.push(value); got += value.length;
+    $('load').textContent = 'Loading the board… ' + (got / 1e6).toFixed(1) + (total ? ' of ' + (total / 1e6).toFixed(1) : '') + ' MB'; }
+  return JSON.parse(new TextDecoder().decode(await new Blob(chunks).arrayBuffer()));
+}
+drawPower();
+load().then(d => { D = d; stats(); tables(); chips(); build3d(); vis(); pickPart('U2'); })
+  .catch(err => { $('load').textContent = 'The board could not load: ' + err.message; });
+}
+</script>
+</body>
+</html>

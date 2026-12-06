@@ -861,6 +861,24 @@ def ui_test(host, mon, results, t_start=32.0):
     time.sleep(1.0)
     mon.ctrl("joy 0")
     s = settle()
+    # START run from the SYSTEM page menu (MID twice = confirm), then the RST hold stops it
+    for _ in range(5):
+        if mon.latest().get("oled_page") == 0:
+            break
+        press(LFT)
+        settle()
+    press(MID)                                # open menu: cursor on "START run"
+    press(MID)                                # first MID asks for confirmation
+    s_one = settle()
+    press(MID)
+    s_run = settle()
+    mon.ctrl(f"joy {RST}")
+    time.sleep(1.3)
+    mon.ctrl("joy 0")
+    s_stop = settle()
+    results.append(("ui: START run needs confirm, RST hold ends it",
+                    s_one.get("run") == 0 and s_run.get("run") == 1 and s_stop.get("run") == 0,
+                    f"after 1 MID run={s_one.get('run')}, after confirm run={s_run.get('run')}, after RST hold run={s_stop.get('run')}"))
     results.append(("ui: RST held 1 s = STOP motors", moving > 0 and s.get("pwm_l") == 0 and s.get("pwm_r") == 0,
                     f"PWM before {moving}, after {s.get('pwm_l')}/{s.get('pwm_r')}"))
 

@@ -176,11 +176,31 @@ def carriage_fasteners():
     return out
 
 
-BOUGHT_COMMON = [('N20 6 V gear motor with encoder', 2), ('40 mm wheel', 2), ('1/2" steel ball (caster)', 1),
+BOUGHT_COMMON = [('GA12-N20 6 V 300 RPM 50:1 encoder motor (Tronic.lk RB0267)', 2), ('RB0003 43 x 19 mm wheel, 3 mm D-hole', 2), ('RB0265 12 mm steel ball caster, M5 stud', 1),
                  ('GY-VL53L0XV2 ToF module (purple)', 5), ('GY-530 VL53L0X ToF module (blue)', 3),
                  ('8-bit IR line hunting sensor (red)', 1), ('MG90S servo (claw lift)', 1),
                  ('SG90 servo (fingers)', 2), ('SG90 servo, standard 180 deg (camera tilt)', 1),
                  ('ESP32-CAM with OV3660', 1), ('2 x 18650 cells', 1), ('power switch + DC jack', 1)]
+
+
+def n20_parts(part, explode):
+    """Both GA12-N20 (RB0267) encoder motors as coloured sub-parts, plus their 10 mm D-shafts."""
+    from make_chassis import n20_motor_meshes, n20_shaft
+    out = []
+    for s, side in ((1, 'L'), (-1, 'R')):
+        ex = explode(f'motor {side}')
+        for sub, m, c in n20_motor_meshes(s):
+            out.append(part(f'motor {side} GA12-N20 {sub}', m, c, ex=ex))
+    return out
+
+
+def bom_electronics(L):
+    """Bought electronics of layout L; the carrier PCB is listed with what is soldered on it."""
+    from layouts import CARRIER_CONTENTS
+    out = []
+    for name, *_ in ITEMS[L]:
+        out += CARRIER_CONTENTS if name == 'carrier PCB' else [name]
+    return out
 
 
 def main():
@@ -200,9 +220,10 @@ def main():
         parts.append(part(f'lift spacer {"L" if s > 0 else "R"}', sp, PRINTED, kind='printed'))
 
     for n, m in bought_parts():
-        if n.startswith('ToF ') or n == 'line sensor board':
+        if n.startswith('ToF ') or n == 'line sensor board' or n.startswith('motor '):
             continue
         parts.append(part(n, m, '#222222' if n.startswith('wheel') else BOUGHT))
+    parts += n20_parts(part, explode)
     for name, sx, sy, yaw, kind in TOF:
         pcb, chip = tof_module(sx, sy, yaw, kind)
         col = '#6a2c70' if kind == 'vl53v2' else '#1b6ca8'
@@ -274,7 +295,7 @@ def main():
                      'lift_spacer.stl × 3', 'claw_carriage.stl', 'claw_finger_left.stl, claw_finger_right.stl',
                      'camera_tower.stl', 'camera_pivot.stl', 'camera_pocket.stl', 'camera_cover.stl'],
             electronics=[f'{n} × {q}' if q > 1 else n for n, q in BOUGHT_COMMON]
-                        + [name for name, *_ in ITEMS[L]],
+                        + bom_electronics(L),
             fasteners=[f'{label} × {n}' for label, n in sorted(counts.items())],
         )
 
@@ -697,12 +718,14 @@ renderer.domElement.addEventListener('pointerup', e => {
 function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
 $('lineBtn').textContent = 'Line (' + G.tiltLine.toFixed(0) + '°)';
-const startLayout = (location.hash.match(/layout=([AB])/) || [])[1];
+const startLayout = (location.hash.match(/layout=([ABC])/) || [])[1];
 if (startLayout) $('lay').value = startLayout;
 vis();
 setView(startExploded ? 'exploded' : 'iso'); apply();
 if (location.hash.includes('hw')) $('hwBtn').onclick();
 if (startScene) { $('scn').value = startScene; setScene(startScene); }
+const startCam = location.hash.match(/cam=(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)/);
+if (startCam) { const v = startCam.slice(1).map(Number); camera.position.set(v[0], v[1], v[2]); controls.target.set(v[3], v[4], v[5]); controls.update(); }
 (function loop() { requestAnimationFrame(loop); controls.update(); renderer.render(scene, camera); })();
 </script>
 </body>

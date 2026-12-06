@@ -31,6 +31,7 @@ for p in (str(OUT), str(CHASSIS_DIR)):
 import make_camera as cam
 import make_chassis as ch
 import make_claw as claw
+import make_optimus_gripper as og
 import make_optimized as opt
 import make_viewer as mv
 from fasteners import Kit
@@ -46,18 +47,19 @@ def build_parts():
     DECK_UP = mv.DECK_UP
 
     # --- Printed parts that differ between Normal and Topology Optimized ---
+    # Note: variant can be a string or list of variants (so 'optimus' shares the optimized chassis!)
     for L in LAYOUTS:
         parts.append(part('base', ch.make_base(L), PRINTED, kind='printed', layout=L, variant='normal'))
-        parts.append(part('base (topology optimized)', opt.make_base_opt(L), PRINTED, kind='printed', layout=L, variant='optimized', ex=explode('base')))
+        parts.append(part('base (topology optimized)', opt.make_base_opt(L), PRINTED, kind='printed', layout=L, variant=['optimized', 'optimus'], ex=explode('base')))
         parts.append(part('electronics deck', ch.make_deck2(L), PRINTED, kind='printed', layout=L, variant='normal'))
-        parts.append(part('electronics deck (topology optimized)', opt.make_deck2_opt(L), PRINTED, kind='printed', layout=L, variant='optimized', ex=explode('electronics deck')))
+        parts.append(part('electronics deck (topology optimized)', opt.make_deck2_opt(L), PRINTED, kind='printed', layout=L, variant=['optimized', 'optimus'], ex=explode('electronics deck')))
 
     for s, tag in ((1, 'L'), (-1, 'R')):
         parts.append(part(f'lift mast {tag}', claw.make_mast(s), PRINTED, kind='printed', variant='normal'))
-        parts.append(part(f'lift mast {tag} (topology optimized)', opt.make_mast_opt(s), PRINTED, kind='printed', variant='optimized', ex=explode(f'lift mast {tag}')))
+        parts.append(part(f'lift mast {tag} (topology optimized)', opt.make_mast_opt(s), PRINTED, kind='printed', variant=['optimized', 'optimus'], ex=explode(f'lift mast {tag}')))
 
     parts.append(part('camera pivot', cam.make_pivot(), PRINTED, kind='printed', variant='normal'))
-    parts.append(part('camera pivot (topology optimized)', opt.make_pivot_opt(), PRINTED, kind='printed', variant='optimized', ex=explode('camera pivot')))
+    parts.append(part('camera pivot (topology optimized)', opt.make_pivot_opt(), PRINTED, kind='printed', variant=['optimized', 'optimus'], ex=explode('camera pivot')))
 
     # Claw moving printed parts (Normal vs Optimized)
     parts.append(part('claw carriage', claw.make_carriage(), MOVING, 'carriage', kind='printed', variant='normal'))
@@ -67,7 +69,24 @@ def build_parts():
         parts.append(part(f'finger {tag}', claw.make_finger(s), MOVING, 'finger', kind='printed', side=s, variant='normal'))
         parts.append(part(f'finger {tag} (topology optimized)', opt.make_finger_opt(s), MOVING, 'finger', kind='printed', side=s, variant='optimized', ex=explode(f'finger {tag}')))
 
-    for var, mk_link in (('normal', claw.make_link), ('optimized', opt.make_link_opt)):
+    # --- Optimus Geared 4-Bar Parallel Gripper (variant='optimus', live gear-meshed 4-bar!) ---
+    parts.append(part('optimus base plate', og.make_base_plate(), '#d63031', 'carriage', kind='printed', variant='optimus', ex=explode('claw carriage')))
+    parts.append(part('optimus top bridge', og.make_top_bridge(), '#d63031', 'carriage', kind='printed', variant='optimus', ex=(explode('claw carriage')[0], 0, 26)))
+    parts.append(part('optimus grip servo (MG90S)', og.grip_servo_body(), '#3a3f48', 'carriage', kind='bought', variant='optimus', ex=(explode('claw carriage')[0], 0, -24)))
+    parts.append(part('optimus pinion (12T)', og.make_pinion(), '#e5e7eb', 'opt_rot', kind='printed', variant='optimus',
+                      piv=[og.X_PIN, og.Y_PIN, og.Z_GEAR_Z0], ratio=-(og.Z_MAS / og.Z_PIN), phase=180.0 / og.Z_PIN,
+                      ex=(explode('claw carriage')[0], 0, 8)))
+    for s, tag in ((1, 'L'), (-1, 'R')):
+        parts.append(part(f'optimus master gear {tag} (20T)', og.make_master_gear(s), '#f1f5f9', 'opt_rot', kind='printed', variant='optimus',
+                          piv=[og.X_MAS, s * og.Y_MAS, og.Z_GEAR_Z0], ratio=float(s), phase=0.0,
+                          ex=(explode('claw carriage')[0], s * 10, 10)))
+        parts.append(part(f'optimus idler link {tag}', og.make_idler_link(), '#cbd5e1', 'opt_rot', kind='printed', variant='optimus',
+                          piv=[og.X_IDL, s * og.Y_IDL, og.Z_IDL_Z0], ratio=float(s), phase=0.0,
+                          ex=(explode('claw carriage')[0] + 8, s * 12, 18)))
+        parts.append(part(f'optimus parallel jaw {tag}', og.make_jaw(s), '#e11d48', 'opt_jaw', kind='printed', side=s, variant='optimus',
+                          ex=(explode('claw carriage')[0] + 18, s * 22, 0)))
+
+    for var, mk_link in (('normal', claw.make_link), (['optimized', 'optimus'], opt.make_link_opt)):
         lk, slk = mk_link(False), mk_link(True)
         suffix = '' if var == 'normal' else ' (topology optimized)'
         for s in (1, -1):
@@ -87,11 +106,24 @@ def build_parts():
         sp = spacer.rotate([-90 if s > 0 else 90, 0, 0]).translate([claw.PIV_X, s * claw.MAST_Y[1], claw.PIV_Z + dz])
         parts.append(part(f'lift spacer {"L" if s > 0 else "R"}', sp, PRINTED, kind='printed', variant=None))
 
-    # --- Shared bought parts, exact sensors, servos, electronics, and fasteners ---
+    # --- Shared bought parts, exact sensors, RB0003 43x19mm wheels, RB0265 steel ball caster, servos, electronics ---
     for n, m in ch.bought_parts():
-        if n.startswith('ToF ') or n == 'line sensor board':
+        if (n.startswith('ToF ') or n == 'line sensor board' or n.startswith('wheel ') or n.startswith('caster ball')
+                or n.startswith('motor ')):
             continue
-        parts.append(part(n, m, '#222222' if n.startswith('wheel') else BOUGHT, variant=None))
+        parts.append(part(n, m, BOUGHT, variant=None))
+    for p_ in mv.n20_parts(part, explode):
+        p_['variant'] = None
+        parts.append(p_)
+    c_ball, c_house = ch.rb0265_caster_meshes()
+    parts.append(part('RB0265 12D steel ball (Ø12mm)', c_ball, '#e2e8f0', ex=explode('caster'), variant=None))
+    parts.append(part('RB0265 12D housing + M5 stud', c_house, '#94a3b8', ex=explode('caster'), variant=None))
+    for s, side in ((1, 'L'), (-1, 'R')):
+        tire, hub, shaft = ch.rb0003_wheel_meshes(s)
+        ex_w = explode(f'wheel {side}')
+        parts.append(part(f'wheel {side} tire (RB0003 43x19mm)', tire, '#1e1e1e', ex=ex_w, variant=None))
+        parts.append(part(f'wheel {side} white hub (3mm D-hole)', hub, '#f1f5f9', ex=ex_w, variant=None))
+        parts.append(part(f'motor {side} 3mm D-shaft', shaft, STEEL, ex=explode(f'motor {side}'), variant=None))
     for name, sx, sy, yaw, kind in ch.TOF:
         pcb, chip = ch.tof_module(sx, sy, yaw, kind)
         col = '#6a2c70' if kind == 'vl53v2' else '#1b6ca8'
@@ -121,9 +153,15 @@ def build_parts():
         parts.append(part(label, m, STEEL, 'tilt', kind='fastener', ex=explode('camera'), variant=None))
 
     for s, fs in zip((1, -1), claw.finger_servos(np.zeros(2))):
-        parts.append(part(f'finger servo {"L" if s > 0 else "R"} (SG90)', fs, '#3a3f48', 'carriage', variant=None))
+        parts.append(part(f'finger servo {"L" if s > 0 else "R"} (SG90)', fs, '#3a3f48', 'carriage', variant=['normal', 'optimized']))
     for label, m in mv.carriage_fasteners():
-        parts.append(part(label, m, STEEL, 'carriage', kind='fastener', ex=explode('claw carriage'), variant=None))
+        parts.append(part(label, m, STEEL, 'carriage', kind='fastener', ex=explode('claw carriage'), variant=['normal', 'optimized']))
+    for label, m in og.optimus_carriage_fasteners():
+        parts.append(part(label, m, STEEL, 'carriage', kind='fastener', ex=explode('claw carriage'), variant='optimus'))
+    for s, tag in ((1, 'L'), (-1, 'R')):
+        parts.append(part(f'optimus jaw {tag} M3 pivot bolts & nyloc nuts', og.optimus_jaw_fasteners(s), STEEL,
+                          'opt_jaw', kind='fastener', side=s, variant='optimus',
+                          ex=(explode('claw carriage')[0] + 18, s * 22, 6)))
 
     kit = Kit()
     mv.chassis_fasteners(kit)
@@ -155,7 +193,7 @@ def build_parts():
                      'lift_spacer.stl × 3', 'claw_carriage.stl', 'claw_finger_left.stl, claw_finger_right.stl',
                      'camera_tower.stl', 'camera_pivot.stl', 'camera_pocket.stl', 'camera_cover.stl'],
             electronics=[f'{n} × {q}' if q > 1 else n for n, q in mv.BOUGHT_COMMON]
-                        + [name for name, *_ in ITEMS[L]],
+                        + mv.bom_electronics(L),
             fasteners=[f'{label} × {n}' for label, n in sorted(counts.items())],
         )
 
@@ -171,18 +209,20 @@ def main():
         linkY=claw.LINK_Y[0], hinge=list(claw.HINGE),
         thetaD=claw.THETA_D, thetaU=claw.THETA_U,
         fingerOpen=math.degrees(claw.FINGER_OPEN), fingerClosed=math.degrees(claw.FINGER_CLOSED),
+        optimus=dict(xMas=og.X_MAS, yMas=og.Y_MAS, lArm=og.L_ARM,
+                     aClosed=og.ALPHA_CLOSED, aOpen=og.ALPHA_OPEN),
         layouts={L: v['label'] for L, v in LAYOUTS.items()},
     )
     ar = mv.arena()
     fea_path = OUT / 'fea_summary.json'
     fea = json.loads(fea_path.read_text(encoding='utf-8')) if fea_path.exists() else {}
 
-    # Enhance the proven Three.js template from make_viewer.py with two tabs: Normal | Topology Optimized
+    # Enhance the proven Three.js template from make_viewer.py with 3 tabs: Normal | Optimized | Optimus Gripper
     tpl = mv.TEMPLATE
     # 1. Add tab bar CSS + FEA badge CSS
-    tab_css = """  .tabs { display:grid; grid-template-columns:1fr 1fr; gap:4px; background:var(--bg); padding:3px;
+    tab_css = """  .tabs { display:grid; grid-template-columns:1fr 1fr 1fr; gap:4px; background:var(--bg); padding:3px;
     border-radius:8px; border:1px solid var(--line); margin:8px 0 6px; }
-  .tab { font:inherit; font-size:12px; font-weight:600; padding:6px 6px; border-radius:6px; border:0;
+  .tab { font:inherit; font-size:11.5px; font-weight:600; padding:6px 4px; border-radius:6px; border:0;
     background:transparent; color:var(--muted); cursor:pointer; text-align:center; }
   .tab.active { background:var(--accent); color:#ffffff; }
   #feaCard { background:var(--bg); border:1px solid var(--line); border-radius:7px; padding:7px 9px;
@@ -194,14 +234,55 @@ def main():
 </style>"""
     tpl = tpl.replace('</style>', tab_css, 1)
 
-    # 2. Add the two-tab switcher + FEA summary card right below the subtitle in #panel
+    # 2. Add the 3-tab switcher + FEA summary card right below the subtitle in #panel
     tab_html = """<div class="sub">Drag to orbit, scroll to zoom, right-drag to pan. Click a part to name it.</div>
   <div class="tabs" role="tablist">
     <button class="tab" id="tabNormal" data-variant="normal" role="tab">Normal</button>
-    <button class="tab active" id="tabOpt" data-variant="optimized" role="tab">Topology Optimized</button>
+    <button class="tab" id="tabOpt" data-variant="optimized" role="tab">Optimized</button>
+    <button class="tab active" id="tabOptimus" data-variant="optimus" role="tab">Optimus Hand</button>
   </div>
   <div id="feaCard"></div>"""
     tpl = tpl.replace('<div class="sub">Drag to orbit, scroll to zoom, right-drag to pan. Click a part to name it.</div>', tab_html, 1)
+
+    # 2b. Wire Optimus geared 4-bar parallel kinematics into Three.js scene & apply()
+    tpl = tpl.replace(
+        'const tiltGs = [], fingers = [], links = [], meshes = [], printed = [], exps = [], items = [];',
+        'const tiltGs = [], fingers = [], optRots = [], optJaws = [], links = [], meshes = [], printed = [], exps = [], items = [];',
+        1,
+    )
+    tpl = tpl.replace(
+        """  } else if (p.group === 'finger') {
+    const h = new THREE.Group(); h.position.set(G.hinge[0], p.side * G.hinge[1], 0); h.add(m); ex.add(h); carriage.add(ex);
+    ex.userData.ex = p.ex.map((v, i) => v - CARRIAGE_EX[i]);
+    fingers.push({ g: h, side: p.side });""",
+        """  } else if (p.group === 'finger') {
+    const h = new THREE.Group(); h.position.set(G.hinge[0], p.side * G.hinge[1], 0); h.add(m); ex.add(h); carriage.add(ex);
+    ex.userData.ex = p.ex.map((v, i) => v - CARRIAGE_EX[i]);
+    fingers.push({ g: h, side: p.side });
+  } else if (p.group === 'opt_rot') {
+    const h = new THREE.Group(); h.position.set(...p.piv); h.add(m); ex.add(h); carriage.add(ex);
+    ex.userData.ex = p.ex.map((v, i) => v - CARRIAGE_EX[i]);
+    optRots.push({ g: h, ratio: p.ratio, phase: p.phase });
+  } else if (p.group === 'opt_jaw') {
+    const h = new THREE.Group(); h.add(m); ex.add(h); carriage.add(ex);
+    ex.userData.ex = p.ex.map((v, i) => v - CARRIAGE_EX[i]);
+    optJaws.push({ g: h, side: p.side });""",
+        1,
+    )
+    tpl = tpl.replace(
+        'fingers.forEach(f => f.g.rotation.z = f.side * ph * D);',
+        """fingers.forEach(f => f.g.rotation.z = f.side * ph * D);
+  if (G.optimus) {
+    const u = Math.max(0, Math.min(1, (ph - G.fingerClosed) / (G.fingerOpen - G.fingerClosed)));
+    const aDeg = G.optimus.aClosed + u * (G.optimus.aOpen - G.optimus.aClosed);
+    const aRad = aDeg * D;
+    optRots.forEach(o => o.g.rotation.z = (o.ratio * aDeg + o.phase) * D);
+    optJaws.forEach(j => j.g.position.set(
+      G.optimus.xMas + G.optimus.lArm * Math.cos(aRad),
+      j.side * (G.optimus.yMas + G.optimus.lArm * Math.sin(aRad)), 0));
+  }""",
+        1,
+    )
 
     # 3. Add FEA details drawer next to the BOM drawer
     fea_drawer = """  <details id="bomBox"><summary style="cursor:pointer;font-weight:600;font-size:13px">Parts list for this layout</summary>
@@ -228,9 +309,16 @@ function vis() {
   const list = (t, a) => '<b>' + t + '</b><ul>' + a.map(x => '<li>' + x + '</li>').join('') + '</ul>';
   $('bom').innerHTML = list('Printed', b.printed) + list('Bought', b.electronics) + list('Screws, nuts, standoffs, ties', b.fasteners);
 }"""
-    new_vis = """let hw = false, variant = 'optimized';
+    new_vis = """let hw = false, variant = 'optimus';
 function renderFeaCard(L) {
-  if (!FEA || !FEA.mass_cog) { $('feaCard').textContent = 'Switch tabs to compare Normal vs Topology Optimized STLs.'; return; }
+  if (variant === 'optimus') {
+    $('feaCard').innerHTML =
+      '<b>Optimus Geared 4-Bar Parallel Hand</b><br>' +
+      '1× MG90S (12T→20T, 1.67× torque) · Printed: <b>16.9 g</b><br>' +
+      'Parallel gap: <b>33.6 – 76.1 mm</b> (50 mm Cube &amp; Cyl) · Collisions: <b>0</b>';
+    return;
+  }
+  if (!FEA || !FEA.mass_cog) { $('feaCard').textContent = 'Switch tabs to compare Normal, Optimized, and Optimus Hand.'; return; }
   const mc = FEA.mass_cog[variant][L];
   const mcN = FEA.mass_cog.normal[L], mcO = FEA.mass_cog.optimized[L];
   const dPrint = (100 * (mcO.printed_g - mcN.printed_g) / mcN.printed_g).toFixed(1);
@@ -251,19 +339,23 @@ function renderFeaCard(L) {
   rows += '</table>';
   $('feaDetails').innerHTML = rows + '<div style="margin-top:4px">3D H8 anisotropic FDM PLA FEA (3g shock + grip/torque). Collisions: 0.</div>';
 }
+function matchVar(pv, cur) {
+  if (!pv) return true;
+  return Array.isArray(pv) ? pv.includes(cur) : pv === cur;
+}
 function vis() {
   const L = $('lay').value, showE = $('showBoards').checked, showS = $('showScrews').checked;
   for (const { p, ex } of items) {
-    let v = (!p.layout || p.layout === L) && (!p.variant || p.variant === variant);
+    let v = (!p.layout || p.layout === L) && matchVar(p.variant, variant);
     if (p.kind === 'elec') v = v && showE;
     if (p.kind === 'fastener') v = v && showS;
-    if (hw && (p.group === 'carriage' || p.group === 'finger' || p.group === 'link')) v = false;
+    if (hw && (p.group === 'carriage' || p.group === 'finger' || p.group === 'link' || p.group === 'opt_rot' || p.group === 'opt_jaw')) v = false;
     ex.visible = v;
   }
   const b = BOM[L];
   $('layNote').textContent = b.note;
   const list = (t, a) => '<b>' + t + '</b><ul>' + a.map(x => '<li>' + x + '</li>').join('') + '</ul>';
-  $('bom').innerHTML = list('Printed (' + (variant === 'optimized' ? 'chassis_optimized/' : 'chassis/') + ')', b.printed)
+  $('bom').innerHTML = list('Printed (' + (variant === 'normal' ? 'chassis/' : 'chassis_optimized/') + ')', b.printed)
                      + list('Bought', b.electronics) + list('Screws, nuts, standoffs, ties', b.fasteners);
   renderFeaCard(L);
 }
