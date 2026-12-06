@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PeraBots Dot Board Layout</title>
+<title>PeraBots Board Layout</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -38,12 +38,13 @@ button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var
 .box,.box *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .box.drag{cursor:grabbing}
 .box svg{width:100%;height:100%;display:block}
-.hint{position:absolute;right:10px;bottom:8px;font-size:13px;color:#fff;background:#0009;padding:3px 8px;border-radius:4px;pointer-events:none}
+.hint{position:absolute;right:10px;top:10px;font-size:13px;color:#fff;background:#0009;padding:3px 8px;border-radius:4px;pointer-events:none}
 .side-tag{position:absolute;left:10px;top:10px;font:600 14px "IBM Plex Mono",monospace;color:#fff;background:#000a;padding:6px 10px;border-radius:5px;pointer-events:none}
 .fsbar{display:none;position:absolute;top:10px;right:10px;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .fsbar button{background:#fff;color:#15181d;border-color:#c3c8cf}
 .box:fullscreen{height:100vh;border-radius:0}.box:-webkit-full-screen{height:100vh;border-radius:0}
 .box.full{position:fixed;inset:0;height:100%;z-index:50;border-radius:0}
+.box:fullscreen .hint,.box:-webkit-full-screen .hint,.box.full .hint{display:none}
 .box:fullscreen .fsbar,.box:-webkit-full-screen .fsbar,.box.full .fsbar{display:flex}
 .side{display:grid;gap:16px;align-content:start}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px}
@@ -78,10 +79,13 @@ svg text{font-family:"IBM Plex Mono",monospace}
 <body>
 <header class="bar">
   <div>
-    <h1>PeraBots dot board layout</h1>
-    <p>7 × 9 cm green double-sided prototype board, 24 × 30 holes at 2.54 mm. Hole names: column letter + row number (A1 top-left on the component side). <a href="schematic.html">Schematic</a></p>
+    <h1>PeraBots controller board</h1>
+    <p id="sub">7 × 9 cm green double-sided prototype board, 24 × 30 holes at 2.54 mm. Hole names: column letter + row number (A1 top-left on the component side). <a href="schematic.html">Schematic</a></p>
   </div>
   <div class="ctl">
+    <span class="seg" role="group" aria-label="Board type">
+      <button id="kDot" aria-pressed="true">Dot board</button><button id="kStrip" aria-pressed="false">Stripboard</button>
+    </span>
     <span class="seg" role="group" aria-label="Board side">
       <button id="vTop" aria-pressed="true">Top</button><button id="vBot" aria-pressed="false">Bottom</button><button id="vX" aria-pressed="false">X-ray</button>
     </span>
@@ -156,7 +160,7 @@ const J3P = ['3V3','3V3','GND','GND','VDDA','VREF+','PB15','PB14','PB13','PB12',
 const sockHole = (j, n) => j === 'J2' ? id(n % 2 ? 4 : 5, (n - 1) >> 1) : id(n % 2 ? 18 : 19, (n - 1) >> 1);
 
 // Male headers on the top side: [hole, pin label, net]  (net null = pin present, not connected)
-const HDRS = [
+const HDRS_DOT = [
   {ref:'JM', name:'TB6612 motor driver', side:'L', note:'1×4 on row 4 + 2×3 below (D6 left empty). Cable to the driver in the base.',
    pins:[['A4','GND','GND'],['B4','3V3','+3V3'],['C4','AIN1','MOT_AIN1'],['D4','AIN2','MOT_AIN2'],['C5','BIN1','MOT_BIN1'],['D5','BIN2','MOT_BIN2'],['C6','STBY','MOT_STBY'],['C7','PWMA','MOT_PWMA'],['D7','PWMB','MOT_PWMB']]},
   {ref:'JEL', name:'Left encoder', side:'L', note:'GND · 3V3 · C1 · C2', pins:[['A8','GND','GND'],['B8','3V3','+3V3'],['C8','C1','ENC_L_A'],['D8','C2','ENC_L_B']]},
@@ -182,7 +186,7 @@ const HDRS = [
 
 // Bottom-side copper work. bus = bare tinned wire along a straight run of holes; bridge = solder
 // bridge between two neighbouring pads; jumper = insulated wire, path = holes it bends at.
-const LINKS = [
+const LINKS_DOT = [
   {k:'bus', a:'A1', b:'A30', net:'GND', why:'GND rail, left edge'},
   {k:'bus', a:'X1', b:'X30', net:'GND', why:'GND rail, right edge'},
   {k:'bus', a:'A30', b:'X30', net:'GND', why:'GND rail, bottom edge (joins both sides)'},
@@ -202,56 +206,140 @@ const LINKS = [
 for (const [n, net] of Object.entries(J2N)) {
   if (+n <= 6) continue;
   const r = (n - 1) >> 1;
-  LINKS.push(n % 2 ? {k:'bridge', a:id(4, r), b:id(3, r), net, why:`J2 pin ${n} (${J2P[n - 1]})`}
+  LINKS_DOT.push(n % 2 ? {k:'bridge', a:id(4, r), b:id(3, r), net, why:`J2 pin ${n} (${J2P[n - 1]})`}
                    : {k:'jumper', path:[id(5, r), id(2, r)], net, why:`J2 pin ${n} (${J2P[n - 1]}), over D${r + 1}/E${r + 1}`});
 }
 for (const [n, net] of Object.entries(J3N)) {
   if (+n <= 4) continue;
   const r = (n - 1) >> 1;
-  LINKS.push(n % 2 ? {k:'jumper', path:[id(18, r), id(21, r)], net, why:`J3 pin ${n} (${J3P[n - 1]}), over T${r + 1}/U${r + 1}`}
+  LINKS_DOT.push(n % 2 ? {k:'jumper', path:[id(18, r), id(21, r)], net, why:`J3 pin ${n} (${J3P[n - 1]}), over T${r + 1}/U${r + 1}`}
                    : {k:'bridge', a:id(19, r), b:id(20, r), net, why:`J3 pin ${n} (${J3P[n - 1]})`});
 }
 // Joined inside the DevEBox itself (its power planes): counted by the check, not drawn or built
-for (const [a, b, net] of [['E1','F1','+5V'],['E2','F2','+3V3'],['E3','F3','GND'],['S1','T1','+3V3'],['S2','T2','GND'],['F2','S1','+3V3'],['F3','S2','GND']])
-  LINKS.push({k:'board', path:[a, b], net, why:'inside the DevEBox'});
+const BOARD_LINKS = [['E1','F1','+5V'],['E2','F2','+3V3'],['E3','F3','GND'],['S1','T1','+3V3'],['S2','T2','GND'],['F2','S1','+3V3'],['F3','S2','GND']]
+  .map(([a, b, net]) => ({k:'board', path:[a, b], net, why:'inside the DevEBox'}));
 const COLR = n => n === 'GND' ? '#1b1b1b' : n === '+5V' ? '#e0262b' : n === '+3V3' ? '#f08a00' : n.startsWith('MOT') ? '#ff5a4a' : n.startsWith('ENC') ? '#f07fb0'
   : n.startsWith('UART') ? '#9b7bff' : n.startsWith('I2C4') ? '#38c172' : n.startsWith('I2C1') ? '#2fb6c9' : n.startsWith('SERVO') ? '#e3c22e' : n.startsWith('JOY') ? '#4f8dff'
   : n.startsWith('XSHUT') ? '#19a7a0' : n.startsWith('QTR') ? '#f0a33d' : '#888';
 
+
+// ================================ STRIPBOARD DESIGN ==========================================
+// Same board size, copper strips run along each ROW (left-right) on the bottom. A strip is one net
+// until it is cut: 'drill' = spot-face the copper ring off one hole (3.5 mm drill bit, by hand);
+// 'gap' = knife cut between two neighbouring holes (score twice, lift the sliver). Connectors
+// stand in COLUMNS so each pin lands on its own strip. Inner socket pins (J2 even, J3 odd) reach
+// the edge through insulated wire laid on the copper side; power is fed down by top-side links.
+const R = n => [...Array(n)].map((_, i) => i);
+const rowsIdx = list => list.map(i => i);
+const SIG_L = [3, 4, 5, 6, 7, 9, 16, 18, 19, 20];          // J2 rows (0-based) carrying signals to the left block
+const HDRS_STRIP = [
+  {ref:'JPWR', name:'Power block (buck in + TB6612 power)', side:'L', note:'B1/C1 +5V, B2/C2 3V3, B3/C3 GND. Buck 5 V into B1 and B3; TB6612 VCC/GND from C2/C3.',
+   pins:[['B1','+5V','+5V'],['C1','+5V','+5V'],['B2','3V3','+3V3'],['C2','3V3','+3V3'],['B3','GND','GND'],['C3','GND','GND']]},
+  {ref:'JM', name:'TB6612 motor driver', side:'L', note:'2×4 at B4–C7, C6 left empty (PD13 spare). Power from JPWR right above.',
+   pins:[['B4','AIN1','MOT_AIN1'],['C4','AIN2','MOT_AIN2'],['B5','BIN1','MOT_BIN1'],['C5','BIN2','MOT_BIN2'],['B6','STBY','MOT_STBY'],['B7','PWMA','MOT_PWMA'],['C7','PWMB','MOT_PWMB']]},
+  {ref:'JENC', name:'Both encoders', side:'L', note:'Row 8 left C1/C2, row 9 GND, row 10 right C1/C2, row 11 3V3.',
+   pins:[['B8','L C1','ENC_L_A'],['C8','L C2','ENC_L_B'],['B9','GND','GND'],['C9','GND','GND'],['B10','R C1','ENC_R_A'],['C10','R C2','ENC_R_B'],['B11','3V3','+3V3'],['C11','3V3','+3V3']]},
+  {ref:'JCAM', name:'ESP32-CAM UART', side:'L', note:'B17 TX → ESP IO14, C17 RX ← ESP IO13, GND on row 18.',
+   pins:[['B17','TX','UART2_TX'],['C17','RX','UART2_RX'],['B18','GND','GND'],['C18','GND','GND']]},
+  {ref:'JSV', name:'Servo signals (planned)', side:'L', note:'Signals only; GND from C18.', pins:[['B19','S1','SERVO1'],['C19','S2','SERVO2']]},
+  {ref:'JI2C', name:'Aux I2C + ToF I2C', side:'L', note:'Row 20 aux SCL/SDA (MPU + OLED), row 21 ToF SCL/SDA, row 22 3V3, row 23 GND.',
+   pins:[['B20','SCL4','I2C4_SCL'],['C20','SDA4','I2C4_SDA'],['B21','SCL1','I2C1_SCL'],['C21','SDA1','I2C1_SDA'],['B22','3V3','+3V3'],['C22','3V3','+3V3'],['B23','GND','GND'],['C23','GND','GND']]},
+  {ref:'JJOY', name:'5-way joystick', side:'R', note:'Module order top to bottom: COM UP DWN LFT RHT MID SET RST.',
+   pins:[['W3','COM','GND'],['W4','UP','JOY_UP'],['W5','DWN','JOY_DWN'],['W6','LFT','JOY_LFT'],['W7','RHT','JOY_RHT'],['W8','MID','JOY_MID'],['W9','SET','JOY_SET'],['W10','RST','JOY_RST']]},
+  {ref:'JXS', name:'ToF XSHUT 8…1', side:'R', note:'V4 = sensor 8 down to V11 = sensor 1.',
+   pins:[['V4','X8','XSHUT8'],['V5','X7','XSHUT7'],['V6','X6','XSHUT6'],['V7','X5','XSHUT5'],['V8','X4','XSHUT4'],['V9','X3','XSHUT3'],['V10','X2','XSHUT2'],['V11','X1','XSHUT1']]},
+  {ref:'JQTR', name:'QTR-8RC signals', side:'R', note:'D8 at V12 down to D1 at V19, LED control at V20. Power from JQP.',
+   pins:[['V12','D8','QTR_D8'],['V13','D7','QTR_D7'],['V14','D6','QTR_D6'],['V15','D5','QTR_D5'],['V16','D4','QTR_D4'],['V17','D3','QTR_D3'],['V18','D2','QTR_D2'],['V19','D1','QTR_D1'],['V20','IR','QTR_IR']]},
+  {ref:'JCP', name:'ESP32-CAM power', side:'B', note:'Rows 28–30: +5V · 3V3 · GND.', pins:[['F28','+5V','+5V'],['F29','3V3','+3V3'],['F30','GND','GND']]},
+  {ref:'JAUX', name:'Spare power', side:'B', note:'+5V · 3V3 · GND.', pins:[['N28','+5V','+5V'],['N29','3V3','+3V3'],['N30','GND','GND']]},
+  {ref:'JQP', name:'QTR-8RC power', side:'B', note:'QTR VCC needs 5 V.', pins:[['S28','+5V','+5V'],['S29','3V3','+3V3'],['S30','GND','GND']]},
+];
+const LINKS_STRIP = [
+  // top-side wire links (component side, insulated, flat on the board; long ones run under the DevEBox)
+  {k:'link', path:['A3','A9'], net:'GND', why:'GND row 3 to the row 9 GND strip'},
+  {k:'link', path:['A9','A18'], net:'GND', why:'GND to the row 18 strip (JCAM / servo GND)'},
+  {k:'link', path:['A18','A23'], net:'GND', why:'GND to the row 23 strip (I2C GND)'},
+  {k:'link', path:['D2','D11'], net:'+3V3', why:'3V3 row 2 to the row 11 strip (encoder 3V3)'},
+  {k:'link', path:['D11','D22'], net:'+3V3', why:'3V3 to the row 22 strip (I2C 3V3)'},
+  {k:'link', path:['X3','X2'], net:'GND', why:'Joystick COM strip to GND'},
+  {k:'link', path:['H1','H28'], net:'+5V', why:'+5V from row 1 to the row 28 bus, under the DevEBox'},
+  {k:'link', path:['I2','I29'], net:'+3V3', why:'3V3 from row 2 to the row 29 bus, under the DevEBox'},
+  {k:'link', path:['K3','K30'], net:'GND', why:'GND from row 3 to the row 30 bus, under the DevEBox'},
+];
+for (const r of SIG_L) { const n = 2 * r + 2;      // J2 even pin of this row: copper-side wire to column A
+  LINKS_STRIP.push({k:'jumper', path:[id(5, r), id(0, r)], net:J2N[n], why:`J2 pin ${n} (${J2P[n - 1]}) out to the A–B strip, over C–E`}); }
+for (const r of [3, 4, 5, 6, 7, 8, 9]) { const n = 2 * r + 1;   // J3 odd (joystick) pins: copper-side wire to column X
+  LINKS_STRIP.push({k:'jumper', path:[id(18, r), id(23, r)], net:J3N[n], why:`J3 pin ${n} (${J3P[n - 1]}) out to the W–X strip, over T–V`}); }
+const gap = (a, b, r) => [id(a, r), id(a + 1, r)];
+const CUTS_STRIP = {
+  drill: R(22).map(r => id(11, r)).concat(['E23']),                                   // L1–L22 split left/right, E23
+  gap: [].concat(
+    R(19).map(i => gap(4, 5, i + 3)),                                                 // E|F rows 4–22
+    SIG_L.map(r => gap(1, 2, r)),                                                     // B|C on signal rows
+    [8, 10, 17, 21].map(r => gap(3, 4, r)),                                           // D|E on power rows
+    R(17).map(i => gap(18, 19, i + 3)),                                               // S|T rows 4–20
+    R(8).map(i => gap(21, 22, i + 2))),                                               // V|W rows 3–10
+};
+const DESIGNS = {
+  dot:   {name:'Dot board', HDRS:HDRS_DOT, LINKS:LINKS_DOT, CUTS:null},
+  strip: {name:'Stripboard', HDRS:HDRS_STRIP, LINKS:LINKS_STRIP, CUTS:CUTS_STRIP},
+};
+
 // ================================ CONNECTIVITY + CHECK =======================================
-const holeNet = {}, holeWhat = {};       // hole -> declared net ; hole -> descriptions
+let KIND = 'dot', HDRS, LINKS, CUTS, holeNet, holeWhat, par, CHK, drilled, gapSet;
 const note = (h, t) => (holeWhat[h] = holeWhat[h] || []).push(t);
 const declare = (h, net, t) => { if (net) { (holeNet[h] = holeNet[h] || new Set()).add(net); } note(h, t); };
-for (let n = 1; n <= 44; n++) {
-  declare(sockHole('J2', n), J2N[n] || null, `J2 pin ${n} · ${J2P[n - 1]}${J2N[n] ? ' · ' + J2N[n] : ' (not used)'}`);
-  declare(sockHole('J3', n), J3N[n] || null, `J3 pin ${n} · ${J3P[n - 1]}${J3N[n] ? ' · ' + J3N[n] : ' (not used)'}`);
-}
-for (const h of HDRS) for (const [hole, lab, net] of h.pins) declare(hole, net, `${h.ref} pin ${lab} (${h.name})`);
 const linkHoles = L => {
-  if (L.k === 'jumper' || L.k === 'board') return L.path.slice(0, 1).concat(L.path.slice(-1));
+  if (L.k === 'jumper' || L.k === 'board' || L.k === 'link') return L.path.slice(0, 1).concat(L.path.slice(-1));
   const [c1, r1] = parse(L.a), [c2, r2] = parse(L.b), out = [];
   const n = Math.max(Math.abs(c2 - c1), Math.abs(r2 - r1));
   for (let i = 0; i <= n; i++) out.push(id(c1 + Math.sign(c2 - c1) * i, r1 + Math.sign(r2 - r1) * i));
   return out;
 };
-// Union-find over holes joined by copper
-const par = {};
 const find = h => (par[h] ??= h) === h ? h : (par[h] = find(par[h]));
 const join = (a, b) => { par[find(a)] = find(b); };
-for (const L of LINKS) { const hs = linkHoles(L); hs.forEach(h => { join(hs[0], h); if (L.k === 'board') return; if (L.k !== 'jumper' || h === hs[0] || h === hs[hs.length - 1]) note(h, `${L.k === 'bus' ? 'tinned wire' : L.k} · ${L.why}`); }); }
+function build(kind) {
+  KIND = kind; ({HDRS, LINKS, CUTS} = DESIGNS[kind]);
+  holeNet = {}; holeWhat = {}; par = {};
+  drilled = new Set(CUTS ? CUTS.drill : []);
+  gapSet = new Set(CUTS ? CUTS.gap.map(([a, b]) => a + '|' + b) : []);
+  for (let n = 1; n <= 44; n++) {
+    declare(sockHole('J2', n), J2N[n] || null, `J2 pin ${n} · ${J2P[n - 1]}${J2N[n] ? ' · ' + J2N[n] : ' (not used)'}`);
+    declare(sockHole('J3', n), J3N[n] || null, `J3 pin ${n} · ${J3P[n - 1]}${J3N[n] ? ' · ' + J3N[n] : ' (not used)'}`);
+  }
+  for (const h of HDRS) for (const [hole, lab, net] of h.pins) declare(hole, net, `${h.ref} pin ${lab} (${h.name})`);
+  if (CUTS) {                                   // copper strips along every row, broken by the cuts
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c + 1 < COLS; c++) {
+      const a = id(c, r), b = id(c + 1, r);
+      if (!drilled.has(a) && !drilled.has(b) && !gapSet.has(a + '|' + b)) join(a, b);
+    }
+    for (const h of drilled) note(h, 'track cut: copper drilled off this hole');
+  }
+  for (const L of LINKS.concat(BOARD_LINKS)) { const hs = linkHoles(L); hs.forEach(h => { join(hs[0], h); if (L.k === 'board') return;
+    note(h, `${L.k === 'bus' ? 'tinned wire' : L.k === 'link' ? 'top-side wire link' : L.k === 'jumper' ? (CUTS ? 'copper-side insulated wire' : 'jumper') : L.k} · ${L.why}`); }); }
+  CHK = runCheck();
+}
 function runCheck() {
   const groups = {};
   for (const [h, nets] of Object.entries(holeNet)) for (const n of nets) (groups[find(h)] = groups[find(h)] || new Set()).add(n);
   const shorts = Object.values(groups).filter(s => s.size > 1).map(s => [...s].join(' + '));
-  // every net: all holes declaring it must be one copper group
   const byNet = {};
   for (const [h, nets] of Object.entries(holeNet)) for (const n of nets) (byNet[n] = byNet[n] || new Set()).add(find(h));
   const opens = Object.entries(byNet).filter(([, s]) => s.size > 1).map(([n, s]) => `${n} (${s.size} separate pieces)`);
   const unused = HDRS.flatMap(h => h.pins.filter(p => p[2]).map(p => [h.ref, p]))
     .filter(([, p]) => !Object.entries(holeNet).some(([h, s]) => h !== p[0] && s.has(p[2]) && find(h) === find(p[0])));
-  return {shorts, opens, unused, nets: Object.keys(byNet).length};
+  // a wire or pin that sits in a drilled-out hole has no copper
+  const onCut = [...drilled].filter(h => holeNet[h] || LINKS.some(L => linkHoles(L).includes(h)));
+  // unused MCU pins that a strip ties to something (only matters on stripboard)
+  const tied = [];
+  if (CUTS) for (const j of ['J2', 'J3']) for (let n = 1; n <= 44; n++) {
+    const h = sockHole(j, n), map = j === 'J2' ? J2N : J3N;
+    if (map[n]) continue;
+    const grp = find(h), other = Object.entries(holeNet).find(([k, s]) => k !== h && find(k) === grp);
+    if (other) tied.push(`${j} pin ${n} (${(j === 'J2' ? J2P : J3P)[n - 1]}) joined to ${[...other[1]][0]} at ${other[0]}`);
+  }
+  return {shorts, opens, unused, onCut, tied, nets: Object.keys(byNet).length};
 }
-const CHK = runCheck();
 
 // ================================ DRAWING ====================================================
 const S = 10;                                   // svg units per mm
@@ -268,22 +356,50 @@ const selHoles = () => new Set(sel && sel.holes || []);
 function board() {
   let g = `<defs><radialGradient id="pad" cx=".35" cy=".35" r=".8"><stop offset="0" stop-color="#f4f6f8"/><stop offset=".6" stop-color="#c3c8ce"/><stop offset="1" stop-color="#9aa1a9"/></radialGradient>
     <linearGradient id="fr4" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#23824f"/><stop offset="1" stop-color="#17663c"/></linearGradient>
-    <radialGradient id="solder" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#cfd4d9"/><stop offset="1" stop-color="#8f969e"/></radialGradient></defs>`;
+    <radialGradient id="solder" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#cfd4d9"/><stop offset="1" stop-color="#8f969e"/></radialGradient>
+    <linearGradient id="srbp" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c79a5e"/><stop offset="1" stop-color="#a97a42"/></linearGradient>
+    <linearGradient id="cu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f0b27a"/><stop offset=".5" stop-color="#d4874b"/><stop offset="1" stop-color="#b86a33"/></linearGradient></defs>`;
+  if (CUTS) {
+    g += `<rect x="0" y="0" width="${BW * S}" height="${BH * S}" fill="url(#srbp)" stroke="#7a5428" stroke-width="3"/>`;
+  } else {
   g += `<rect x="-6" y="-6" width="${BW * S + 12}" height="${BH * S + 12}" rx="4" fill="#d8c79a"/>`;     // FR4 edge
   g += `<rect x="0" y="0" width="${BW * S}" height="${BH * S}" fill="url(#fr4)"/>`;
-  for (const [mx, my] of [[3, 3], [BW - 3, 3], [3, BH - 3], [BW - 3, BH - 3]]) {
+  }
+  if (!CUTS) for (const [mx, my] of [[3, 3], [BW - 3, 3], [3, BH - 3], [BW - 3, BH - 3]]) {
     const x = (view === 'bot' ? BW - mx : mx) * S;
     g += `<circle cx="${x}" cy="${my * S}" r="${2.6 * S}" fill="url(#pad)"/><circle cx="${x}" cy="${my * S}" r="${1.6 * S}" fill="#5b6168"/>`;
   }
   // coordinates on the margins
-  for (let c = 0; c < COLS; c++) g += `<text x="${X(c)}" y="${(MY - 2.6) * S}" font-size="13" fill="#d7f0df" text-anchor="middle">${LET[c]}</text><text x="${X(c)}" y="${(BH - MY + 3.6) * S}" font-size="13" fill="#d7f0df" text-anchor="middle">${LET[c]}</text>`;
+  for (let c = 0; c < COLS; c++) g += `<text x="${X(c)}" y="${(MY - 2.6) * S}" font-size="13" fill="${CUTS ? '#3b2711' : '#d7f0df'}" text-anchor="middle">${LET[c]}</text><text x="${X(c)}" y="${(BH - MY + 3.6) * S}" font-size="13" fill="${CUTS ? '#3b2711' : '#d7f0df'}" text-anchor="middle">${LET[c]}</text>`;
   for (let r = 0; r < ROWS; r++) { const l = view === 'bot' ? BW - MX + 2.4 : MX - 2.4, rr = view === 'bot' ? MX - 2.4 : BW - MX + 2.4;
-    g += `<text x="${l * S}" y="${Y(r) + 4.5}" font-size="12" fill="#d7f0df" text-anchor="middle">${r + 1}</text><text x="${rr * S}" y="${Y(r) + 4.5}" font-size="12" fill="#d7f0df" text-anchor="middle">${r + 1}</text>`; }
+    g += `<text x="${l * S}" y="${Y(r) + 4.5}" font-size="12" fill="${CUTS ? '#3b2711' : '#d7f0df'}" text-anchor="middle">${r + 1}</text><text x="${rr * S}" y="${Y(r) + 4.5}" font-size="12" fill="${CUTS ? '#3b2711' : '#d7f0df'}" text-anchor="middle">${r + 1}</text>`; }
+  return g;
+}
+function strips() {
+  let g = '';
+  const x0 = Math.min(X(0), X(COLS - 1)) - 11, w = Math.abs(X(COLS - 1) - X(0)) + 22;
+  for (let r = 0; r < ROWS; r++) g += `<rect x="${x0}" y="${Y(r) - 10.5}" width="${w}" height="21" rx="2" fill="url(#cu)"/>`;
+  for (const [a, b] of CUTS.gap) {                   // knife cut between two holes
+    const [xa, y] = XY(a), [xb] = XY(b), xm = (xa + xb) / 2;
+    g += `<rect x="${xm - 2.6}" y="${y - 12}" width="5.2" height="24" fill="#8a5c2c" stroke="#5a3a17" stroke-width="1"/>`;
+  }
+  for (const h of drilled) {                          // spot-faced hole: copper ring gone
+    const [x, y] = XY(h);
+    g += `<circle cx="${x}" cy="${y}" r="12" fill="#a97a42" stroke="#6b4720" stroke-width="2"/><circle cx="${x}" cy="${y}" r="8" fill="#8f6534"/>`;
+  }
   return g;
 }
 function holes(dim) {
   let g = '';
   const sh = selHoles();
+  if (CUTS) {
+    if (view !== 'top') g += strips();
+    for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) {
+      const h = id(c, r), nets = holeNet[h], on = (nets && [...nets].some(hit)) || sh.has(h);
+      g += `<g class="hole" data-h="${h}"><circle cx="${X(c)}" cy="${Y(r)}" r="${on ? 9 : 6}" fill="${on ? 'none' : (view === 'top' ? '#e3c592' : 'none')}" ${on ? 'stroke="#ff7a00" stroke-width="5"' : ''}/><circle cx="${X(c)}" cy="${Y(r)}" r="4.6" fill="#1a120a"/></g>`;
+    }
+    return g;
+  }
   for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) {
     const h = id(c, r), nets = holeNet[h], on = (nets && [...nets].some(hit)) || sh.has(h);
     g += `<g class="hole" data-h="${h}"><circle class="pad" cx="${X(c)}" cy="${Y(r)}" r="9" fill="url(#pad)" ${on ? 'stroke="#ff7a00" stroke-width="5"' : ''} opacity="${dim ? .55 : 1}"/><circle cx="${X(c)}" cy="${Y(r)}" r="4.6" fill="#101214"/></g>`;
@@ -310,6 +426,8 @@ function topSide() {
       <text x="${(x0 + x1) / 2}" y="${Y(10) + 16}" font-size="14" fill="#c6cfdf" text-anchor="middle">STM32H743</text>
       <text x="${(x0 + x1) / 2}" y="${y0 + 22}" font-size="13" fill="#c6cfdf" text-anchor="middle">plugs into J2 + J3 · 40 × 68 mm</text></g>`;
   }
+  // top-side wire links (stripboard)
+  for (const L of LINKS.filter(l => l.k === 'link')) g += wire(L, view === 'x' ? .9 : 1);
   // male headers
   for (const h of HDRS) {
     const on = sel && sel.ref === h.ref;
@@ -340,7 +458,7 @@ function wire(L, alpha) {
     const [x1, y1] = XY(L.a), [x2, y2] = XY(L.b);
     return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${lit ? '#ff7a00' : 'url(#solder)'}" stroke-width="15" stroke-linecap="round" opacity="${alpha}"/><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#ffffff" stroke-opacity=".5" stroke-width="3" stroke-linecap="round" opacity="${alpha}"/>`;
   }
-  // jumper: insulated wire, arched so it visibly hops over the pads it crosses
+  // jumper / link: insulated wire, arched so it visibly hops over the pads it crosses
   const pts = L.path.map(XY);
   let d = `M${pts[0][0]} ${pts[0][1]}`;
   for (let i = 1; i < pts.length; i++) {
@@ -356,9 +474,9 @@ function wire(L, alpha) {
 function bottomSide(alpha) {
   let g = '';
   // solder joints on every populated hole (socket + header pins)
-  for (const h of Object.keys(holeWhat)) { const [x, y] = XY(h); g += `<circle cx="${x}" cy="${y}" r="8" fill="url(#solder)" opacity="${alpha}"/>`; }
+  for (const h of Object.keys(holeWhat)) { if (drilled.has(h)) continue; const [x, y] = XY(h); g += `<circle cx="${x}" cy="${y}" r="8" fill="url(#solder)" opacity="${alpha}"/>`; }
   const order = {bus: 0, bridge: 1, jumper: 2};
-  for (const L of LINKS.filter(l => l.k !== 'board').sort((a, b) => order[a.k] - order[b.k])) g += wire(L, alpha);
+  for (const L of LINKS.filter(l => l.k !== 'board' && l.k !== 'link').sort((a, b) => order[a.k] - order[b.k])) g += wire(L, alpha);
   return g;
 }
 function draw() {
@@ -367,7 +485,8 @@ function draw() {
   else if (view === 'bot') g += holes(false) + bottomSide(1);
   else g += holes(false) + bottomSide(.45) + topSide();
   svg.innerHTML = g;
-  document.getElementById('tag').textContent = view === 'top' ? 'TOP SIDE (components)' : view === 'bot' ? 'BOTTOM SIDE (solder, mirrored as you see it flipped)' : 'X-RAY (top over bottom wiring)';
+  const kind = CUTS ? 'STRIPBOARD' : 'DOT BOARD';
+  document.getElementById('tag').textContent = kind + ' · ' + (view === 'top' ? 'TOP SIDE (components)' : view === 'bot' ? (CUTS ? 'COPPER SIDE (strips + cuts, mirrored as you see it flipped)' : 'BOTTOM SIDE (solder, mirrored as you see it flipped)') : 'X-RAY (top over bottom wiring)');
 }
 
 // ================================ VIEW: pan / zoom / full screen =============================
@@ -472,19 +591,41 @@ document.getElementById('q').addEventListener('input', e => {
 });
 
 // ================================ BUILD STEPS ================================================
-const STEPS = [];
+let STEPS = [];
 const step = (grp, text, holesList, v) => STEPS.push({grp, text, holes: holesList, v});
-step('1. Prepare', 'Mark A1 on the component side (top-left corner, letters along the top). Tin every pad you will use with a little solder.', ['A1'], 'top');
-step('2. DevEBox sockets (top)', 'Solder the 2×22 female socket J2 into E1–F22. Plug the DevEBox in first so it holds both sockets straight.', ['E1', 'F22'], 'top');
-step('2. DevEBox sockets (top)', 'Solder the 2×22 female socket J3 into S1–T22 (13 holes inside from F to S). Check the 5V pins of J2 land at E1/F1.', ['S1', 'T22'], 'top');
-for (const h of HDRS) step('3. Male headers (top)', `${h.ref}: ${h.name}. Pins ${h.pins.map(p => p[0]).join(' ')}. ${h.note}`, h.pins.map(p => p[0]), 'top');
-for (const L of LINKS.filter(l => l.k === 'bus')) step('4. Rails and buses (bottom, bare tinned wire)', `${L.a} → ${L.b}: ${L.why}. Solder at every pad.`, linkHoles(L), 'bot');
-for (const L of LINKS.filter(l => l.k === 'bridge')) step('5. Solder bridges (bottom)', `${L.a} ↔ ${L.b}: ${L.net} · ${L.why}`, [L.a, L.b], 'bot');
-for (const L of LINKS.filter(l => l.k === 'jumper')) step('6. Insulated jumpers (bottom)', `${L.path.join(' → ')}: ${L.net} · ${L.why}`, L.path, 'bot');
-step('7. Test before plugging in', 'Meter in continuity mode: A1 to X30 beeps (GND); B2 to W29 beeps (3V3); 3V3 to GND does NOT beep; +5V (D27) to GND does NOT beep.', ['A1', 'X30', 'B2', 'W29', 'D27'], 'bot');
-step('7. Test before plugging in', 'Power JPWR with 5 V and no DevEBox: J2 E1 reads 5 V. Then plug in the DevEBox: B2 reads 3.3 V.', ['D27', 'E1', 'B2'], 'top');
+function buildSteps() {
+  STEPS = [];
+  if (!CUTS) {
+    step('1. Prepare', 'Mark A1 on the component side (top-left corner, letters along the top). Tin every pad you will use with a little solder.', ['A1'], 'top');
+  } else {
+    step('1. Prepare', 'Mark A1 on the component side (top-left, letters along the top). Strips run left-right along each row on the copper side. Flip the board: on the copper side A1 is top-RIGHT.', ['A1'], 'top');
+    step('2. Cut the strips (copper side, before soldering anything)', `Drill out the copper at ${CUTS.drill.join(' ')}: hold a 3.5 mm drill bit in your fingers and twist it in each hole until the copper ring is gone. Every row 1–22 is split under the DevEBox at L.`, CUTS.drill, 'bot');
+    const byRow = {};
+    for (const [a, b] of CUTS.gap) (byRow[parse(a)[1]] = byRow[parse(a)[1]] || []).push([a, b]);
+    for (const r of Object.keys(byRow).map(Number).sort((x, y) => x - y))
+      step('2. Cut the strips (copper side, before soldering anything)', `Row ${r + 1}: knife cuts between ${byRow[r].map(([a, b]) => a + '|' + b).join(', ')}. Score twice with a sharp blade, lift the sliver, check no copper hair bridges the gap.`, byRow[r].flat(), 'bot');
+    step('2. Cut the strips (copper side, before soldering anything)', 'Meter check every cut: no beep across it. A missed cut here becomes a short later and is hard to find once parts are on.', CUTS.gap.flat().slice(0, 8), 'bot');
+  }
+  const g2 = CUTS ? '3' : '2', g3 = CUTS ? '4' : '3';
+  step(`${g2}. DevEBox sockets (top)`, 'Solder the 2×22 female socket J2 into E1–F22. Plug the DevEBox in first so it holds both sockets straight.', ['E1', 'F22'], 'top');
+  step(`${g2}. DevEBox sockets (top)`, 'Solder the 2×22 female socket J3 into S1–T22 (13 holes inside from F to S). Check the 5V pins of J2 land at E1/F1.', ['S1', 'T22'], 'top');
+  for (const h of HDRS) step(`${g3}. Male headers (top)`, `${h.ref}: ${h.name}. Pins ${h.pins.map(p => p[0]).join(' ')}. ${h.note}`, h.pins.map(p => p[0]), 'top');
+  if (CUTS) {
+    for (const L of LINKS.filter(l => l.k === 'link')) step('5. Wire links (top side, insulated)', `${L.path.join(' → ')}: ${L.net} · ${L.why}`, L.path, 'top');
+    for (const L of LINKS.filter(l => l.k === 'jumper')) step('6. Copper-side wires (insulated, soldered onto the strip)', `${L.path.join(' → ')}: ${L.net} · ${L.why}`, L.path, 'bot');
+    step('7. Test before plugging in', 'Continuity: B3 to K30 beeps (GND); B2 to I29 beeps (3V3); B1 to H28 beeps (+5V); 3V3 to GND and +5V to GND do NOT beep. Then check each pair of neighbouring header pins in JM, JENC, JI2C does NOT beep.', ['B3', 'K30', 'B2', 'I29', 'B1', 'H28'], 'top');
+    step('7. Test before plugging in', 'Power JPWR (B1 +5V, B3 GND) with no DevEBox: E1 reads 5 V. Plug in the DevEBox: B2 reads 3.3 V.', ['B1', 'B3', 'E1', 'B2'], 'top');
+  } else {
+    for (const L of LINKS.filter(l => l.k === 'bus')) step('4. Rails and buses (bottom, bare tinned wire)', `${L.a} → ${L.b}: ${L.why}. Solder at every pad.`, linkHoles(L), 'bot');
+    for (const L of LINKS.filter(l => l.k === 'bridge')) step('5. Solder bridges (bottom)', `${L.a} ↔ ${L.b}: ${L.net} · ${L.why}`, [L.a, L.b], 'bot');
+    for (const L of LINKS.filter(l => l.k === 'jumper')) step('6. Insulated jumpers (bottom)', `${L.path.join(' → ')}: ${L.net} · ${L.why}`, L.path, 'bot');
+    step('7. Test before plugging in', 'Meter in continuity mode: A1 to X30 beeps (GND); B2 to W29 beeps (3V3); 3V3 to GND does NOT beep; +5V (D27) to GND does NOT beep.', ['A1', 'X30', 'B2', 'W29', 'D27'], 'bot');
+    step('7. Test before plugging in', 'Power JPWR with 5 V and no DevEBox: J2 E1 reads 5 V. Then plug in the DevEBox: B2 reads 3.3 V.', ['D27', 'E1', 'B2'], 'top');
+  }
+}
 let done = {};
-try { done = JSON.parse(localStorage.getItem('pb-dotboard-steps') || '{}'); } catch (e) {}
+const doneKey = () => 'pb-' + KIND + 'board-steps';
+const loadDone = () => { try { done = JSON.parse(localStorage.getItem(doneKey()) || '{}'); } catch (e) { done = {}; } };
 function renderSteps() {
   let g = '', last = '';
   STEPS.forEach((s, i) => {
@@ -498,7 +639,7 @@ function renderSteps() {
 }
 document.getElementById('steps').addEventListener('click', e => {
   const c = e.target.closest('[data-c]');
-  if (c) { done[c.dataset.c] = c.checked; try { localStorage.setItem('pb-dotboard-steps', JSON.stringify(done)); } catch (er) {} renderSteps(); return; }
+  if (c) { done[c.dataset.c] = c.checked; try { localStorage.setItem(doneKey(), JSON.stringify(done)); } catch (er) {} renderSteps(); return; }
   const li = e.target.closest('[data-s]'); if (!li) return;
   const s = STEPS[+li.dataset.s];
   if (s.v !== 'x' && view !== 'x') setView(s.v);
@@ -508,23 +649,36 @@ document.getElementById('steps').addEventListener('click', e => {
 });
 
 // ================================ TABLES =====================================================
+function cmpHtml() {
+  const d = DESIGNS.dot, st = DESIGNS.strip;
+  const ops = k => k === 'dot' ? [d.LINKS.filter(l => l.k === 'bus').length, d.LINKS.filter(l => l.k === 'bridge').length, d.LINKS.filter(l => l.k === 'jumper').length, 0, 0]
+    : [0, 0, st.LINKS.filter(l => l.k !== 'board').length, st.CUTS.drill.length, st.CUTS.gap.length];
+  const [a, b] = [ops('dot'), ops('strip')];
+  return `<h2 style="margin-top:16px">Dot board vs stripboard (this design)</h2><div class="scroll"><table><thead><tr><th></th><th>Dot board</th><th>Stripboard</th></tr></thead><tbody>`
+    + [['Tinned rails / buses', a[0], b[0]], ['Solder bridges', a[1], b[1]], ['Wires (insulated)', a[2], b[2]], ['Drilled track cuts', a[3], b[3]], ['Knife cuts between holes', a[4], b[4]]]
+      .map(r => `<tr><td>${r[0]}</td><td class="m">${r[1]}</td><td class="m">${r[2]}</td></tr>`).join('') + '</tbody></table></div>'
+    + '<p>The DevEBox headers are two rows of pins side by side with different signals, so on stripboard every socket row needs a knife cut between the rows (E|F, S|T). That is most of the cut count. Stripboard pays off with chips and single-row parts; for this board the dot board is quicker and less error-prone.</p>';
+}
+function renderTables() {
 document.getElementById('check').innerHTML =
   `<div class="chk"><span class="dot" style="background:${CHK.shorts.length ? 'var(--bad)' : 'var(--ok)'}"></span>${CHK.shorts.length} shorts</div>`
   + CHK.shorts.map(s => `<p style="color:var(--bad)">${esc(s)}</p>`).join('')
   + `<div class="chk"><span class="dot" style="background:${CHK.opens.length ? 'var(--bad)' : 'var(--ok)'}"></span>${CHK.opens.length} open connections</div>`
   + CHK.opens.map(s => `<p style="color:var(--bad)">${esc(s)}</p>`).join('')
   + `<div class="chk"><span class="dot" style="background:${CHK.unused.length ? 'var(--bad)' : 'var(--ok)'}"></span>${CHK.unused.length} header pins not reaching the STM32</div>`
-  + `<p>Computed from this layout when the page loads: every hole is traced through the rails, bridges and jumpers, then compared with the schematic nets (${CHK.nets} nets).</p>`;
+  + `<div class="chk"><span class="dot" style="background:${CHK.onCut.length ? 'var(--bad)' : 'var(--ok)'}"></span>${CHK.onCut.length} parts or wires in a drilled-out hole</div>`
+  + (CUTS ? `<div class="chk"><span class="dot" style="background:${CHK.tied.length ? 'var(--bad)' : 'var(--ok)'}"></span>${CHK.tied.length} unused STM32 pins tied to a signal by a strip</div>` + CHK.tied.map(t => `<p style="color:var(--bad)">${esc(t)}</p>`).join('') : '')
+  + `<p>Computed from this layout when the page loads: every hole is traced through the ${CUTS ? 'copper strips (minus the cuts), links and wires' : 'rails, bridges and jumpers'}, then compared with the schematic nets (${CHK.nets} nets).</p>`
+  + cmpHtml();
 document.getElementById('conn').innerHTML = '<thead><tr><th>Ref</th><th>Plugs into</th><th>Holes</th></tr></thead><tbody>'
   + HDRS.map(h => `<tr style="cursor:pointer" data-r="${h.ref}"><td class="m">${h.ref}</td><td>${esc(h.name)}</td><td class="m">${h.pins[0][0]}–${h.pins[h.pins.length - 1][0]}</td></tr>`).join('') + '</tbody>';
-document.getElementById('conn').addEventListener('click', e => { const r = e.target.closest('[data-r]'); if (r) { pickRef(r.dataset.r); box.scrollIntoView({block: 'center'}); } });
-const nPins = HDRS.reduce((n, h) => n + h.pins.length, 0);
-const nJump = LINKS.filter(l => l.k === 'jumper').length;
+  const nPins = HDRS.reduce((n, h) => n + h.pins.length, 0);
+  const nJump = LINKS.filter(l => l.k === 'jumper' || l.k === 'link').length;
 document.getElementById('parts').innerHTML = '<thead><tr><th>Part</th><th>Qty</th></tr></thead><tbody>' + [
-  ['Double-sided green prototype board 7 × 9 cm (24 × 30 holes, 2.54 mm)', '1'],
+  CUTS ? ['Stripboard (Veroboard) 7 × 9 cm or cut to 24 × 30 holes, strips along the 24-hole rows', '1'] : ['Double-sided green prototype board 7 × 9 cm (24 × 30 holes, 2.54 mm)', '1'],
   ['Female header 2×22, 2.54 mm (or 2 × 1×22 side by side), for the DevEBox', '2'],
   ['Male pin header 1×40, 2.54 mm, break into the pieces listed above', `${Math.ceil(nPins / 40)} (${nPins} pins)`],
-  ['Tinned copper wire 0.5 mm for rails and buses', 'about 60 cm'],
+  CUTS ? ['3.5 mm drill bit (hand spot-face) + sharp craft knife for the track cuts', `${CUTS.drill.length} holes, ${CUTS.gap.length} knife cuts`] : ['Tinned copper wire 0.5 mm for rails and buses', 'about 60 cm'],
   ['Insulated jumper wire, 30 AWG wire-wrap or thin hook-up', `about 1 m (${nJump} jumpers)`],
   ['Schottky diode 1N5819 in the JPWR +5 V lead (optional, stops USB back-feed)', '1'],
 ].map(r => `<tr><td>${esc(r[0])}</td><td class="m">${esc(r[1])}</td></tr>`).join('') + '</tbody>';
@@ -532,9 +686,29 @@ document.getElementById('legend').innerHTML = [['#d9dde2', 'Tinned rail / bus'],
   ['#ff5a4a', 'Motor'], ['#f07fb0', 'Encoders'], ['#9b7bff', 'UART'], ['#38c172', 'Aux I2C'], ['#2fb6c9', 'ToF I2C'], ['#19a7a0', 'XSHUT'], ['#f0a33d', 'QTR'], ['#4f8dff', 'Joystick'], ['#e3c22e', 'Servo']]
   .map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('');
 
-renderSteps();
-idle();
-draw();
+}
+document.getElementById('conn').addEventListener('click', e => { const r = e.target.closest('[data-r]'); if (r) { pickRef(r.dataset.r); box.scrollIntoView({block: 'center'}); } });
+function useDesign(k) {
+  build(k);
+  buildSteps();
+  loadDone();
+  sel = null;
+  document.getElementById('kDot').setAttribute('aria-pressed', String(k === 'dot'));
+  document.getElementById('kStrip').setAttribute('aria-pressed', String(k === 'strip'));
+  document.getElementById('sub').firstChild.textContent = k === 'dot'
+    ? '7 × 9 cm green double-sided prototype board, 24 × 30 holes at 2.54 mm. Hole names: column letter + row number (A1 top-left on the component side). '
+    : '7 × 9 cm stripboard (Veroboard), 24 × 30 holes, copper strips along each row. Cut the strips with a 3.5 mm drill bit (by hand) or a knife; no etching needed. ';
+  try { localStorage.setItem('pb-board-kind', k); } catch (e) {}
+  renderSteps();
+  renderTables();
+  idle();
+  draw();
+}
+document.getElementById('kDot').onclick = () => useDesign('dot');
+document.getElementById('kStrip').onclick = () => useDesign('strip');
+let k0 = 'dot';
+try { k0 = localStorage.getItem('pb-board-kind') === 'strip' ? 'strip' : 'dot'; } catch (e) {}
+useDesign(k0);
 fit();
 }
 </script>
