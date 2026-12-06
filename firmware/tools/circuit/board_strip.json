@@ -302,7 +302,7 @@
    "pin": 21,
    "hole": "S11",
    "mcu": "PE7",
-   "net": null
+   "net": "LED_R"
   },
   {
    "ref": "J2",
@@ -330,7 +330,7 @@
    "pin": 23,
    "hole": "S12",
    "mcu": "PB1",
-   "net": null
+   "net": "LED_G"
   },
   {
    "ref": "J2",
@@ -386,7 +386,7 @@
    "pin": 27,
    "hole": "S14",
    "mcu": "PA7",
-   "net": null
+   "net": "LED_B"
   },
   {
    "ref": "J2",
@@ -633,6 +633,7 @@
    "name": "Power block (buck in + TB6612 power)",
    "note": "B1/C1 +5V, B2/C2 3V3, B3/C3 GND. Buck 5 V into B1 and B3; TB6612 VCC/GND from C2/C3.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "B1",
@@ -671,6 +672,7 @@
    "name": "TB6612 motor driver",
    "note": "2×4 at B4–C7, C6 left empty (PD13 spare). Power from JPWR right above.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "B4",
@@ -714,6 +716,7 @@
    "name": "Both encoders",
    "note": "Row 8 left C1/C2, row 9 GND, row 10 right C1/C2, row 11 3V3.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "B8",
@@ -762,6 +765,7 @@
    "name": "ESP32-CAM UART",
    "note": "B17 TX → ESP IO14, C17 RX ← ESP IO13, GND on row 18.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "B17",
@@ -790,6 +794,7 @@
    "name": "Servo signals (planned)",
    "note": "Signals only; GND from C18.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "B19",
@@ -808,6 +813,7 @@
    "name": "Aux I2C + ToF I2C",
    "note": "Row 20 aux SCL/SDA (MPU + OLED), row 21 ToF SCL/SDA, row 22 3V3, row 23 GND.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "B20",
@@ -856,6 +862,7 @@
    "name": "5-way joystick",
    "note": "Module order top to bottom: COM UP DWN LFT RHT MID SET RST.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "W3",
@@ -904,6 +911,7 @@
    "name": "ToF XSHUT 8…1",
    "note": "V4 = sensor 8 down to V11 = sensor 1.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "V4",
@@ -952,6 +960,7 @@
    "name": "QTR-8RC signals",
    "note": "D8 at V12 down to D1 at V19, LED control at V20. Power from JQP.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "V12",
@@ -1005,6 +1014,7 @@
    "name": "ESP32-CAM power",
    "note": "Rows 28–30: +5V · 3V3 · GND.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "F28",
@@ -1028,6 +1038,7 @@
    "name": "Spare power",
    "note": "+5V · 3V3 · GND.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "N28",
@@ -1051,6 +1062,7 @@
    "name": "QTR-8RC power",
    "note": "QTR VCC needs 5 V.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "S28",
@@ -1570,6 +1582,6 @@
  "check": {
   "shorts": 0,
   "opens": 0,
-  "nets": 46
+  "nets": 49
  }
 }

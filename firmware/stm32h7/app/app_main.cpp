@@ -15,6 +15,7 @@ import mpu6050;
 import odometry;
 import oled;
 import joystick;
+import rgb_led;
 
 /* Exposed in RAM so PeraBots Studio / OpenOCD CLI can inspect all sensors live */
 extern "C" {
@@ -72,6 +73,7 @@ volatile uint8_t  g_oled_menu       = 0U;     // 1 = action menu open
 volatile uint8_t  g_joy_keys        = 0U;     // Joystick keys held: bit0 UP 1 DWN 2 LFT 3 RHT 4 MID 5 SET 6 RST
 volatile uint8_t  g_run_active      = 0U;     // 1 = run started from the OLED menu (mission logic hooks here)
 volatile uint32_t g_run_start_ms    = 0U;
+volatile uint8_t  g_rgb_led         = 0U;     // KY-016 colour shown: bit0 R, bit1 G, bit2 B
 
 void SysTick_Handler(void) {
     HAL_IncTick();
@@ -532,6 +534,7 @@ extern "C" void app_init(void) {
     motor::init();          // TB6612FNG PD8-PD15 + encoders PC6/PC7 (TIM8), PA8/PA9 (TIM1), 1 kHz TIM6
     mpu6050::init();        // MPU-6050 on I2C4 PB6/PB7; gyro bias calibrates over the first second (keep still)
     diag::init();           // SSD1306 OLED on I2C4 too (0x3C) + K2 (PC5) page button
+    rgb_led::init();        // KY-016 status light: R PE7, G PB1, B PA7
 
     char note[96];
     std::snprintf(note, sizeof(note), "reset=%s,tof_mask=0x%02X", kResetNames[g_reset_cause],
@@ -747,7 +750,16 @@ extern "C" void app_loop(void) {
     // 5) Diagnostic OLED (bounded: <= one 64-byte I2C chunk per pass)
     diag::service(now);
 
-    // 6) Status LED heartbeat
+    // 6) KY-016 status light: red blink = fault (SD error / a ToF that was found went offline),
+    //    green = run, green flash = idle, + blue = camera link alive
+    {
+        const bool fault = (g_sd_state == 2U) || ((g_tof.present_mask & ~g_tof.online_mask) != 0U);
+        const bool cam_ok = diag::last_rx_ms != 0U && (now - diag::last_rx_ms) < 1500U;
+        rgb_led::status(now, fault, g_run_active != 0U, cam_ok);
+        g_rgb_led = rgb_led::shown();
+    }
+
+    // 7) On-board LED heartbeat
     uint32_t period_ms = 800U;
     if (g_pkt.rx_count > 0U || g_tof.online_mask != 0U) {
         period_ms = (g_pkt.obj_color != vision::ObjColor::None) ? 100U : 300U;

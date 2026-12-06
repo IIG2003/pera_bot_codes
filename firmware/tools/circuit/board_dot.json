@@ -302,7 +302,7 @@
    "pin": 21,
    "hole": "S11",
    "mcu": "PE7",
-   "net": null
+   "net": "LED_R"
   },
   {
    "ref": "J2",
@@ -330,7 +330,7 @@
    "pin": 23,
    "hole": "S12",
    "mcu": "PB1",
-   "net": null
+   "net": "LED_G"
   },
   {
    "ref": "J2",
@@ -386,7 +386,7 @@
    "pin": 27,
    "hole": "S14",
    "mcu": "PA7",
-   "net": null
+   "net": "LED_B"
   },
   {
    "ref": "J2",
@@ -633,6 +633,7 @@
    "name": "AMS1117 3.3 V, aux sensors",
    "note": "Female 1×3: GND A1 · OUT B1 · IN C1 (OUT is the middle pin; turn the module so IN faces the DevEBox). Feeds the left 3V3 rail B2–B20: TB6612 logic, encoders, MPU-6050, OLED (~35 mA).",
    "female": true,
+   "module": null,
    "pins": [
     {
      "hole": "A1",
@@ -656,6 +657,7 @@
    "name": "AMS1117 3.3 V, ToF sensors",
    "note": "Female 1×3: IN V28 · OUT W28 · GND X28. Feeds the ToF rail (B21–B29, row 29, W column): 8× VL53L0X (~160 mA, peaks ~300 mA).",
    "female": true,
+   "module": null,
    "pins": [
     {
      "hole": "V28",
@@ -679,6 +681,7 @@
    "name": "TB6612 motor driver",
    "note": "1×4 on row 4 + 2×3 below (D6 left empty). Cable to the driver in the base.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "A4",
@@ -732,6 +735,7 @@
    "name": "Left encoder",
    "note": "GND · 3V3 · C1 · C2",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "A8",
@@ -760,6 +764,7 @@
    "name": "Right encoder",
    "note": "GND · 3V3 · C1 · C2",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "A10",
@@ -788,6 +793,7 @@
    "name": "ESP32-CAM UART",
    "note": "C17 → ESP IO14, D17 ← ESP IO13. Pin B17 is 3V3: leave it unconnected at the camera end.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "A17",
@@ -816,6 +822,7 @@
    "name": "Servo signals (planned)",
    "note": "Signal + GND only; servos need their own 5 V supply.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "A19",
@@ -839,6 +846,7 @@
    "name": "Aux I2C: MPU-6050 + OLED",
    "note": "GND · 3V3 · SCL · SDA. Y-cable or daisy-chain to both modules.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "A20",
@@ -867,6 +875,7 @@
    "name": "ToF I2C bus (8× VL53L0X)",
    "note": "GND · 3V3 · SCL · SDA to the ToF distribution cable.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "A21",
@@ -895,6 +904,7 @@
    "name": "5-way joystick",
    "note": "Same order as the module header: COM UP DWN LFT RHT MID SET RST (top to bottom).",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "V3",
@@ -939,10 +949,40 @@
    ]
   },
   {
+   "ref": "JLED",
+   "name": "KY-016 RGB LED (plugs in, stands upright)",
+   "note": "Female 1×4 at H26–K26: R (PE7) · G (PB1) · B (PA7) · GND. The KY-016 pins plug straight in; LED faces away from the DevEBox, clear of its micro-USB. Check your module is printed R G B - in that order.",
+   "female": true,
+   "module": "ky016",
+   "pins": [
+    {
+     "hole": "H26",
+     "label": "R",
+     "net": "LED_R"
+    },
+    {
+     "hole": "I26",
+     "label": "G",
+     "net": "LED_G"
+    },
+    {
+     "hole": "J26",
+     "label": "B",
+     "net": "LED_B"
+    },
+    {
+     "hole": "K26",
+     "label": "GND",
+     "net": "GND"
+    }
+   ]
+  },
+  {
    "ref": "JXS",
    "name": "ToF XSHUT 8…1",
    "note": "U4 = sensor 8 down to U11 = sensor 1.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "U4",
@@ -991,6 +1031,7 @@
    "name": "QTR-8RC signals",
    "note": "D8 at U12 down to D1 at U19, LED control at U20. Power from JQP.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "U12",
@@ -1044,6 +1085,7 @@
    "name": "Power in (5 V buck)",
    "note": "Rows 27–30: +5V · (empty) · 3V3 · GND. Feed 5 V + GND here.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "D27",
@@ -1067,6 +1109,7 @@
    "name": "ESP32-CAM power",
    "note": "+5V and GND to the camera.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "J27",
@@ -1090,6 +1133,7 @@
    "name": "Spare power",
    "note": "Extra 5 V / 3V3 / GND.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "N27",
@@ -1113,6 +1157,7 @@
    "name": "QTR-8RC power",
    "note": "QTR VCC needs 5 V.",
    "female": false,
+   "module": null,
    "pins": [
     {
      "hole": "R27",
@@ -1268,6 +1313,42 @@
    ],
    "net": "GND",
    "why": "Joystick COM to GND, over W3"
+  },
+  {
+   "kind": "jumper",
+   "holes": [
+    "S11",
+    "H26"
+   ],
+   "net": "LED_R",
+   "why": "J3 pin 21 (PE7) to JLED R, under the DevEBox"
+  },
+  {
+   "kind": "jumper",
+   "holes": [
+    "S12",
+    "I26"
+   ],
+   "net": "LED_G",
+   "why": "J3 pin 23 (PB1) to JLED G, under the DevEBox"
+  },
+  {
+   "kind": "jumper",
+   "holes": [
+    "S14",
+    "J26"
+   ],
+   "net": "LED_B",
+   "why": "J3 pin 27 (PA7) to JLED B, under the DevEBox"
+  },
+  {
+   "kind": "jumper",
+   "holes": [
+    "K26",
+    "K30"
+   ],
+   "net": "GND",
+   "why": "JLED GND down to the GND bus (row 30), over the +5V and 3V3T buses"
   },
   {
    "kind": "bridge",
@@ -1661,6 +1742,6 @@
  "check": {
   "shorts": 0,
   "opens": 0,
-  "nets": 48
+  "nets": 51
  }
 }

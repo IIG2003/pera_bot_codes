@@ -127,6 +127,7 @@ cd ~/projects/perabots; and xmake studio
 | **ESP32-CAM UART2** | `TX → RX` | `PD5` → ESP32 `IO14` | `115200` baud: `$IR`, `$TOF`, OTA ACKs |
 | **ESP32-CAM Ground** | `GND` | `GND` ↔ ESP32 `GND` | Mandatory common ground |
 | **User UI** | `K1` / `K2` / `D2` | `PE3` (Cal) / `PC5` (Start) / `PA1` (LED) | `K1` triggers 2-min arena calibration |
+| **RGB status LED (KY-016)** | `R` / `G` / `B` | `PE7` / `PB1` / `PA7` (J3-21 / 23 / 27) | Plugs upright into **JLED** (H26–K26) on the dot board. Red blink = fault (SD error, or a ToF that was found went offline). Green = run started (OLED menu START). Green flash = idle. Blue is added while the camera link is up. At 3.3 V the G/B dies are dim through the module's 150 Ω (swap them for ~22 Ω for full brightness). |
 
 ### Drive Train (`stm32h7/app/drivers/motor.cppm`) — all on header **J2**, one block
 

@@ -876,6 +876,9 @@ def ui_test(host, mon, results, t_start=32.0):
     time.sleep(1.3)
     mon.ctrl("joy 0")
     s_stop = settle()
+    results.append(("rgb: green solid while running, + blue with camera link",
+                    s_run.get("rgb", 0) & 2 and s_run.get("rgb", 0) & 4 and not s_run.get("rgb", 0) & 1,
+                    f"rgb bits while running = {s_run.get('rgb')} (1 R, 2 G, 4 B)"))
     results.append(("ui: START run needs confirm, RST hold ends it",
                     s_one.get("run") == 0 and s_run.get("run") == 1 and s_stop.get("run") == 0,
                     f"after 1 MID run={s_one.get('run')}, after confirm run={s_run.get('run')}, after RST hold run={s_stop.get('run')}"))

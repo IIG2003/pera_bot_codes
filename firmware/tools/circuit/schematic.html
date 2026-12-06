@@ -132,7 +132,8 @@ const MCU_R = [
   ['PB2','XSHUT1','J3-22'],['PE8','XSHUT2','J3-20'],['PE10','XSHUT3','J3-18'],['PE12','XSHUT4','J3-16'],
   ['PE14','XSHUT5','J3-14'],['PB10','XSHUT6','J3-12'],['PB12','XSHUT7','J3-10'],['PB14','XSHUT8','J3-8'],null,
   ['PB15','JOY_UP','J3-7'],['PB13','JOY_DWN','J3-9'],['PB11','JOY_LFT','J3-11'],['PE15','JOY_RHT','J3-13'],
-  ['PE13','JOY_MID','J3-15'],['PE11','JOY_SET','J3-17'],['PE9','JOY_RST','J3-19'],
+  ['PE13','JOY_MID','J3-15'],['PE11','JOY_SET','J3-17'],['PE9','JOY_RST','J3-19'],null,
+  ['PE7','LED_R','J3-21'],['PB1','LED_G','J3-23'],['PA7','LED_B','J3-27'],
 ];
 // Symbols: x,y = body top-left; w = body width; left/right pins; top/bottom power pins
 const SYMS = [
@@ -179,6 +180,9 @@ const SYMS = [
    bom:['3.3 V regulator, aux sensors', 'AMS1117-3.3 module (MD0493) in a 1x3 female socket: TB6612 logic, encoders, MPU-6050, OLED (~35 mA)']},
   {ref:'U9', val:'AMS1117-3.3 ToF (UT)', x:1420, y:1450, w:150, lab:'BL', left:[['IN','+5V','3']], right:[['OUT','+3V3T','2']], bottom:[['GND','GND','1']],
    bom:['3.3 V regulator, ToF sensors', 'AMS1117-3.3 module (MD0493) in a 1x3 female socket: 8x VL53L0X (~160 mA, peaks ~300 mA)']},
+  {ref:'D1', val:'KY-016 RGB LED', x:1840, y:1300, w:170,
+   left:[['R','LED_R','R'],['G','LED_G','G'],['B','LED_B','B']], bottom:[['-','GND','-']],
+   bom:['RGB status LED module', 'KY-016, common cathode, 150 ohm resistors on board (G / B dim at 3.3 V: ~22 ohm for full brightness)']},
   {ref:'M1', val:'Gripper servos (planned)', x:250, y:1250, w:170, lab:'R', right:[], left:[['SIG1','SERVO1','1'],['SIG2','SERVO2','2']],
    bom:['Servos (planned)','Separate 5 V servo supply']},
 ];
