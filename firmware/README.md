@@ -54,7 +54,6 @@ Every page opens in your browser and has the same orange page bar at the top, so
 | Schematic (click a wire to see where it goes) | `tools/circuit/schematic.html` |
 | Dot-board layout (hole by hole) | `tools/circuit/perfboard.html` |
 | Shopping list (tick what you bought) | `tools/circuit/shopping.html` |
-| Option 2 concept review | `tools/circuit/concept_option2.html` |
 
 ```fish
 open cad/chassis_optimized/robot_assembly.html     # or double-click the file in Finder
@@ -119,7 +118,7 @@ Tip: "FoS" means *factor of safety*. 2 means the part could take twice the load 
 3. Rebuild the 3D parts and the viewer (section 3).
 4. Added a new page? Give it the page bar too:
    ```fish
-   cd tools/circuit; python3 add_nav.py index.html schematic.html perfboard.html shopping.html concept_option2.html
+   cd tools/circuit; python3 add_nav.py index.html schematic.html perfboard.html shopping.html
    ```
 
 ### 6. Firmware (the boards)
@@ -202,6 +201,52 @@ ToF4 left 70°, ToF5 right 70°, ToF6 left, ToF7 right, ToF8 back. Line sensor D
 
 Each run saves its logs in `sim/out/<date_time>/`. They pile up (about 2 MB each); delete old ones when you
 don't need them: `rm -rf sim/out/20261205_*` (that example removes every run from 5 Dec).
+
+### 7b. What we found (simulation results, 6–7 Dec)
+
+**We build Option 2 "Mars Rover".** Both designs were trained the same way and tested on the same 1000 random
+worlds (about a third of them carrying a 40 g block in the jaws):
+
+| | Option 2 (Mars Rover) | Option 1 (side lift arm) |
+|---|---|---|
+| Score (lower = better) | **174** | 3960 (23x worse) |
+| Tipped over | **0 of 1000** | 174 of 1000 |
+| Drive tests finished / accuracy | 100 % / 16 mm | 80 % / 112 mm |
+| Line following | 2.0 mm off, 99 % finished | 2.5 mm off, 89 % finished |
+
+Why: with a block in the jaws Option 1's centre of gravity moves in front of the wheel axle, so every brake or
+reverse tips its nose down. Option 2 weighs 461 g with its centre of gravity 20 mm behind the axle (x -12 mm,
+z 66 mm), so it stays planted. Option 1's simulator models and its tab in the 3D viewer are removed; its CAD files
+stay in `cad/chassis` because Option 2 is built from the same parts.
+
+**Trained controller vs hand-tuned** (Option 2, 1000 unseen worlds):
+
+| | Score | Drive error | Line error | Time per line track | Tipped |
+|---|---|---|---|---|---|
+| Hand-tuned PID | 237 | 12.5 mm | 3.3 mm | 15.6 s | 0 |
+| **Trained PID (in the firmware)** | **174** | 13.9 mm | **2.0 mm** | **12.2 s** | 0 |
+| Trained LQR | 184 | 15.5 mm | 2.1 mm | 12.3 s | 0 |
+
+The simple PID won once trained, so the firmware uses it. Most of the remaining drive error is the gyro being off
+by up to 2 % in the random worlds: calibrating on the real robot removes that.
+
+**Maze turns.** Option 2 is 158 mm wide and 202 mm long; its jaws reach 135 mm in front of the wheels, so spinning
+on the spot sweeps a 257 mm circle, wider than a maze corridor (238 mm). 90° turns are still safe (the jaws only
+sweep towards the open exit). 180° turns in a dead end scraped the wall in every test, so the robot now reverses
+out, centred between the walls with its side ToF, until the jaws are past the wall ends, then turns. Result over 400
+random maze turns: **0 wall touches**, 0 tips, 1.1° heading error. The arm can't fix this itself: it lifts straight
+up (53 mm) but can't pull back, and even raised the jaws stay below the 100 mm walls.
+
+**Bugs the simulator caught before the real robot did:**
+- the physics gyro read only 71 % of the real turn rate (MuJoCo was asked for the tilted inertia frame); fixed in
+  the trainer and in `stm32_sim`
+- at top speed both motors ran flat out and steering had nothing left (the heading drifted 11° when reversing):
+  the controller now gives up speed, never steering
+- a move counted as done before the robot reached its target; it now waits until it is within 4 mm / 1°
+
+**Not done yet:** the mission logic (Trial 1 obstacle field, Trial 2 maze, Trial 3 line + piece), so the full run
+cannot be watched yet; the servo driver; calibration on the real robot (send `T` and `F`, give us the SD card);
+the camera is not used for driving yet (idea: pan-scan at junctions to spot dead ends and tiles from far away).
 
 ### 8. Before the competition (12 Dec)
 
@@ -286,7 +331,7 @@ Build folders (`*/build/`) are safe to delete too, they come back on the next bu
 | `pcb/` | KiCad 10 carrier PCB design & 3D viewers |
 | `cad/chassis/` | 3D robot scripts (manifold3d): chassis, deck, lift, camera, top cover, layouts, collision and mass checks |
 | `cad/chassis_optimized/` | Printable STLs, topology-optimized parts, Optimus Hand, Option 2 (Mars Rover), FEA, 3D viewer (`robot_assembly.html`) |
-| `tools/circuit/` | Wiring map, schematic, dot-board layout, shopping list, concept pages, `board_dot.json` for the CAD |
+| `tools/circuit/` | Wiring map, schematic, dot-board layout, shopping list, `board_dot.json` for the CAD |
 | `sim/` | Software-in-the-loop simulator (`sim/out/` keeps each run's logs) |
 | `docs/` | Official PeraBots 2026 Rulebook (`UNIVERSITY_CATEGORY_FINAL_ROUND_RULEBOOK.pdf`) |
 

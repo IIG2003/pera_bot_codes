@@ -240,7 +240,9 @@ def build_parts():
             or nm.startswith('screws: lift')
             or nm.startswith('screws: camera')
         )
-        filtered.append(dict(p_, variant='optimus' if is_opt1_only else None))
+        if is_opt1_only:
+            continue                     # Option 1 only (side lift arm, low camera): Option 2 is the robot now
+        filtered.append(dict(p_, variant=None))
 
     # Option 2: Dedicated Clean Electronics Deck + Center Backhoe Boom + Compact Wrist + Mars Rover Mast!
     for L in LAYOUTS:
@@ -327,7 +329,7 @@ def main():
     tpl = tpl.replace('</style>', tab_css, 1)
     # the Normal claw carriage is gone: the Optimus base plate carries the same explode vector
     tpl = tpl.replace("const CARRIAGE_EX = PARTS.find(p => p.name === 'claw carriage').ex;",
-                      "const CARRIAGE_EX = PARTS.find(p => p.name === 'optimus base plate').ex;", 1)
+                      "const CARRIAGE_EX = (PARTS.find(p => p.name === 'Option 2 compact center wrist') || {ex: [0, 0, 0]}).ex;", 1)
     # one electronics layout only: drop the picker, keep its description
     tpl = tpl.replace('<div class="row"><label for="lay">Electronics layout</label>\n    <select id="lay"></select>',
                       '<div class="row"><label>Electronics</label>\n    <select id="lay" style="display:none"></select>', 1)
@@ -336,10 +338,6 @@ def main():
     # page switcher (same pages as the circuit tools' bar) instead of the long text cards; the
     # build notes fold into a closed "About this build" drawer
     tab_html = """<nav id="pbnav" aria-label="PeraBots pages"></nav>
-  <div class="tabs" role="tablist">
-    <button class="tab" id="tabOptimus" data-variant="optimus" role="tab">Current Build</button>
-    <button class="tab active" id="tabOption2" data-variant="option2" role="tab">Option 2: Mars Rover</button>
-  </div>
   <div class="sub">Drag to orbit, scroll to zoom, right-drag to pan. Click a part to name it.</div>
   <details id="aboutBox"><summary>About this build</summary>
     <div id="feaCard"></div><div class="sub" id="layNote"></div></details>"""
@@ -360,8 +358,7 @@ def main():
   const path = decodeURIComponent(location.pathname);
   const base = /\/cad\/[^/]+\/[^/]*$/.test(path) ? '../../tools/circuit/' : '../firmware/tools/circuit/';
   const pages = [['#', '3D assembly', true], [base + 'index.html', 'Wiring map'], [base + 'schematic.html', 'Schematic'],
-                 [base + 'perfboard.html', 'Dot board'], [base + 'shopping.html', 'Shopping list'],
-                 [base + 'concept_option2.html', 'Concept: Option 2']];
+                 [base + 'perfboard.html', 'Dot board'], [base + 'shopping.html', 'Shopping list']];
   document.getElementById('pbnav').innerHTML = pages.map(([h, t, cur]) =>
     '<a href="' + h + '"' + (cur ? ' aria-current="page"' : '') + '>' + t + '</a>').join('');
 })();
