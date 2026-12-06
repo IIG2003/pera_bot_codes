@@ -170,7 +170,36 @@ Shares the aux bus with the MPU-6050 (wire both in parallel; the OLED is `0x3C`,
 - Never stalls the control loop: it redraws into RAM at 5 Hz and sends at most one changed 64-byte chunk (~1.7 ms) per loop pass.
 - Yellow band: page name, uptime, page n/5, then `C:` camera link (`ok` means vision packets arrived in the last 1.5 s), `S:` SD (`LOG`/`ERR`/`PAU`/`---`), `G:` gyro (`ok`/`cal`/`--`), `T` ToF sensors online.
 - Pages: **SYSTEM** (reset cause, with `ALERT` after an IWDG/brownout reset; loop Hz and worst pass; UART rx/drops; SD file/size/errors; OLED/ToF bus errors), **LINE** (8 QTR bars plus the line-position marker), **TOF** (8 distances in mm), **DRIVE** (encoders, PWM, fail-safe count, x/y, heading gyro vs encoder), **VISION** (object colour/dx/distance, path type, line error, packet age).
-- Pages rotate every 4 s. Press **K2** (`PC5`, on the DevEBox board) to step through them manually; auto-rotate stops after the first press. Over ST-Link you can also set `g_oled_page_req = 0..4`.
+- Pages rotate every 4 s until you press a key.
+
+### Menu joystick (5-way module `MD1073`: UP / DWN / LFT / RHT / MID + SET + RST) — `joystick.cppm`
+
+All 7 keys plug into **one row of header J3** (odd pins 7–19), in the same order as the module's header. COM goes to GND, and the STM32's internal pull-ups do the rest (no resistors, no 5 V).
+
+| Module pin | COM | UP | DWN | LFT | RHT | MID | SET | RST |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| STM32 | GND | `PB15` | `PB13` | `PB11` | `PE15` | `PE13` | `PE11` | `PE9` |
+| J3 pin | **3** (or 4) | **7** | **9** | **11** | **13** | **15** | **17** | **19** |
+
+| Key | Pages showing | Action menu open |
+| :--- | :--- | :--- |
+| `LFT` / `RHT` | previous / next page | `LFT` = close menu |
+| `MID` | open this page's actions | run the selected action (risky ones: press `MID` twice) |
+| `UP` / `DWN` | — | move the selection (hold to repeat) |
+| `SET` | screen off (sleep) | screen off |
+| `RST` | hold 1 s = **STOP motors** (works any time, even with the screen off) | close menu |
+| `K2` (on the board) | next page | — |
+
+- Page actions:
+  - **SYSTEM:** auto-sleep on/off, auto-rotate on/off, reboot STM32 (confirm).
+  - **LINE:** IR emitters on/off, calibrate (sweep the robot for 5 s).
+  - **TOF:** rescan the sensors.
+  - **DRIVE:** STOP, speed +20 / -20, reset odometry (confirm).
+- Every action is written to the SD log (`#EVT ... ui ...`) and shows a short confirmation on the bottom row.
+- **Screen sleep:** the display turns off after 2 minutes without a key press (SSD1306 display-off: dark, microamps, picture kept). Any key or `K2` wakes it, and the waking press does nothing else. While it's asleep, no drawing and no I2C traffic.
+- `RST` on this module is an ordinary key, not a reset. Don't wire it to `NRST`.
+- Module unplugged: every key reads as released and the robot runs normally.
+- ST-Link globals: `g_joy_keys` (keys held), `g_oled_page`, `g_oled_on`, `g_oled_menu`; `g_oled_page_req = 0..4` picks a page (and wakes the screen).
 - The new ST-Link globals `g_loop_hz` and `g_loop_max_us` show main-loop health.
 
 > **CRITICAL — `GA12-N20` (`RB0267`) Encoder Wiring:**  

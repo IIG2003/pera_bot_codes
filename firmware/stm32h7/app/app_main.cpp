@@ -14,6 +14,7 @@ import motor;
 import mpu6050;
 import odometry;
 import oled;
+import joystick;
 
 /* Exposed in RAM so PeraBots Studio / OpenOCD CLI can inspect all sensors live */
 extern "C" {
@@ -65,6 +66,10 @@ volatile uint8_t  g_gyro_ok         = 0U;     // 1 = gyro healthy + calibrated (
 volatile uint32_t g_loop_hz         = 0U;     // Passes in the last second
 volatile uint32_t g_loop_max_us     = 0U;     // Longest pass in the last second
 volatile uint8_t  g_oled_page_req   = 0xFFU;  // Studio / OpenOCD: set 0..4 to pick an OLED page
+volatile uint8_t  g_oled_page       = 0U;     // Page shown now
+volatile uint8_t  g_oled_on         = 1U;     // 0 = screen asleep
+volatile uint8_t  g_oled_menu       = 0U;     // 1 = action menu open
+volatile uint8_t  g_joy_keys        = 0U;     // Joystick keys held: bit0 UP 1 DWN 2 LFT 3 RHT 4 MID 5 SET 6 RST
 
 void SysTick_Handler(void) {
     HAL_IncTick();
@@ -308,40 +313,191 @@ void page_vision(uint32_t now) {
     else oled::textf(7, 0, "last %lums ago", static_cast<unsigned long>(now - last_rx_ms));
 }
 
+// ---- joystick action menu --------------------------------------------------------------------
+// Closed: LFT / RHT = page, MID = open this page's actions, SET = screen on/off,
+//         RST held 1 s = STOP motors (works any time, even with the screen asleep).
+// Open:   UP / DWN = select, MID = run (twice for risky ones), LFT or RST = close.
+// Asleep: any key (or K2) only wakes the screen. Auto-sleep after 2 min without a key.
+constexpr uint32_t kSleepMs = 120000U, kToastMs = 1500U, kConfirmMs = 3000U;
+bool     menu_open = false;
+int      cursor = 0;
+int      confirm_idx = -1;
+uint32_t confirm_until = 0U;
+bool     auto_sleep = true;
+uint32_t last_input_ms = 0U;
+char     toast_txt[22] = {};
+uint32_t toast_until = 0U;
+
+void toast(uint32_t now, const char *t) {
+    std::snprintf(toast_txt, sizeof(toast_txt), "%s", t);
+    toast_until = now + kToastMs;
+    sdlog::event("ui %s", t);
+}
+
+int action_count(int pg) {
+    switch (pg) {
+        case 0: return 3;   // auto-sleep, auto-rotate, reboot
+        case 1: return 2;   // IR, calibrate
+        case 2: return 1;   // ToF rescan
+        case 3: return 4;   // stop, speed +, speed -, reset odometry
+        default: return 0;
+    }
+}
+bool action_risky(int pg, int i) { return (pg == 0 && i == 2) || (pg == 3 && i == 3); }
+void action_label(int pg, int i, char *b, size_t n) {
+    const char *t = "";
+    switch (pg * 10 + i) {
+        case 0:  std::snprintf(b, n, "Auto-sleep 2m: %s", auto_sleep ? "ON" : "OFF"); return;
+        case 1:  std::snprintf(b, n, "Auto-rotate:   %s", manual ? "OFF" : "ON"); return;
+        case 2:  t = "Reboot STM32"; break;
+        case 10: std::snprintf(b, n, "IR emitters:   %s", qtr8rc::ir_enabled() ? "ON" : "OFF"); return;
+        case 11: t = "Calibrate line 5s"; break;
+        case 20: t = "Rescan ToF sensors"; break;
+        case 30: t = "STOP motors"; break;
+        case 31: std::snprintf(b, n, "Speed +20  (%d)", static_cast<int>(motor::telemetry().base)); return;
+        case 32: std::snprintf(b, n, "Speed -20  (%d)", static_cast<int>(motor::telemetry().base)); return;
+        case 33: t = "Reset odometry"; break;
+        default: break;
+    }
+    std::snprintf(b, n, "%s", t);
+}
+void action_run(int pg, int i, uint32_t now) {
+    switch (pg * 10 + i) {
+        case 0:  auto_sleep = !auto_sleep; toast(now, auto_sleep ? "auto-sleep on" : "auto-sleep off"); break;
+        case 1:  manual = !manual; next_auto_ms = now + 4000U; toast(now, manual ? "auto-rotate off" : "auto-rotate on"); break;
+        case 2:
+            sdlog::event("ui reboot");
+            motor::emergency_stop();
+            sdlog::close();
+            SCB->AIRCR = (0x5FAUL << SCB_AIRCR_VECTKEY_Pos) | SCB_AIRCR_SYSRESETREQ_Msk;
+            break;
+        case 10: g_qtr_ir_cmd = qtr8rc::ir_enabled() ? 0U : 1U; toast(now, g_qtr_ir_cmd ? "IR on" : "IR off"); break;
+        case 11:
+            qtr8rc::reset_calibration();
+            g_cal_until_ms = now + kRemoteCalMs;
+            toast(now, "sweep over line 5s");
+            break;
+        case 20: g_tof_rescan_cmd = 1U; toast(now, "ToF rescan"); break;
+        case 30: motor_command('x'); toast(now, "motors stopped"); break;
+        case 31: case 32: {
+            int b = motor::telemetry().base + (i == 1 ? 20 : -20);
+            b = b < 0 ? 0 : (b > 255 ? 255 : b);
+            motor::set_base(b);
+            char t[22];
+            std::snprintf(t, sizeof(t), "speed %d", b);
+            toast(now, t);
+            break;
+        }
+        case 33: motor_command('r'); toast(now, "odometry reset"); break;
+        default: break;
+    }
+}
+
+void draw_menu() {
+    const int n = action_count(page);
+    oled::fill_rect(0, 16, 128, 48, false);
+    if (n == 0) { oled::text(3, 1, "no actions here"); oled::text(5, 1, "LFT/RST: back"); return; }
+    const int first = cursor > 4 ? cursor - 4 : 0;               // 5 visible rows (2..6)
+    for (int r = 0; r < 5 && first + r < n; ++r) {
+        char b[22];
+        action_label(page, first + r, b, sizeof(b));
+        char line[24];
+        std::snprintf(line, sizeof(line), "%c%-20s", (first + r) == cursor ? '>' : ' ', b);
+        oled::text(2 + r, 0, line, (first + r) == cursor);
+    }
+    if (confirm_idx >= 0) oled::text(7, 0, " MID again: confirm ", true);
+    else                  oled::text(7, 0, "MID run  LFT back");
+}
+
+void handle_keys(const joystick::Events &ev, uint32_t now, bool k2) {
+    using joystick::Key;
+    auto hit = [&](Key k) { return (ev.pressed >> k) & 1U; };
+    if ((ev.longpress >> Key::Rst) & 1U) {                       // Emergency STOP, any state
+        motor_command('x');
+        oled::set_on(true);
+        last_input_ms = now;
+        toast(now, "STOP (RST hold)");
+        return;
+    }
+    if (!ev.pressed && !k2) return;
+    last_input_ms = now;
+    next_draw_ms = now;
+    if (!oled::is_on()) { oled::set_on(true); return; }          // Wake only; the press is consumed
+    if (hit(Key::Set)) { oled::set_on(false); menu_open = false; confirm_idx = -1; return; }
+    if (k2) { manual = true; menu_open = false; page = (page + 1) % kPages; return; }
+    if (!menu_open) {
+        if (hit(Key::Left))  { manual = true; page = (page + kPages - 1) % kPages; }
+        if (hit(Key::Right)) { manual = true; page = (page + 1) % kPages; }
+        if (hit(Key::Mid))   { menu_open = true; cursor = 0; confirm_idx = -1; }
+        return;
+    }
+    const int n = action_count(page);
+    if (hit(Key::Left) || hit(Key::Rst)) { menu_open = false; confirm_idx = -1; return; }
+    if (n == 0) return;
+    if (hit(Key::Up))   { cursor = (cursor + n - 1) % n; confirm_idx = -1; }
+    if (hit(Key::Down)) { cursor = (cursor + 1) % n; confirm_idx = -1; }
+    if (hit(Key::Mid)) {
+        if (action_risky(page, cursor) && !(confirm_idx == cursor && static_cast<int32_t>(confirm_until - now) > 0)) {
+            confirm_idx = cursor;
+            confirm_until = now + kConfirmMs;
+            return;
+        }
+        confirm_idx = -1;
+        action_run(page, cursor, now);
+    }
+}
+
 void init() {
     k2_init();
+    joystick::init();
     oled::init();
 }
 
 void service(uint32_t now) {
     loop_stats(now);
     if (g_pkt.rx_count != last_rx) { last_rx = g_pkt.rx_count; last_rx_ms = now; }
-    if (k2_pressed_edge(now)) {
-        manual = true;
-        page = (page + 1) % kPages;
-        next_draw_ms = now;                 // Redraw immediately
-    }
+    const auto ev = joystick::poll(now);
+    g_joy_keys = ev.held;
+    handle_keys(ev, now, k2_pressed_edge(now));
     if (g_oled_page_req < kPages) {
         page = g_oled_page_req;
         g_oled_page_req = 0xFFU;
         manual = true;
+        menu_open = false;
+        oled::set_on(true);
+        last_input_ms = now;
         next_draw_ms = now;
     }
-    if (!manual && static_cast<int32_t>(now - next_auto_ms) >= 0) {
+    if (confirm_idx >= 0 && static_cast<int32_t>(now - confirm_until) >= 0) confirm_idx = -1;
+    if (auto_sleep && oled::is_on() && (now - last_input_ms) >= kSleepMs) {
+        oled::set_on(false);
+        menu_open = false;
+    }
+    if (!manual && !menu_open && static_cast<int32_t>(now - next_auto_ms) >= 0) {
         next_auto_ms = now + 4000U;
         page = (page + 1) % kPages;
         next_draw_ms = now;
     }
-    if (static_cast<int32_t>(now - next_draw_ms) >= 0 && oled::status().ok) {
+    g_oled_page = static_cast<uint8_t>(page);
+    g_oled_on   = oled::is_on() ? 1U : 0U;
+    g_oled_menu = menu_open ? 1U : 0U;
+    // Asleep: no drawing at all (no CPU, no bus traffic beyond the 5 s self-heal)
+    if (oled::is_on() && static_cast<int32_t>(now - next_draw_ms) >= 0 && oled::status().ok) {
         next_draw_ms = now + 200U;
         oled::clear();
         header(now);
-        switch (page) {
+        if (menu_open) draw_menu();
+        else switch (page) {
             case 0: page_system(now); break;
             case 1: page_line(now); break;
             case 2: page_tof(now); break;
             case 3: page_drive(now); break;
             default: page_vision(now); break;
+        }
+        if (static_cast<int32_t>(toast_until - now) > 0) {
+            char t[24];
+            std::snprintf(t, sizeof(t), " %-19s", toast_txt);
+            oled::text(7, 0, t, true);
         }
     }
     oled::service(now);

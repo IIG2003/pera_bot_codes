@@ -100,8 +100,20 @@ inline Status  st{};
 inline bool cmds(const uint8_t *c, uint16_t n) { return i2c4_bus::write(st.addr, 0x00U, c, n); }  // Co=0, D/C#=0
 inline bool data(const uint8_t *d, uint16_t n) { return i2c4_bus::write(st.addr, 0x40U, d, n); }  // D/C#=1
 
+inline bool want_on = true;              // App's choice (sleep = display off, RAM kept)
+inline bool applied_on = true;           // What the panel was last told
+
+// Full config in one transaction; the last byte is display on/off per want_on. The first init
+// starts with display-off (0xAE); the periodic self-heal re-send skips it (no flicker).
 inline bool configure(bool first) {
-    return first ? cmds(kInit, sizeof(kInit)) : cmds(kInit + 1, sizeof(kInit) - 1U);
+    uint8_t b[sizeof(kInit)];
+    const uint16_t skip = first ? 0U : 1U;
+    const uint16_t n = static_cast<uint16_t>(sizeof(kInit) - skip);
+    std::memcpy(b, kInit + skip, n);
+    b[n - 1U] = want_on ? 0xAFU : 0xAEU;
+    if (!cmds(b, n)) return false;
+    applied_on = want_on;
+    return true;
 }
 
 inline void go_offline(uint32_t now) {
@@ -193,6 +205,12 @@ inline void service(uint32_t now) {
         next_chunk = 0U;
         return;
     }
+    if (want_on != applied_on) {                               // Sleep / wake: one command byte
+        const uint8_t c = want_on ? 0xAFU : 0xAEU;
+        if (!cmds(&c, 1U)) { go_offline(now); return; }
+        applied_on = want_on;
+        return;
+    }
     for (uint8_t k = 0U; k < 16U; ++k) {
         const uint8_t c = static_cast<uint8_t>((next_chunk + k) & 15U);
         const uint32_t off = c * 64U;
@@ -210,6 +228,10 @@ inline void service(uint32_t now) {
         return;
     }
 }
+
+// Display on / off (SSD1306 sleep: panel dark, ~uA, picture kept). Applied on the next service().
+inline void set_on(bool on) { detail::want_on = on; }
+inline bool is_on() { return detail::want_on; }
 
 inline Status status() { return detail::st; }
 inline const uint8_t *framebuffer() { return detail::fb; }

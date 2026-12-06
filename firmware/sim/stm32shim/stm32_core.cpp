@@ -59,6 +59,8 @@ extern "C" volatile int16_t g_pwm_left, g_pwm_right;
 extern "C" volatile int32_t g_pose_x_mm, g_pose_y_mm, g_heading_cdeg, g_heading_enc_cdeg;
 extern "C" volatile uint8_t g_gyro_ok;
 extern "C" volatile uint32_t g_loop_hz;
+extern "C" volatile uint8_t g_oled_page, g_oled_on, g_oled_menu, g_joy_keys;
+extern "C" volatile int16_t g_mot_base;
 extern "C" volatile uint32_t g_vision_rx_count;
 extern "C" volatile uint8_t  g_tof_mask;
 extern "C" volatile uint16_t g_tof_mm[8];
@@ -156,6 +158,7 @@ struct Faults {
     int  sd_slow_ms = 0;
     bool button = false;
     bool k2 = false;
+    int  joy = 0;           // Joystick keys held (bit0 UP .. bit6 RST)
 } F;
 
 // ============================================================================================ IWDG
@@ -290,6 +293,10 @@ uint32_t gpio_idr(int p) {
                 level = (now_us() - qtr_discharge_start[i]) < qtr_decay_us(i);
         if (p == 4 && pin == 3) level = !F.button; // K1: pull-up, pressed = low
         if (p == 2 && pin == 5) level = !F.k2;     // K2 (PC5): pull-up, pressed = low
+        // 5-way joystick (COM = GND): UP PB15, DWN PB13, LFT PB11, RHT PE15, MID PE13, SET PE11, RST PE9
+        static constexpr int kJoyPort[7] = {1, 1, 1, 4, 4, 4, 4}, kJoyPin[7] = {15, 13, 11, 15, 13, 11, 9};
+        for (int k = 0; k < 7; ++k)
+            if (p == kJoyPort[k] && pin == kJoyPin[k] && ((F.joy >> k) & 1)) level = false;
         v = level ? (v | (1U << pin)) : (v & ~(1U << pin));
     }
     return v;
@@ -905,6 +912,7 @@ void handle_ctrl(const std::string &c) {
     else if (std::sscanf(c.c_str(), "button %d", &v) == 1) F.button = v;
     else if (std::sscanf(c.c_str(), "gyro_dead %d", &v) == 1) mpu.dead = v;
     else if (std::sscanf(c.c_str(), "k2 %d", &v) == 1) F.k2 = v;
+    else if (std::sscanf(c.c_str(), "joy %d", &v) == 1) F.joy = v;
     else if (std::sscanf(c.c_str(), "oled_dead %d", &v) == 1) {        // Unplug: panel loses power + config
         oled.dead = v;
         if (v) { oled.on = false; oled.pump = false; oled.dirty = true; std::memset(oled.ram, 0, sizeof(oled.ram)); }
@@ -923,7 +931,7 @@ void send_status() {
         "\"sd_drop\":%u,\"sd_max_us\":%u,\"led\":%llu,\"reset\":%u,\"i2c_stuck\":%d,\"host_lag_ms\":%llu,"
         "\"enc_l\":%d,\"enc_r\":%d,\"pwm_l\":%d,\"pwm_r\":%d,\"tim6_irqs\":%llu,"
         "\"x_mm\":%d,\"y_mm\":%d,\"hd_cdeg\":%d,\"hde_cdeg\":%d,\"gyro\":%u,"
-        "\"gt_x\":%.0f,\"gt_y\":%.0f,\"gt_hd\":%.0f,\"oled_on\":%d,\"oled_bytes\":%llu,\"loop_hz\":%u}",
+        "\"gt_x\":%.0f,\"gt_y\":%.0f,\"gt_hd\":%.0f,\"oled_on\":%d,\"oled_bytes\":%llu,\"loop_hz\":%u,\"oled_page\":%u,\"oled_fw_on\":%u,\"oled_menu\":%u,\"joy\":%u,\"base\":%d}",
         static_cast<unsigned long long>(now_us() / 1000), static_cast<unsigned long long>(loops),
         static_cast<unsigned long long>(loops_window ? loop_us_sum / loops_window : 0),
         static_cast<unsigned long long>(loop_us_max), margin > 1e8 ? -1.0 : margin,
@@ -937,7 +945,9 @@ void send_status() {
         static_cast<int>(g_pwm_right), static_cast<unsigned long long>(tim6_irqs),
         static_cast<int>(g_pose_x_mm), static_cast<int>(g_pose_y_mm), static_cast<int>(g_heading_cdeg),
         static_cast<int>(g_heading_enc_cdeg), static_cast<unsigned>(g_gyro_ok), gt_x, gt_y, gt_hd * 100.0,
-        oled.on ? 1 : 0, static_cast<unsigned long long>(oled.writes), static_cast<unsigned>(g_loop_hz));
+        oled.on ? 1 : 0, static_cast<unsigned long long>(oled.writes), static_cast<unsigned>(g_loop_hz),
+        static_cast<unsigned>(g_oled_page), static_cast<unsigned>(g_oled_on), static_cast<unsigned>(g_oled_menu),
+        static_cast<unsigned>(g_joy_keys), static_cast<int>(g_mot_base));
     oled_dump();
     ::sendto(ctrl_fd, b, static_cast<size_t>(n), 0, reinterpret_cast<sockaddr *>(&ctrl_peer), sizeof(ctrl_peer));
     loop_us_sum = loop_us_max = loops_window = 0;

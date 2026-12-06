@@ -562,6 +562,8 @@ def main():
     ota_results = []
     if args.scenario in ("clean", "soak") and host and stm_mon:
         threading.Thread(target=drive_test, daemon=True, args=(host, stm_mon, ota_results)).start()
+        if stm_mon:
+            threading.Thread(target=ui_test, daemon=True, args=(host, stm_mon, ota_results)).start()
     if args.scenario == "ota" and host:
         threading.Thread(target=ota_sequence, daemon=True,
                          args=(host, air, stm_mon, link, run_dir, events, ota_results, resets)).start()
@@ -792,6 +794,75 @@ def report(host, events, resets, air, run_dir, args, mem, leak_results, stm_mon=
     print(text)
     open(os.path.join(run_dir, "report.txt"), "w").write(text + "\n")
     sys.exit(0 if all(ok for _, ok, _ in checks) else 1)
+
+
+def ui_test(host, mon, results, t_start=32.0):
+    """Joystick + OLED menu, pressed like a person would (100 ms presses), checked over the
+    1 Hz status: page navigation, action menu, speed action, sleep / wake, RST-hold STOP."""
+    while now() < t_start:
+        time.sleep(0.1)
+    UP, DWN, LFT, RHT, MID, SET, RST = (1 << k for k in range(7))
+
+    def press(mask, hold=0.12):
+        mon.ctrl(f"joy {mask}")
+        time.sleep(hold)
+        mon.ctrl("joy 0")
+        time.sleep(0.15)
+
+    def settle():
+        time.sleep(1.4)                       # Next 1 Hz status report
+        return mon.latest()
+
+    press(RHT)
+    p1 = settle().get("oled_page")
+    press(RHT)
+    p2 = settle().get("oled_page")
+    results.append(("ui: joystick RHT steps pages", p1 is not None and p2 == (p1 + 1) % 5, f"page {p1} -> {p2}"))
+    for _ in range(5):                        # Go to DRIVE (3)
+        if mon.latest().get("oled_page") == 3:
+            break
+        press(RHT)
+        settle()
+    press(MID)
+    s = settle()
+    menu_ok = s.get("oled_menu") == 1 and s.get("oled_page") == 3
+    b0 = s.get("base", 0)
+    press(DWN)                                # -> "Speed +20"
+    press(MID)
+    s = settle()
+    results.append(("ui: MID opens menu, action runs", menu_ok and s.get("base") == min(255, b0 + 20),
+                    f"menu {'open' if menu_ok else 'NOT open'}, base speed {b0} -> {s.get('base')}"))
+    press(DWN); press(DWN)                    # -> "Reset odometry" (needs confirm)
+    press(RST)
+    s = settle()
+    results.append(("ui: RST closes menu", s.get("oled_menu") == 0, f"menu={s.get('oled_menu')}"))
+    press(SET)
+    s_off = settle()
+    press(UP)
+    s_on = settle()
+    results.append(("ui: SET sleeps screen, any key wakes",
+                    s_off.get("oled_fw_on") == 0 and s_off.get("oled_on") == 0 and s_on.get("oled_fw_on") == 1
+                    and s_on.get("oled_on") == 1 and s_on.get("oled_page") == 3,
+                    f"asleep panel={s_off.get('oled_on')}, woken panel={s_on.get('oled_on')} page {s_on.get('oled_page')}"))
+    moving = 0                                # Drive forward (retry: the soak may be mid RF fault)
+    t_drive = now() + 8.0
+    while now() < t_drive and moving <= 0:
+        with host.lock:
+            host.outq.append(b"!MOT,w\n")
+        time.sleep(0.6)
+        with host.lock:
+            host.outq.append(b"!MOT,k\n")
+        time.sleep(0.6)
+        moving = mon.latest().get("pwm_l", 0)
+    mon.ctrl(f"joy {RST}")
+    time.sleep(0.3)
+    with host.lock:
+        host.outq.append(b"!MOT,k\n")
+    time.sleep(1.0)
+    mon.ctrl("joy 0")
+    s = settle()
+    results.append(("ui: RST held 1 s = STOP motors", moving > 0 and s.get("pwm_l") == 0 and s.get("pwm_r") == 0,
+                    f"PWM before {moving}, after {s.get('pwm_l')}/{s.get('pwm_r')}"))
 
 
 def drive_test(host, mon, results, t_start=8.0):
@@ -1109,11 +1180,11 @@ def stm32_checks(mon, events, resets, host, run_dir, check, args):
         elif kind == "oled_unplug":
             gone = first_after(t0, lambda s: not s.get("oled_on", 0))
             b0 = max((s.get("oled_bytes", 0) for t, s in hist if t < t_end), default=0)
-            back = first_after(t_end, lambda s: s.get("oled_on", 0) and s.get("oled_bytes", 0) >= b0 + 1024)
+            back = first_after(t_end, lambda s: s.get("oled_on", 0) == s.get("oled_fw_on", 1) and s.get("oled_bytes", 0) >= b0 + 1024)
             ok = gone is not None and back is not None and back - t_end <= budget
             lines.append(f"  {t0:7.1f}s  oled_unplug  dark after {(gone or t0) - t0:4.1f}s, full frame again {((back or 0) - t_end):+5.1f}s after replug")
             check("stm32: OLED replug recovers", ok, f"budget {budget:.0f}s")
-    check("stm32: OLED diagnostic screen on", last.get("oled_on", 0) == 1 and last.get("oled_bytes", 0) > 1024,
+    check("stm32: OLED diagnostic screen in step", last.get("oled_on", 0) == last.get("oled_fw_on", 1) and last.get("oled_bytes", 0) > 1024,
           f"{last.get('oled_bytes', 0)} bytes sent, picture in {os.path.join(run_dir, 'oled.txt')}")
     check("stm32: SD op time bounded", last["sd_max_us"] < 260000, f"slowest write/sync {last['sd_max_us'] / 1000:.1f} ms")
 
