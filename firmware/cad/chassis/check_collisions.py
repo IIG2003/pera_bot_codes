@@ -22,6 +22,8 @@ import argparse
 import sys
 from pathlib import Path
 
+import math
+
 import numpy as np
 
 # Ensure sibling modules in chassis/ can be imported from any working directory
@@ -80,9 +82,8 @@ def is_expected_fastener_mate(fastener_name: str, part_name: str) -> bool:
         'lift mast L', 'lift servo (MG90S)'
     ):
         return True
-    # Optimus gripper: servo tab and pinion shaft screws cut their thread in the printed base plate
-    if fastener_name.startswith('fastener [gripper]:') and part_name == 'optimus base' and (
-            'servo tab screw' in fastener_name or 'pinion shaft screw' in fastener_name):
+    # Optimus gripper: the servo tab screws cut their thread in the printed servo shelf
+    if fastener_name.startswith('fastener [gripper]:') and part_name == 'optimus base' and 'servo tab screw' in fastener_name:
         return True
     # printed module clamps: screws cut their own thread in the floor's pilot hole
     if fastener_name.startswith('fastener [module clamps]:') and 'self-tapping into the floor' in fastener_name and part_name == 'base':
@@ -124,9 +125,9 @@ def is_allowed(a: str, b: str, include_all: bool = False) -> bool:
     return is_expected_fastener_mate(a, b) or is_expected_fastener_mate(b, a)
 
 
-# Optimus gripper: gear teeth are modelled in contact on purpose (same pairs make_optimus_gripper skips)
-GEAR_MESH = {frozenset(('optimus pinion (12T)', 'optimus master gear L (20T)')),
-             frozenset(('optimus master gear L (20T)', 'optimus master gear R (20T)'))}
+# Optimus gripper: the gears mesh with backlash and zero overlap at every opening (pinion phase solved in
+# make_optimus_gripper), so no pair is exempt: any tooth or crank-arm overlap is reported.
+GEAR_MESH = set()
 
 
 def bbox_overlap(ba: np.ndarray, bb: np.ndarray, eps: float = 1e-6) -> bool:
@@ -284,6 +285,14 @@ def run_checks(layout: str, threshold: float, step: float, include_all: bool, ch
         f_claw = [(f'fastener [gripper]: {lbl}', claw.at(m, r0)) for lbl, m in og.optimus_carriage_fasteners()]
         mv0 = moving_scene(claw.THETA_D, og.ALPHA_CLOSED)
         all_hits += check_pairs(f_claw, mv0, threshold, include_all, context='gripper fasteners (lowered)')
+        # jaw pivot bolts + captive nylocs ride with each jaw: check them closed and fully open
+        for a_name, a_deg in (('closed', og.ALPHA_CLOSED), ('open', og.ALPHA_OPEN)):
+            ar = math.radians(a_deg)
+            jx, jy = og.X_MAS + og.L_ARM * math.cos(ar), og.Y_MAS + og.L_ARM * math.sin(ar)
+            f_jaw = [(f'fastener [gripper]: jaw {t} pivot bolts + nylocs', claw.at(og.optimus_jaw_fasteners(s).translate([jx, s * jy, 0]), r0))
+                     for s, t in ((1, 'L'), (-1, 'R'))]
+            all_hits += check_pairs(f_jaw, moving_scene(claw.THETA_D, a_deg), threshold, include_all,
+                                    context=f'gripper jaw fasteners (lowered, jaws {a_name})')
 
     return all_hits
 

@@ -99,7 +99,7 @@ def diamond_y(xc, zc, rx, rz, y0, y1):
 
 
 # ------------------------------------------------------------------ 1. Optimized Electronics Deck (A & B)
-def make_deck2_opt(layout='A'):
+def make_deck2_opt(layout='C'):
     """Topology-optimized electronics deck: triangulated Warren-truss pockets in
     low-stress bays, preserving all mounting bosses, base wall rim, and module pads."""
     base_deck = _ORIG_DECK2(layout)
@@ -177,7 +177,7 @@ def make_deck2_opt(layout='A'):
 
 
 # ------------------------------------------------------------------ 2. Optimized Base (A & B)
-def make_base_opt(layout='A'):
+def make_base_opt(layout='C'):
     """Topology-optimized base: floor truss cutouts in low-stress bays + 45 deg
     self-supporting side-wall lightening windows, preserving all ToF pads, lugs,
     cradle/caster mounts, crossbar, and Layout A floor electronics pads."""
@@ -373,7 +373,7 @@ def make_pivot_opt():
 
 
 # ------------------------------------------------------------------ Collect all parts for export / FEA / viewer
-def optimized_printed_parts(layout='A'):
+def optimized_printed_parts(layout='C'):
     """All printed chassis+claw+camera parts in robot/local frame (mirroring chassis/ scripts)."""
     cradle = ch.make_cradle()   # FEA-validated, preserved solid (safety-critical wheel load)
     return {

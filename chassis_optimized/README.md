@@ -6,6 +6,28 @@
 > (regenerate: `python chassis_optimized/make_optimized.py`). Viewer: `python chassis_optimized/make_viewer_tabs.py`
 > (writes both `robot_assembly.html` files). Collision check: `uv run chassis/check_collisions.py --fasteners`.
 
+## Optimus Hand: fasteners and travel
+
+Reworked after two reference arms: the RC Servo Robot Arm (printables 217054, CC BY-NC 4.0) for captive nuts,
+and the Vector Concept robot arm claw (public domain) for clamped pivot stacks.
+
+| Joint | Bolt (cut from the kit's M3×20) | Nut |
+|---|---|---|
+| Lift link → side ear ×4 | M3×12 from outside | nyloc, captive in a hex pocket in the ear's 4 mm inner pad |
+| Master gear pivot ×2 | M3×14 up from under the base (head in a 1.2 mm counterbore) | plain nut, captive in the top bridge |
+| Idler pivot ×2 | M3×16 down from the top bridge | plain nut, captive in the base underside |
+| Jaw outer pivot ×2 | M3×12 down through the drive arm | nyloc, slides into a side slot in the jaw |
+| Jaw inner pivot ×2 | M3×14 down through the idler link | nyloc, captive in a pocket under the idler boss |
+
+Hex pockets are 5.8 mm across flats (nut 5.5 + 0.3). The gear pivots clamp a fixed boss stack and the gears turn
+between the bosses, so they take plain nuts; joints that turn on the bolt keep nylocs.
+
+Travel is 10..60 deg (jaw gap 21.6..57.6 mm). The base plate is notched along the jaw sweep (0.4 mm clear).
+The pinion meshes at 106 deg round master L with its tooth phase solved (zero overlap at every angle); at the old
+97 deg the master's crank arm ran through the pinion past ~52 deg. A wider opening needs the pinion further back,
+which puts the grip servo into the camera with the arm down. The pinion screw has an access hole under the base.
+`check_collisions.py --fasteners` reports 0 collisions and exempts no gear pair.
+
 
 This directory contains the **FEA-validated, topology-optimized** printed parts and interactive **two-tab 3D viewer** (`robot_assembly.html`), built without modifying any STL files in `chassis/`.
 

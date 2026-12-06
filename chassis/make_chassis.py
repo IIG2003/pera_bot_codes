@@ -267,7 +267,7 @@ def tof_pad(sx, sy, yaw, kind='vl53v2'):
     return pad, union([win] + holes + seats)
 
 
-def make_base(layout='A'):
+def make_base(layout='C'):
     from layouts import base_cuts
     solid = [
         prism(outline(), DECK_Z0, DECK_Z1),
@@ -377,7 +377,7 @@ def deck_outline(z0, z1):
                         + [cyl(DECK2_X[1] - 6, s * (DECK2_Y - 6), z0, z1, 6) for s in (1, -1)])
 
 
-def make_deck2(layout='A'):
+def make_deck2(layout='C'):
     from layouts import deck_cuts
     z0, z1 = WALL_TOP, WALL_TOP + TOP_T
     solid = deck_outline(z0, z1)
@@ -656,7 +656,7 @@ def to_bed(man, flip=False):
     return man.translate(list(-lo))
 
 
-def printed_parts(layout='A'):
+def printed_parts(layout='C'):
     cradle = make_cradle()
     return {'base': make_base(layout), 'electronics deck': make_deck2(layout), 'motor cradle L': cradle,
             'motor cradle R': cradle.mirror([0, 1, 0]), 'caster': make_caster()}

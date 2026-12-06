@@ -82,7 +82,7 @@ tr.got td:not(.ck){color:var(--soft)}tr.got .item{text-decoration:line-through}
     <h2>Screws: buy two lengths, cut the rest</h2>
     <p>The 3D model uses seven M3 and two M2 lengths. Buy long screws in bulk and cut them down instead. Thread a nut on first, cut with the stripping-pliers bolt cutter or a hacksaw, file the end, then unscrew the nut: it reforms the first thread.</p>
     <div class="cut" id="cut"></div>
-    <p class="note">The OLED and joystick screw straight into posts printed on the deck, and the motor-cradle screws sink into counterbores in the floor, so no countersunk screws or small standoffs are needed.</p>
+    <p class="note">The OLED and joystick screw straight into posts printed on the deck, and the motor-cradle screws sink into counterbores in the floor, so no countersunk screws or small standoffs are needed. In the hand every nut drops into a hex pocket (5.8 mm across flats, after the RC Servo Robot Arm), so no spanner is needed inside it.</p>
   </section>
 </main>
 <script>
@@ -134,10 +134,10 @@ const GROUPS = [
   {item:'Heat-shrink tube assortment', qty:1, buy:1, code:'', uses:'Power joints, soldered ToF leads', tags:[]},
  ]},
  {id:'fix', title:'Screws, nuts and standoffs', note:'Seven bulk items cover the whole robot: no countersunk screws, no odd lengths. Quantities include spares. The servo-bag screws come free with the servos.', rows:[
-  {item:'M3 × 20 pan-head screw', qty:19, buy:25, code:'', uses:'Hand gear pivots ×4, lift spacers ×3; cut to 16 (motor cradles ×4), 14 (jaws ×4), 12 (lift ears ×4)', tags:['bulk']},
+  {item:'M3 × 20 pan-head screw', qty:19, buy:25, code:'', uses:'Lift spacers ×3; cut to 16 (motor cradles ×4, hand idlers ×2), 14 (hand masters ×2, inner jaw pivots ×2), 12 (lift ears ×4, outer jaw pivots ×2)', tags:['bulk']},
   {item:'M3 × 10 pan-head screw', qty:46, buy:55, code:'', uses:'ToF ×3, camera tower + pivot ×4, masts ×4, deck lugs ×4, caster ×2, joystick posts ×4; cut to 8 (ToF ×10) and 6 (×15: dot board, line sensor, XL4015)', tags:['bulk']},
-  {item:'M3 hex nut', qty:27, buy:40, code:'', uses:'Every nut trap in the base, deck and towers', tags:['bulk']},
-  {item:'M3 nyloc nut', qty:15, buy:20, code:'', uses:'Everything that pivots: hand gears, jaws, lift ears', tags:['bulk']},
+  {item:'M3 hex nut', qty:31, buy:40, code:'', uses:'Every nut trap in the base, deck and towers, plus the 4 hand gear pivots (captive in hex pockets)', tags:['bulk']},
+  {item:'M3 nyloc nut', qty:11, buy:15, code:'', uses:'Joints that turn on the bolt: jaw pivots ×4, lift ears ×4, lift spacers ×3. All sit captive in hex pockets', tags:['bulk']},
   {item:'M2 × 8 self-tapping screw', qty:19, buy:30, code:'', uses:'Module clamps ×6, OLED posts ×4, servo tabs ×6; tilt horn + hand pinion ×3 (cut to 6, or use the servo-bag screws)', tags:['bulk']},
   {item:'M3 × 10 standoff, female-female', qty:4, buy:6, code:'', uses:'Dot board (carrier) above the deck', tags:[]},
   {item:'M3 × 15 standoff, female-female', qty:2, buy:4, code:'', uses:'Line sensor board under the deck', tags:[]},
@@ -149,10 +149,10 @@ const GROUPS = [
 
 // The cut-down plan shown under the tables (model length → buy as)
 const CUTS = [
- ['M3 × 20', 'as is', '7 (hand gear pivots, lift spacers)'],
- ['M3 × 16', 'cut from M3 × 20', '4 (motor cradles: heads sink in the floor counterbores)'],
- ['M3 × 14', 'cut from M3 × 20', '4 (jaw pivots)'],
- ['M3 × 12', 'cut from M3 × 20', '4 (lift ears)'],
+ ['M3 × 20', 'as is', '3 (lift spacers)'],
+ ['M3 × 16', 'cut from M3 × 20', '6 (motor cradles ×4, hand idler pivots ×2)'],
+ ['M3 × 14', 'cut from M3 × 20', '4 (hand master pivots ×2, inner jaw pivots ×2)'],
+ ['M3 × 12', 'cut from M3 × 20', '6 (lift ears ×4, outer jaw pivots ×2)'],
  ['M3 × 10', 'as is', '21 (ToF, camera tower / pivot, masts, deck lugs, caster, joystick posts)'],
  ['M3 × 8', 'cut from M3 × 10', '10 (ToF sensors)'],
  ['M3 × 6', 'cut from M3 × 10', '15 (dot board standoffs, line sensor, XL4015 bosses)'],

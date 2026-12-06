@@ -170,7 +170,7 @@ def finger_servos(r):
     return out
 
 
-def static_scene(layout='A'):
+def static_scene(layout='C'):
     """Everything that doesn't move with the lift, with names."""
     scene = list(bought_parts())
     from layouts import layout_parts

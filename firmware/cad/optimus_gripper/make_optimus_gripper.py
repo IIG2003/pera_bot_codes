@@ -14,13 +14,14 @@ Inspired by the Tronic Optimus / Autodesk 4-bar geared parallel gripper:
       * Pinion gear:  Z = 12 (pitch R =  7.50 mm) on servo shaft
       * Master gears: Z = 20 (pitch R = 12.50 mm) x 2, counter-rotating (1.67:1 torque)
   - Twin 4-bar parallelogram linkages (L = 32.0 mm drive arm + 32.0 mm idler link)
-    so both jaws stay 100.00% PARALLEL across the full stroke (34 mm closed .. 78 mm open)
+    so both jaws stay 100.00% PARALLEL across the full stroke (21.6 mm closed .. 57.6 mm open)
   - Dual-profile jaws (serrated flat pad + shallow V-notch) for both 50 mm Cube & Ø50 mm Cylinder
   - Bolts directly to the existing 4-bar lift links (FRAME_Y = 58..61 mm, C_OFF, LINK_H = 12 mm)
     with ZERO modifications to the chassis, masts, camera, ToF, or QTR-8RC.
 
 Coordinate frame (carriage frame): origin at bar centre, +x forward, +y left, +z up (mm).
 """
+import functools
 import math
 import shutil
 import sys
@@ -35,7 +36,7 @@ for p in (str(HERE), str(CHASSIS_DIR)):
         sys.path.insert(0, p)
 
 import manifold3d as m3d
-from fasteners import screw, nut, washer
+from fasteners import screw, nut, washer, orient, NUT, NYLOC_T
 from make_chassis import M, box, cyl, cyl_axis, hull, union, stl, to_bed, M3
 import make_claw as claw
 
@@ -60,8 +61,13 @@ R_MAS = 0.5 * MOD * Z_MAS    # 10.00 mm
 # Pivot centers in carriage frame (x forward, y left)
 # Side-mounted pinion at (12.0, +25.87): exact 16.00 mm mesh, clears BOTH OV3660 camera AND Jaw L!
 X_MAS, Y_MAS = 14.0, R_MAS                           # (14.0, ±10.00) — exact 20.0 mm mesh
-X_PIN = X_MAS - 2.0                                  # 12.00 mm (clear in front of OV3660 camera!)
-Y_PIN = Y_MAS + math.sqrt((R_PIN + R_MAS) ** 2 - 2.0 ** 2)  # +25.874 mm (exact 16.00 mm mesh)
+# The pinion meshes with master L at PIN_ANG round it: 125 deg keeps it out of the master's crank-arm sweep
+# (at 97 deg the arm ran through the pinion past ~52 deg of opening). PIN_PHASE puts a pinion gap on the
+# master's tooth along that line (solved numerically: zero overlap from ALPHA_CLOSED to ALPHA_OPEN).
+PIN_ANG = 106.0
+PIN_PHASE = 27.0
+X_PIN = X_MAS + (R_PIN + R_MAS) * math.cos(math.radians(PIN_ANG))   # 4.82 mm
+Y_PIN = Y_MAS + (R_PIN + R_MAS) * math.sin(math.radians(PIN_ANG))   # 23.11 mm (exact 16.00 mm mesh)
 
 # 4-bar parallelogram geometry (identical on L & R)
 # Distance Master(14,10) -> Idler(29.5, 4.5) = 16.45 mm > R_tip(10.92) + boss(3.6) = 14.52 mm!
@@ -71,16 +77,19 @@ DY_PI = Y_IDL - Y_MAS                                # -5.5 mm (inward)
 L_ARM = 26.0                                         # compact drive crank & idler link length
 
 # Opening angle alpha (angle of drive arm from +x outward):
-#   alpha =  5 deg -> inner jaw gap ~ 17.1 mm (tightly closed, 187.7 mm total length)
-#   alpha = 46 deg -> inner jaw gap = 50.0 mm (nominal 50 mm Cube / Cylinder grip, 179.9 mm)
-#   alpha = 72 deg -> inner jaw gap ~ 62.1 mm (open/stowed, 169.8 mm — 30 mm inside 200 mm box!)
-ALPHA_CLOSED = 5.0
+#   alpha = 10 deg -> inner jaw gap 21.6 mm (closed; the base plate is notched along the jaw sweep)
+#   alpha = 46 deg -> inner jaw gap 50.0 mm (nominal 50 mm Cube / Cylinder grip)
+#   alpha = 60 deg -> inner jaw gap 57.6 mm (open: 3.8 mm each side of a 50 mm block). Wider and the master
+#                     L crank arm runs into the pinion, or (pinion moved further back) the grip servo into
+#                     the camera with the arm down: see PIN_ANG.
+ALPHA_CLOSED = 10.0
 ALPHA_GRIP = 46.0
-ALPHA_OPEN = 72.0
+ALPHA_OPEN = 60.0
 
 # Z-stack (in carriage frame; carriage lowered has BAR_LOW z = 21 mm above floor).
 # Top of a 50 mm competition Cube/Cylinder sits at z_car = 50 - 21 = 29.0 mm!
-# So the ENTIRE gear deck & servo sit ABOVE z_car = 31.5 mm (z_world = 52.5 mm, 2.5 mm clear over block!)
+# So the ENTIRE gear deck & servo sit ABOVE z_car = 31.5 mm (z_world = 52.5 mm, 2.5 mm clear over block;
+# the master bolt heads and idler bolt tips below the base leave 1.2 mm)
 # and ONLY the two parallel jaw blades drop down on the left/right sides to grip the 50 mm piece!
 Z_BASE_BOT = 31.5            # flat roof hovering 2.5 mm ABOVE the 50 mm block (z_world = 52.5 mm)
 Z_BASE_T = 3.0               # lower base plate -> top at z = 34.5
@@ -95,6 +104,24 @@ Z_TOP_T = 2.8                # top at z = 46.4
 Z_JAW_BOT = -12.0
 Z_JAW_TOP = 34.3
 JAW_PAD_INSET = 3.7          # inner gripping face sits 3.7 mm inside outer pivot line
+
+
+# ------------------------------------------------------------------ captive nuts (after the RC Servo Robot Arm,
+# printables 217054, CC BY-NC 4.0: every nut sits in a hex pocket 0.3 mm over its across-flats, so no
+# spanner is needed inside the hand). Moving joints keep nylocs; clamped stacks use plain nuts.
+NUT_POCKET_AF = NUT['M3'][0] + 0.3          # 5.8 mm
+NUT_POCKET_R = NUT_POCKET_AF / 2 / math.cos(math.pi / 6)
+EAR_PAD = 4.0                               # lift ears thickened inward round the pivots for the nyloc pockets
+NYL_EAR_D = 3.2                             # nyloc pocket depth in the ear (0.8 mm of the 4 mm nut stands proud)
+MAS_CB_D = 1.2                              # master bolt head counterbore under the base (head 1.3 mm proud)
+JAW_NUT_Z = (28.3, 32.3)                    # outer jaw pivot nyloc, in a side-entry slot
+JAW_INNER_NUT_Z = (29.8, 33.8)              # inner jaw pivot nyloc, pocket from below in the idler boss
+
+
+def hex_pocket(p, axis, depth, r=None):
+    """Hex prism (same orientation as fasteners.nut) from p along axis."""
+    r = r or NUT_POCKET_R
+    return orient(M.cylinder(depth, r, r, 6), p, axis)
 
 
 # ------------------------------------------------------------------ involute gear builder
@@ -253,8 +280,35 @@ def make_jaw(side: int = 1) -> m3d.Manifold:
         cyl(0, 0, Z_JAW_BOT - 1.0, Z_IDL_Z0 + 2.0, R_M3_PIVOT, 24),
         cyl(ix, iy, Z_JAW_BOT - 1.0, Z_IDL_Z0 + 2.0, R_M3_PIVOT, 24),
     ]
+    # captive nylocs: the outer pivot is inside the solid pad, so its nut slides in from the outer face
+    # (side-entry slot); the inner one drops into a pocket from below the idler boss
+    z0n, z1n = JAW_NUT_Z
+    cuts.append(M.batch_hull([hex_pocket([0, y, z0n - 0.15], [0, 0, 1], z1n - z0n + 0.3) for y in (0.0, 9.0)]))
+    cuts.append(hex_pocket([ix, iy, Z_GEAR_Z0 - 5.5 - 1.0], [0, 0, 1], JAW_INNER_NUT_Z[1] + 0.3 - (Z_GEAR_Z0 - 5.5 - 1.0)))
     jaw = union([top_bridge, pad_drop, idl_boss] + teeth) - union(cuts)
     return jaw if side > 0 else jaw.mirror([0, 1, 0])
+
+
+@functools.lru_cache(maxsize=None)
+def jaw_sweep(clear: float = 0.4) -> m3d.Manifold:
+    """Both jaws over their full travel (ALPHA_CLOSED..ALPHA_OPEN), grown by ~clear in x / y."""
+    out = []
+    for i in range(31):
+        a = math.radians(ALPHA_CLOSED + (ALPHA_OPEN - ALPHA_CLOSED) * i / 30)
+        jx, jy = X_MAS + L_ARM * math.cos(a), Y_MAS + L_ARM * math.sin(a)
+        for s in (1, -1):
+            j = make_jaw(s)
+            out += [j.translate([jx + dx, s * jy + dy, 0]) for dx, dy in ((0, 0), (clear, 0), (-clear, 0), (0, clear), (0, -clear))]
+    return union(out)
+
+
+def servo_shelf(grow: float = 0.0) -> m3d.Manifold:
+    """The grip servo's shelf on the base plate (grown by `grow` for clearance cuts)."""
+    sv_x0, sv_x1 = X_PIN - claw.SV_W / 2 - 0.25, X_PIN + claw.SV_W / 2 + 0.25
+    sv_y0 = Y_PIN - claw.SV_SHAFT - 0.25
+    sv_y1 = sv_y0 + claw.SV_L + 0.5
+    return box(sv_x0 - 2.5 - grow, sv_x1 + 2.5 + grow, sv_y0 - 4.0 - grow, sv_y1 + 4.5 + grow,
+               Z_TOP_Z0 - grow, Z_TOP_Z0 + 3.0 + grow)
 
 
 def make_base_plate() -> m3d.Manifold:
@@ -293,9 +347,16 @@ def make_base_plate() -> m3d.Manifold:
                         s * (claw.FRAME_Y[0] - 4.0) if s > 0 else -claw.FRAME_Y[0],
                         s * claw.FRAME_Y[0] if s > 0 else -(claw.FRAME_Y[0] - 4.0),
                         z0, z1 + 8.0))
+        # inner pad round both lift pivots, with a captive nyloc pocket for each
+        yp0, yp1 = sorted((s * (claw.FRAME_Y[0] - EAR_PAD), s * claw.FRAME_Y[0]))
+        ears.append(box(claw.C_OFF[0] - 6.5, claw.C_OFF[0] + 6.0, yp0, yp1,
+                        claw.C_OFF[1] - 5.5, claw.C_OFF[1] + claw.LINK_H + 5.5))
         for dz in (0.0, claw.LINK_H):
-            cuts.append(cyl_axis([claw.C_OFF[0], s * (claw.FRAME_Y[0] - 1.5) if s > 0 else -claw.FRAME_Y[1] - 1.5,
-                                  claw.C_OFF[1] + dz], [0, 1, 0], R_M3_CLEAR, 7.0, 24))
+            yh0 = claw.FRAME_Y[0] - EAR_PAD - 1.0 if s > 0 else -claw.FRAME_Y[1] - 1.0     # through pad + ear
+            cuts.append(cyl_axis([claw.C_OFF[0], yh0, claw.C_OFF[1] + dz], [0, 1, 0], R_M3_CLEAR,
+                                 claw.FRAME_Y[1] - claw.FRAME_Y[0] + EAR_PAD + 2.0, 24))
+            cuts.append(hex_pocket([claw.C_OFF[0], s * (claw.FRAME_Y[0] - EAR_PAD - 1.0), claw.C_OFF[1] + dz],
+                                   [0, s, 0], 1.0 + NYL_EAR_D))
 
     # Top-mounted MG90S servo bracket (body extends OUTWARD along +y = 18..41 mm so it clears
     # BOTH the OV3660 camera sweep AND optimus_top_bridge AND the 50 mm competition block!)
@@ -303,11 +364,12 @@ def make_base_plate() -> m3d.Manifold:
     sv_y0 = Y_PIN - claw.SV_SHAFT - 0.25
     sv_y1 = sv_y0 + claw.SV_L + 0.5
     sv_tab_yc = 0.5 * (sv_y0 + sv_y1)
-    sv_shelf = box(sv_x0 - 2.5, sv_x1 + 2.5, sv_y0 - 4.0, sv_y1 + 4.5, Z_TOP_Z0, Z_TOP_Z0 + 3.0)
+    sv_shelf = servo_shelf()
     sv_post  = box(-1.5, 2.0, 38.0, 46.0, z0, Z_TOP_Z0 + 3.0)
     cuts.append(box(sv_x0, sv_x1, sv_y0, sv_y1, Z_TOP_Z0 - 1.0, Z_TOP_Z0 + 4.0))
     for dy in (-claw.SV_TAB_HOLES / 2, claw.SV_TAB_HOLES / 2):
         cuts.append(cyl(X_PIN, sv_tab_yc + dy, Z_TOP_Z0 - 1.0, Z_TOP_Z0 + 4.0, R_M2_TAP, 16))
+    cuts.append(cyl(X_PIN, Y_PIN, z0 - 1.0, z1 + 1.0, 2.4, 24))     # pinion screw: head room + screwdriver from below
 
     # Integral stepped spacer bosses on optimus_base so NO part floats in mid-air
     bosses = []
@@ -318,8 +380,10 @@ def make_base_plate() -> m3d.Manifold:
     for s in (1, -1):
         cuts.append(cyl(X_MAS, s * Y_MAS, z0 - 1.0, Z_GEAR_Z0 + 1.0, R_M3_CLEAR, 24))
         cuts.append(cyl(X_IDL, s * Y_IDL, z0 - 1.0, Z_IDL_Z0 + 1.0, R_M3_CLEAR, 24))
+        cuts.append(cyl(X_MAS, s * Y_MAS, z0 - 1.0, z0 + MAS_CB_D, 3.1, 24))            # master bolt head (from below)
+        cuts.append(hex_pocket([X_IDL, s * Y_IDL, z0 - 1.0], [0, 0, 1], 1.0 + NUT['M3'][1] + 0.2))   # idler nut
 
-    return union([deck, rear_beam, sv_shelf, sv_post] + ears + bosses) - union(cuts)
+    return union([deck, rear_beam, sv_shelf, sv_post] + ears + bosses) - union(cuts) - jaw_sweep()
 
 
 def make_top_bridge() -> m3d.Manifold:
@@ -340,6 +404,8 @@ def make_top_bridge() -> m3d.Manifold:
     for s in (1, -1):
         cuts.append(cyl(X_MAS, s * Y_MAS, Z_GEAR_Z0, z1 + 1.0, R_M3_CLEAR, 24))
         cuts.append(cyl(X_IDL, s * Y_IDL, Z_IDL_Z0, z1 + 1.0, R_M3_CLEAR, 24))
+        cuts.append(hex_pocket([X_MAS, s * Y_MAS, z1 - NUT['M3'][1] - 0.2], [0, 0, 1], NUT['M3'][1] + 1.2))   # master nut
+    cuts.append(servo_shelf(0.3))                                     # 0.3 mm clear of the base plate's servo shelf
     return union([plate] + bosses) - union(cuts)
 
 
@@ -355,44 +421,44 @@ def grip_servo_body() -> m3d.Manifold:
 
 
 def optimus_carriage_fasteners() -> list[tuple[str, m3d.Manifold]]:
-    """All realistic DIN M3 & M2 fasteners fixed to the Optimus carriage frame."""
+    """Fasteners fixed to the carriage frame. All M3 lengths come from the bulk kit (M3x20 / M3x10, cut)."""
     out = []
     z_top = Z_TOP_Z0 + Z_TOP_T
     z_bot = Z_BASE_BOT
-    # 1. 4x M3x12 bolts + DIN 985 M3 nyloc nuts on the 4-bar lift link <-> Optimus side ears
+    # 1. 4x M3x12 + nyloc: lift links on the side ears, nylocs captive in the ears' inner pads
     for s in (1, -1):
         for dz in (0.0, claw.LINK_H):
-            y_out = s * claw.LINK_Y[1]
-            y_in = s * claw.FRAME_Y[0]
             out.append(('M3×12 lift-ear pivot bolt',
-                        screw([claw.C_OFF[0], y_out, claw.C_OFF[1] + dz], [0, -s, 0], 'M3', 12.0)))
-            out.append(('M3 nyloc nut (lift ear)',
-                        nut([claw.C_OFF[0], y_in, claw.C_OFF[1] + dz], [0, -s, 0], 'M3', nyloc=True)))
-    # 2. 4x M3x20 sandwich bolts + M3 nyloc nuts (Master Gear L/R + Idler Base L/R)
-    for px, py, tag in ((X_MAS, Y_MAS, 'master L'), (X_MAS, -Y_MAS, 'master R'),
-                        (X_IDL, Y_IDL, 'idler L'), (X_IDL, -Y_IDL, 'idler R')):
-        out.append((f'M3×20 pivot bolt ({tag})', screw([px, py, z_top], [0, 0, -1], 'M3', 20.0)))
-        out.append((f'M3 nyloc nut ({tag})', nut([px, py, z_bot], [0, 0, -1], 'M3', nyloc=True)))
-    # 3. 2x M2x8 MG90S servo tab screws (into top servo shelf) + 1x M2x6 pinion shaft screw (from below)
+                        screw([claw.C_OFF[0], s * claw.LINK_Y[1], claw.C_OFF[1] + dz], [0, -s, 0], 'M3', 12.0)))
+            out.append(('M3 nyloc nut (lift ear, captive)',
+                        nut([claw.C_OFF[0], s * (claw.FRAME_Y[0] - EAR_PAD + NYL_EAR_D), claw.C_OFF[1] + dz],
+                            [0, -s, 0], 'M3', nyloc=True)))
+    # 2. Sandwich bolts clamp the fixed stack (base boss + top-bridge boss); the gears / idlers turn between
+    #    the bosses, so plain nuts in hex pockets. Master: head under the base, nut in the top bridge.
+    #    Idler: head on the top bridge, nut in the base.
+    for s, tag in ((1, 'L'), (-1, 'R')):
+        out.append((f'M3×14 pivot bolt (master {tag})', screw([X_MAS, s * Y_MAS, z_bot + MAS_CB_D], [0, 0, 1], 'M3', 14.0)))
+        out.append((f'M3 nut (master {tag}, captive)', nut([X_MAS, s * Y_MAS, z_top - NUT['M3'][1] - 0.2], [0, 0, 1], 'M3')))
+        out.append((f'M3×16 pivot bolt (idler {tag})', screw([X_IDL, s * Y_IDL, z_top], [0, 0, -1], 'M3', 16.0)))
+        out.append((f'M3 nut (idler {tag}, captive)', nut([X_IDL, s * Y_IDL, z_bot + NUT['M3'][1] + 0.2], [0, 0, -1], 'M3')))
+    # 3. 2x M2x8 MG90S tab screws: heads on the 2.5 mm servo tabs that rest on the shelf
     sv_y0 = Y_PIN - claw.SV_SHAFT - 0.25
     sv_y1 = sv_y0 + claw.SV_L + 0.5
     sv_tab_yc = 0.5 * (sv_y0 + sv_y1)
     for dy in (-claw.SV_TAB_HOLES / 2, claw.SV_TAB_HOLES / 2):
-        out.append(('M2×8 servo tab screw', screw([X_PIN, sv_tab_yc + dy, Z_TOP_Z0 + 3.0], [0, 0, -1], 'M2', 8.0)))
+        out.append(('M2×8 servo tab screw', screw([X_PIN, sv_tab_yc + dy, Z_TOP_Z0 + 3.0 + 2.5], [0, 0, -1], 'M2', 8.0)))
     out.append(('M2×6 pinion shaft screw', screw([X_PIN, Y_PIN, Z_GEAR_Z0], [0, 0, 1], 'M2', 6.0)))
     return out
 
 
 def optimus_jaw_fasteners(side: int = 1) -> m3d.Manifold:
-    """2x M3x14 bolts + 2x M3 nyloc nuts in jaw-local frame (moves cleanly with each parallel jaw!)."""
+    """Jaw-local: outer pivot M3x12 + nyloc in the side slot, inner pivot M3x14 + nyloc in the boss pocket."""
     ix, iy = DX_PI, side * DY_PI
     parts = [
-        # Outer pivot: Drive Arm (top at Z_GEAR_Z0+Z_GEAR_T) -> Jaw bridge (bot at Z_GEAR_Z0-5.5)
-        screw([0.0, 0.0, Z_GEAR_Z0 + Z_GEAR_T], [0, 0, -1], 'M3', 14.0),
-        nut([0.0, 0.0, Z_GEAR_Z0 - 5.5], [0, 0, -1], 'M3', nyloc=True),
-        # Inner pivot: Idler Link (top at Z_IDL_Z0+Z_IDL_T) -> Jaw boss (bot at Z_GEAR_Z0-5.5)
-        screw([ix, iy, Z_IDL_Z0 + Z_IDL_T], [0, 0, -1], 'M3', 18.0),
-        nut([ix, iy, Z_GEAR_Z0 - 5.5], [0, 0, -1], 'M3', nyloc=True),
+        screw([0.0, 0.0, Z_GEAR_Z0 + Z_GEAR_T], [0, 0, -1], 'M3', 12.0),
+        nut([0.0, 0.0, JAW_NUT_Z[1]], [0, 0, -1], 'M3', nyloc=True),
+        screw([ix, iy, Z_IDL_Z0 + Z_IDL_T], [0, 0, -1], 'M3', 14.0),
+        nut([ix, iy, JAW_INNER_NUT_Z[1]], [0, 0, -1], 'M3', nyloc=True),
     ]
     return union(parts)
 
@@ -404,7 +470,7 @@ def placed_parts(alpha_deg: float = ALPHA_GRIP) -> list[tuple[str, m3d.Manifold,
     # Tooth phase alignment:
     # Master L rotates by +alpha_deg; Master R rotates by -alpha_deg + 180/Z_MAS (half-tooth offset)
     # Pinion meshes with Master L along PIN_ANG: ratio -Z_MAS/Z_PIN
-    pin_deg = -alpha_deg * (Z_MAS / Z_PIN) + 180.0 / Z_PIN
+    pin_deg = -alpha_deg * (Z_MAS / Z_PIN) + PIN_PHASE
     mas_r_phase = 180.0 / Z_MAS
 
     out = [
@@ -468,15 +534,11 @@ def export_all():
         ok = 'PASS <= 200mm' if tot_len <= 200.0 else f'OVER by +{tot_len-200.0:.1f}mm'
         print(f'  [{label:9s}] alpha={deg:4.1f} deg -> gap={gap:5.1f} mm, total length={tot_len:5.1f} mm ({ok})')
 
-    # 1) INTERNAL SELF-COLLISION CHECK across full grip stroke (16..70 deg)
-    # (Skip intentional gear-tooth contact pairs: Pinion<->MasterL and MasterL<->MasterR)
-    mesh_pairs = {
-        frozenset(('optimus pinion (12T)', 'optimus master gear L (20T)')),
-        frozenset(('optimus master gear L (20T)', 'optimus master gear R (20T)')),
-    }
+    # 1) INTERNAL SELF-COLLISION CHECK across the grip stroke; no pair is exempt (the gears mesh with backlash)
+    mesh_pairs = set()
     int_hits = {}
-    for deg in (ALPHA_CLOSED, ALPHA_GRIP, 50.0, ALPHA_OPEN):
-        pp = placed_parts(deg)
+    for deg in np.arange(ALPHA_CLOSED, ALPHA_OPEN + 0.1, 2.0):
+        pp = placed_parts(float(deg))
         for i in range(len(pp)):
             for j in range(i + 1, len(pp)):
                 n1, m1, _ = pp[i]
@@ -487,12 +549,12 @@ def export_all():
                 if v > 0.25:
                     k = (n1, n2)
                     int_hits[k] = max(int_hits.get(k, (0, 0)), (v, deg))
-    print('  Internal self-collision (16..70 deg):', '0 COLLISIONS!' if not int_hits else f'{len(int_hits)} hits:')
+    print(f'  Internal self-collision ({ALPHA_CLOSED:g}..{ALPHA_OPEN:g} deg, every 2 deg):', '0 COLLISIONS!' if not int_hits else f'{len(int_hits)} hits:')
     for (n1, n2), (v, d) in sorted(int_hits.items()):
         print(f'    SELF-HIT: {n1} x {n2} = {v:.2f} mm3 at alpha={d:.0f} deg')
 
     # 2) EXTERNAL COLLISION CHECK against full robot across lift sweep (-45..+45 deg) at OPEN & CLOSED
-    scene = claw.static_scene('A')
+    scene = claw.static_scene('C')
     worst = {}
     for deg in (ALPHA_CLOSED, ALPHA_OPEN):
         for theta in (-45.0, -15.0, 15.0, 45.0):

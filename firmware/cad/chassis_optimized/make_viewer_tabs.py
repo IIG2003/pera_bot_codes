@@ -74,7 +74,7 @@ def build_parts():
     parts.append(part('optimus top bridge', og.make_top_bridge(), '#d63031', 'carriage', kind='printed', variant='optimus', ex=(explode('claw carriage')[0], 0, 26)))
     parts.append(part('optimus grip servo (MG90S)', og.grip_servo_body(), '#3a3f48', 'carriage', kind='bought', variant='optimus', ex=(explode('claw carriage')[0], 0, -24)))
     parts.append(part('optimus pinion (12T)', og.make_pinion(), '#e5e7eb', 'opt_rot', kind='printed', variant='optimus',
-                      piv=[og.X_PIN, og.Y_PIN, og.Z_GEAR_Z0], ratio=-(og.Z_MAS / og.Z_PIN), phase=180.0 / og.Z_PIN,
+                      piv=[og.X_PIN, og.Y_PIN, og.Z_GEAR_Z0], ratio=-(og.Z_MAS / og.Z_PIN), phase=og.PIN_PHASE,
                       ex=(explode('claw carriage')[0], 0, 8)))
     for s, tag in ((1, 'L'), (-1, 'R')):
         parts.append(part(f'optimus master gear {tag} (20T)', og.make_master_gear(s), '#f1f5f9', 'opt_rot', kind='printed', variant='optimus',
@@ -351,8 +351,8 @@ function renderFeaCard(L) {
     $('feaCard').innerHTML =
       '<b>Optimus Geared 4-Bar Parallel Hand</b><br>' +
       '1× MG90S (12T→20T, 1.67× torque) · Printed: <b>16.9 g</b><br>' +
-      'Parallel gap: <b>33.6 – 76.1 mm</b> (50 mm Cube &amp; Cyl)<br>' +
-      'Check: jaws touch the base plate below ~16° (see check_collisions.py)';
+      'Parallel gap: <b>21.6 – 57.6 mm</b> (50 mm Cube &amp; Cyl)<br>' +
+      'Every nut captive in a hex pocket · check_collisions: 0 hits';
     return;
   }
   if (!FEA || !FEA.mass_cog) { $('feaCard').textContent = 'Switch tabs to compare Normal, Optimized, and Optimus Hand.'; return; }

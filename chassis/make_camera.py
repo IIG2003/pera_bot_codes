@@ -65,6 +65,7 @@ SNAP_D = 0.6                       # groove depth = finger hook depth
 FINGER_T = 1.2                     # latch finger thickness, outside the back shell
 FINGER_W = 8.0                     # finger width along the board
 FINGER_DY = (-10.0, 10.0)          # finger centres from the board centre
+COVER_CHAMFER = 2.0                # 45 deg chamfer on the front shell's long front edges, +y end
 HORN_H = 4.0                       # SG90 shaft face to the top of the horn arm
 HORN_ARM = 15.0
 SHAFT_Y = Y_OUT[0] - HORN_H        # SG90 shaft face (shaft points +y, to the robot centre)
@@ -158,7 +159,12 @@ def make_cover():
     flash = cyl_axis([COVER_X[0] - 1, y1 - 4.5, 8.0], [1, 0, 0], 2.2, 4, 24)          # flash LED window
     vents = [rbox_x(COVER_X[0] - 1, COVER_X[1] + 1, LENS_Y + 8.5, y1 - 8.0, z - 0.8, z + 0.8, 0.79)
              for z in (-9.0, -4.5, 0.0, 4.5, 9.0)]                                    # air slots between lens and flash
-    return union([plate] + ribs + fingers) - union([lens, flash] + vents)
+    c = COVER_CHAMFER                     # front long edges past the last finger (+y end): clears the grip servo
+    yc0 = CAM_Y + FINGER_DY[1] + FINGER_W / 2 + 0.5                  # when the arm is fully down and the camera tilted
+    chamfers = [hull([(x, y, s * z) for y in (yc0, Y_OUT[1] + 1)
+                      for x, z in ((COVER_X[1] - c - 1, Z_OUT + 1), (COVER_X[1] + 1, Z_OUT + 1), (COVER_X[1] + 1, Z_OUT - c - 1))])
+                for s in (1, -1)]
+    return union([plate] + ribs + fingers) - union([lens, flash] + vents + chamfers)
 
 
 def make_tower():
@@ -329,7 +335,7 @@ def view_report(tilt, obstacles, n=(9, 7)):
 
 
 # ------------------------------------------------------------------ checks
-def check(layout='A'):
+def check(layout='C'):
     from make_claw import static_scene
     scene = [(n, m) for n, m in static_scene(layout) if not n.startswith('camera')]
     tower, pivot, servo = make_tower(), make_pivot(), tilt_servo()
@@ -424,7 +430,7 @@ def render():
             polys.append(tri); cols.append(np.outer(0.35 + 0.65 * np.clip(n @ light, 0, 1), col))
         return np.concatenate(polys), np.concatenate(cols)
 
-    stat = [(n, m) for n, m in static_scene('A') if not n.startswith('camera')]
+    stat = [(n, m) for n, m in static_scene('C') if not n.startswith('camera')]
     printed = {'base', 'electronics deck', 'mast L', 'mast R'}
     robot = [(m, blue if n in printed else grey) for n, m in stat]
     robot += [(m, orange if 'servo' not in n else grey) for n, m in moving_scene(THETA_U)]
