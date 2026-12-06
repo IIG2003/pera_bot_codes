@@ -390,7 +390,8 @@ def carrier_components():
             z0 = t + FEMALE_H + 0.1                          # PCB bottom edge (pins 6 mm into the socket)
             add(h['ref'], 'pins', union([box(u - PIN / 2, u + PIN / 2, vv - PIN / 2, vv + PIN / 2, t + FEMALE_H - 6.0, z0 + 2.5) for u in us]))
             ul = lambda y: uc + (y - 6.0)                    # KY local y (across) -> u; local x (along) -> z
-            add(h['ref'], 'pcb_black', box(ul(0.0), ul(15.0), vv + 0.45, vv + 2.05, z0, z0 + 19.0))
+            ky_hole = cyl_y(ul(12.2), vv + 3.0, z0 + 16.4, -4.0, 1.55, 20)     # M3 hole at the far end (photo)
+            add(h['ref'], 'pcb_black', box(ul(0.0), ul(15.0), vv + 0.45, vv + 2.05, z0, z0 + 19.0) - ky_hole)
             add(h['ref'], 'headers', box(min(us) - 1.27, max(us) + 1.27, vv - 2.05, vv + 0.45, z0, z0 + 2.5))
             led_c = (ul(6.5), z0 + 11.0)
             add(h['ref'], 'led_rgb', union([cyl_y(led_c[0], vv + 0.45, led_c[1], -1.0, 2.9), cyl_y(led_c[0], vv - 0.55, led_c[1], -5.4, 2.5),
