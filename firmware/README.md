@@ -109,6 +109,8 @@ cd ~/projects/perabots; and xmake studio
 
 > **Schematic:** open `tools/circuit/schematic.html` in a browser. It's a full KiCad-style schematic sheet: every part as a symbol with pin numbers, net labels and power flags, plus a title block. You can pan and zoom, click or search any net to trace it, and get a netlist, a BOM and the J2/J3 pin table. Save SVG and Print are on the toolbar. Its data list (`MCU_L`, `MCU_R`, `SYMS`) is at the top of the file.
 >
+> **Dot board layout:** open `tools/circuit/perfboard.html`. It is the controller board built on a 7 × 9 cm green double-sided prototype board (24 × 30 holes), drawn to scale with every hole addressed (A1…X30). The top view shows the DevEBox sockets and headers. The bottom view (mirrored) shows the tinned rails, solder bridges and insulated jumpers, plus an X-ray view. It has a 75-step build checklist, and an electrical check (shorts / opens against the schematic nets) that runs on load.
+>
 > **Wiring map UI:** open `tools/circuit/index.html` in a browser. It shows both headers (J2 / J3) pin by pin, coloured by module. Click a module to see its wiring and tick each wire as you connect it. You can also light up free pins by capability (ADC / PWM / UART / SPI), plan a new module (pin conflicts are flagged) and copy the pin table as Markdown or JSON. When you change a pin in firmware, update the `MODS` list at the top of that file too.
 
 ### Sensors & Comms (Wired & Verified)
