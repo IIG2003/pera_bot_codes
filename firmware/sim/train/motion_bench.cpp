@@ -50,6 +50,7 @@ struct Scenario {
     double mass_k = 1, cog_dx = 0, cog_dz = 0, mu = 1, torsion_k = 1;
     double gain[2] = {1, 1}, batt = 1, tau = kTauNominal, deadzone = 0.04;
     int delay_sub = 0;   // actuation delay in 0.5 ms physics steps
+    double gyro_delay = 0.006;   // s: the firmware reads the MPU-6050 through its FIFO, a few ms late
     double gyro_bias = 0, gyro_scale = 1, gyro_noise = 0.1;
     double qtr_gain[8] = {1, 1, 1, 1, 1, 1, 1, 1}, qtr_noise = 30, line_w = 0.020;
     // tasks
@@ -82,6 +83,7 @@ Scenario make_scenario(int kind, uint64_t seed) {
     s.deadzone = U(0.02, 0.08);
     s.delay_sub = static_cast<int>(U(0, 5));
     s.gyro_bias = N(1.0); s.gyro_scale = U(0.98, 1.02); s.gyro_noise = U(0.05, 0.2);
+    s.gyro_delay = U(0.003, 0.012);
     for (double &g : s.qtr_gain) g = U(0.75, 1.1);
     s.qtr_noise = U(10, 60);
     s.line_w = U(0.018, 0.025);
@@ -256,11 +258,19 @@ Result run(World &W, const Scenario &s, const motion::Params &P, std::vector<Fra
         const mjtNum *R = d->xmat + 9 * W.robot;
         return std::atan2(-R[6], R[8]) * 180.0 / kPi;
     };
-    auto sense = [&](motion::Sensors &S) {
-        for (int w = 0; w < 2; ++w) S.ticks[w] = static_cast<int32_t>(std::floor(d->qpos[W.qadr[w]] / (2 * kPi) * kTicksPerRev));
+    std::deque<double> yaw_hist;   // body yaw rate per physics step (newest last), for the gyro delay
+    auto record_yaw = [&]() {
         mjtNum v[6];
         mj_objectVelocity(m, d, mjOBJ_XBODY, W.robot, v, 1);   // XBODY = body frame (BODY would be the tilted inertia frame)
-        S.gyro_dps = static_cast<float>(v[2] * 180.0 / kPi * s.gyro_scale + s.gyro_bias + s.gyro_noise * nrm(rng));
+        yaw_hist.push_back(v[2]);
+        if (yaw_hist.size() > 64) yaw_hist.pop_front();
+    };
+    auto sense = [&](motion::Sensors &S) {
+        for (int w = 0; w < 2; ++w) S.ticks[w] = static_cast<int32_t>(std::floor(d->qpos[W.qadr[w]] / (2 * kPi) * kTicksPerRev));
+        // the gyro as the firmware sees it: the rate from gyro_delay ago (yaw_hist is filled every physics step)
+        const int lag = std::min<int>(static_cast<int>(yaw_hist.size()) - 1, static_cast<int>(s.gyro_delay / m->opt.timestep));
+        const double rate = yaw_hist.empty() ? 0.0 : yaw_hist[yaw_hist.size() - 1 - lag];
+        S.gyro_dps = static_cast<float>(rate * 180.0 / kPi * s.gyro_scale + s.gyro_bias + s.gyro_noise * nrm(rng));
         for (int i = 0; i < 8; ++i) {
             double dark = 0;
             if (!s.track.empty()) {
@@ -302,6 +312,7 @@ Result run(World &W, const Scenario &s, const motion::Params &P, std::vector<Fra
                 d->ctrl[w] = K_drive * ((u > 0 ? mag : -mag) * s.gain[w] * s.batt * kOmega0 - om);
             }
             mj_step(m, d);
+            record_yaw();
         }
     };
 

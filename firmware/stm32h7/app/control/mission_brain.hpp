@@ -47,6 +47,7 @@ public:
     void reset() {
         for (int i = 0; i < kMaxNodes; ++i) grid_[i] = 0;
         for (auto &b : fine_) b = 0U;
+        ++map_ver_;
         for (auto &b : prior_) b = 0U;
         have_prior_ = false;
         for (int i = 0; i < kMaxNodes; ++i) { visited_[i] = 0U; dead_end_[i] = 0U; }
@@ -285,6 +286,7 @@ public:
         const int fx = static_cast<int>(std::floor(x_mm / kFineMm)), fy = static_cast<int>(std::floor(y_mm / kFineMm));
         if (fx < 0 || fy < 0 || fx >= kFW || fy >= kFH) return;
         fine_[(fy * kFW + fx) >> 3] |= static_cast<uint8_t>(1U << ((fy * kFW + fx) & 7));
+        ++map_ver_;
     }
     // Integrate a single optical ray from the panned Mars Rover Mast (OV3660 virtual LiDAR).
     // Sees matte-black cubes up to 680 mm (past VL53L0X's 420 mm IR cap) BEFORE the robot moves!
@@ -328,7 +330,7 @@ public:
         if (fx < 0 || fy < 0 || fx >= kFW || fy >= kFH) return;
         const int b = fy * kFW + fx;
         if ((prior_[b >> 3] >> (b & 7)) & 1U) return;                       // known walls / cubes stay
-        fine_[b >> 3] &= static_cast<uint8_t>(~(1U << (b & 7)));
+        if ((fine_[b >> 3] >> (b & 7)) & 1U) { fine_[b >> 3] &= static_cast<uint8_t>(~(1U << (b & 7))); ++map_ver_; }
     }
     // a known (prior) surface: the arena walls and, if used, the official cube layout. Permanent.
     void mark_prior_surface(float x_mm, float y_mm) {
@@ -351,20 +353,58 @@ public:
             }
         return false;
     }
+    // Is there a surface within the margin of this point? One lookup in a copy of the map where every surface is
+    // already grown by the margin (rebuilt only when the map, the margin or new_only changed): the old way tested a
+    // (2m+1)^2 block per outline point, ~25x the work, and made one plan take seconds on the MCU.
     bool surface_at(float x_mm, float y_mm) const {
         const int fx = static_cast<int>(std::floor(x_mm / kFineMm)), fy = static_cast<int>(std::floor(y_mm / kFineMm));
         if (fx < 0 || fy < 0 || fx >= kFW || fy >= kFH) return false;         // past the map edge (the real walls are mapped)
-        for (int dy = -margin_cells; dy <= margin_cells; ++dy)
-            for (int dx = -margin_cells; dx <= margin_cells; ++dx) {
-                const int x = fx + dx, y = fy + dy;
-                if (x < 0 || y < 0 || x >= kFW || y >= kFH) continue;
-                const int b = y * kFW + x;
-                if (((fine_[b >> 3] >> (b & 7)) & 1U) && !(new_only && ((prior_[b >> 3] >> (b & 7)) & 1U))) return true;
+        const int b = fy * kFW + fx;
+        if (margin_cells <= 0)
+            return ((fine_[b >> 3] >> (b & 7)) & 1U) && !(new_only && ((prior_[b >> 3] >> (b & 7)) & 1U));
+        if (dil_ver_ != map_ver_ || dil_m_ != margin_cells || dil_new_ != new_only) dilate();
+        return (dil_[b >> 3] >> (b & 7)) & 1U;
+    }
+    void dilate() const {   // dil_ = (fine_ [minus prior_ if new_only]) grown by margin_cells: rows, then columns
+        const int m = margin_cells;
+        auto src = [&](int b) { return ((fine_[b >> 3] >> (b & 7)) & 1U) && !(new_only && ((prior_[b >> 3] >> (b & 7)) & 1U)); };
+        for (auto &v : tmp_) v = 0U;
+        for (int y = 0; y < kFH; ++y) {
+            int run = -1000;                                  // last surface x in this row
+            for (int x = 0; x < kFW + m; ++x) {               // forward: mark cells within m after a surface
+                if (x < kFW && src(y * kFW + x)) run = x;
+                const int tx = x - m;                         // ...and within m before it (delayed by m)
+                (void)tx;
+                if (x < kFW && x - run <= m) tmp_[(y * kFW + x) >> 3] |= static_cast<uint8_t>(1U << ((y * kFW + x) & 7));
             }
-        return false;
+            run = 100000;
+            for (int x = kFW - 1; x >= 0; --x) {              // backward
+                if (src(y * kFW + x)) run = x;
+                if (run - x <= m) tmp_[(y * kFW + x) >> 3] |= static_cast<uint8_t>(1U << ((y * kFW + x) & 7));
+            }
+        }
+        for (auto &v : dil_) v = 0U;
+        for (int x = 0; x < kFW; ++x) {
+            int run = -1000;
+            for (int y = 0; y < kFH; ++y) {
+                const int b = y * kFW + x;
+                if ((tmp_[b >> 3] >> (b & 7)) & 1U) run = y;
+                if (y - run <= m) dil_[b >> 3] |= static_cast<uint8_t>(1U << (b & 7));
+            }
+            run = 100000;
+            for (int y = kFH - 1; y >= 0; --y) {
+                const int b = y * kFW + x;
+                if ((tmp_[b >> 3] >> (b & 7)) & 1U) run = y;
+                if (run - y <= m) dil_[b >> 3] |= static_cast<uint8_t>(1U << (b & 7));
+            }
+        }
+        dil_ver_ = map_ver_; dil_m_ = m; dil_new_ = new_only;
     }
     // the outline at (cx, cy) heading a touches a surface?
     bool outline_hits(float cx, float cy, float a) const {
+        // open space: nothing within the spin circle (+ margin) of the axle -> nothing can touch (planning only,
+        // when the clearance map is fresh)
+        if (prefilter_ && clear_at(cx, cy) > robot::kSpinRadiusMm + margin_cells * kFineMm + 12.0f) return false;
         const Pt *o = outline();
         const float ca = std::cos(a), sa = std::sin(a);
         for (int i = 0; i < kOutline; ++i)
@@ -422,6 +462,7 @@ public:
     int plan_route(float sx, float sy, float heading, float gx, float gy, Pt out[kMaxRoute], bool allow_tight = true,
                    float goal_heading = NAN) {
         goal_h_ = goal_heading;
+        struct Off { bool &f; ~Off() { f = false; } } off{prefilter_};   // the prefilter only inside planning
         budget_ = 28;                        // grid searches per call: planning must never freeze the robot
         for (int mc = 3; mc >= 1; --mc) {   // 18 mm, then 12 mm, then 6 mm; never 0!
             margin_cells = mc;
@@ -589,6 +630,7 @@ public:
     int plan(Cell start, Cell goal, bool tight, Cell out_path[kMaxPath], int start_dir = -1) {
         if (!in_bounds(start.gx, start.gy) || !in_bounds(goal.gx, goal.gy)) return 0;
         build_clearance();
+        prefilter_ = true;
         const float travel = tight ? kTravelTightMm : kTravelMm;
         for (int i = 0; i < kMaxNodes; ++i) { g_cost_[i] = 1e9f; parent_[i] = -1; closed_[i] = 0U; dir_[i] = -1; }
         int heap_sz = 0;
@@ -697,6 +739,15 @@ private:
     uint8_t closed_[kMaxNodes]{};
     int16_t heap_id_[kMaxNodes]{};
     uint8_t nogo_[kMaxNodes]{};
+    mutable uint8_t dil_[(kW * 4 * kH * 4 + 7) / 8]{}, tmp_[(kW * 4 * kH * 4 + 7) / 8]{};
+    mutable uint32_t dil_ver_ = 0xFFFFFFFFU;
+    mutable int dil_m_ = -1;
+    mutable bool dil_new_ = false;
+    uint32_t map_ver_ = 0;
+public:
+    uint32_t map_version() const { return map_ver_; }   // changes whenever a surface is added or cleared
+private:
+    bool prefilter_ = false;
     uint8_t prior_[(kW * 4 * kH * 4 + 7) / 8]{};
     bool    have_prior_ = false;
     float   new_x_[8]{}, new_y_[8]{};

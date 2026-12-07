@@ -304,6 +304,7 @@ public:
                 }
                 fails_in_row = 0;
                 leg = 0;
+                plan_ver_ = P.map_version();
                 begin_leg(C);
                 return;
             }
@@ -332,7 +333,13 @@ public:
                 cam_pan_ = 0.0f;
                 cam_tilt_ = (std::hypot(kGoalX - ax, kGoalY - ay) < 350.0f) ? 48.0f : 34.0f;
                 follow_line(C);
-                if (C.done()) { ++legs; st = Plan; localized = false; t_state = t; }
+                if (C.done()) {
+                    ++legs;
+                    // the next leg of the same route, unless the map changed since it was planned (re-planning at
+                    // every corner cost a long pause each time)
+                    if (leg + 1 < n && P.map_version() == plan_ver_) { ++leg; begin_leg(C); }
+                    else { st = Plan; localized = false; t_state = t; }
+                }
                 else if (t - t_state > 8.0f) { C.stop(); st = Plan; localized = false; t_state = t; }   // leg timeout (UC: 8 s)
                 return;
             }
@@ -417,6 +424,7 @@ private:
     mission::Section1Planner::Pt route[mission::Section1Planner::kMaxRoute]{};
     int n = 0, leg = 0, replans = 0, legs = 0, stops = 0, fails_in_row = 0, scan_idx_ = 0, fail_here_ = 0;
     float fail_x_ = -1e6f, fail_y_ = -1e6f;
+    uint32_t plan_ver_ = 0;   // map version the current route was planned on
     bool tof_ok_b = false, tof_ok_f = false, localized = false, use_localize = false;
     sensing::TofFilter last_tf{};
     float tof_b = 2000.0f, tof_f = 2000.0f, base_vmax_ = 150.0f;

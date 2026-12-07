@@ -164,6 +164,7 @@ static uint8_t floor_at_cam(float pan_deg, float tilt_deg, bool &valid) {
 }
 
 static float g_mc_gyro_hd = 0.0f;   // driver heading at the last control step
+static bool  g_mc_paused = false;   // the loop paused (>50 ms) before this control step
 static motion::Sensors mc_sensors() {
     motion::Sensors s;
     const auto mt = motor::telemetry();
@@ -171,9 +172,12 @@ static motion::Sensors mc_sensors() {
     // The gyro driver integrates EVERY sample from the chip's FIFO, even after the loop paused (planning). Feed the
     // controller that heading's change as this step's rate, so no rotation is lost (using only the latest rate
     // sample once per 5 ms lost whatever the robot turned during a pause: 16 deg over a Trial 1 run).
+    // Normal steps: the live (bias-corrected) rate - no delay for the turn controller. After a loop pause (planning),
+    // the driver's FIFO-integrated heading change instead, so the rotation during the pause isn't lost.
     const float hd = mpu6050::state().heading_deg;
-    s.gyro_dps = (hd - g_mc_gyro_hd) / motion::kDt;
+    s.gyro_dps = g_mc_paused ? (hd - g_mc_gyro_hd) / motion::kDt : mpu6050::state().rate_dps;
     g_mc_gyro_hd = hd;
+    g_mc_paused = false;
     for (int i = 0; i < 8; ++i) s.qtr[i] = g_ir.norm[i];
     return s;
 }
@@ -182,7 +186,15 @@ static void mc_start(char task) {
     static bool configured = false;
     if (!configured) {
 #ifdef PB_MOTION_TUNED
-        g_mc.configure(motion::tuned_pid());
+        motion::Params p = motion::tuned_pid();
+        // Safety caps until the trainer models the real gyro path (FIFO, a few ms late): trained with a perfect
+        // instant gyro, Design 3's gains went to the edge of the search range and oscillate on the real path
+        // (test drive: a turn ended 17-28 deg off). These are the last values that behaved well.
+        if (p.h_kp > 8.0f) p.h_kp = 8.0f;
+        if (p.w_kp > 0.003f) p.w_kp = 0.003f;
+        if (p.w_max > 2.5f) p.w_max = 2.5f;
+        if (p.alpha_max > 20.0f) p.alpha_max = 20.0f;
+        g_mc.configure(p);
 #else
         g_mc.configure(motion::Params{});
 #endif
@@ -192,6 +204,9 @@ static void mc_start(char task) {
     g_mc_gyro_hd = mpu6050::state().heading_deg;
     g_mc.reset(mc_sensors());
     g_mc_on = true; g_mc_task = task; g_mc_phase = 0; g_mc_last = HAL_GetTick();
+#ifdef PB_SIM
+    std::fprintf(stderr, "[mission] %c start at %lu ms\n", task, static_cast<unsigned long>(HAL_GetTick()));   // stall_report.py
+#endif
     if (task == 'T') g_mc.move(500.0f);
     else if (task == 'F') { servo::pose_ready_grab(); servo::tilt_line(); servo::pan_center(); g_mc.follow_line(); }
     else if (task == 'M') { servo::pose_stowed(); g_tf = sensing::TofFilter{}; g_mis_led = 0U; g_maze.start(g_mc); }
@@ -311,7 +326,7 @@ static void mc_task_step() {
 
 static void mc_service(uint32_t now) {
     if (!g_mc_on) return;
-    if (now - g_mc_last > 50U) g_mc_last = now - 5U;   // fell far behind (SD stall): don't replay a burst
+    if (now - g_mc_last > 50U) { g_mc_last = now - 5U; g_mc_paused = true; }   // fell far behind (planning, SD stall)
     while (now - g_mc_last >= 5U) {
         g_mc_last += 5U;
         if (g_mc.mode_now() == motion::Mode::Line) qtr8rc::read(g_ir, false);   // fresh line reading every step
