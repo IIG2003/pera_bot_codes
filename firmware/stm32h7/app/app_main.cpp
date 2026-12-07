@@ -179,6 +179,13 @@ static motion::Sensors mc_sensors() {
     g_mc_gyro_hd = hd;
     g_mc_paused = false;
     for (int i = 0; i < 8; ++i) s.qtr[i] = g_ir.norm[i];
+    // when the encoders were read: a 64-bit cycle count (CYCCNT wraps every 8.9 s) in us
+    static uint32_t cyc_prev = 0U;
+    static uint64_t cyc_total = 0U;
+    const uint32_t c = DWT->CYCCNT;
+    cyc_total += static_cast<uint32_t>(c - cyc_prev);
+    cyc_prev = c;
+    s.t_us = static_cast<uint32_t>(cyc_total / (SystemCoreClock / 1000000U)) | 1U;   // never 0 (= unknown)
     return s;
 }
 
@@ -209,9 +216,9 @@ static void mc_start(char task) {
 #endif
     if (task == 'T') g_mc.move(500.0f);
     else if (task == 'F') { servo::pose_ready_grab(); servo::tilt_line(); servo::pan_center(); g_mc.follow_line(); }
-    else if (task == 'M') { servo::pose_stowed(); g_tf = sensing::TofFilter{}; g_mis_led = 0U; g_maze.start(g_mc); }
+    else if (task == 'M') { servo::pose_travel(); g_tf = sensing::TofFilter{}; g_mis_led = 0U; g_maze.start(g_mc); }
     else if (task == 'O' || task == 'o') {
-        servo::pose_stowed();
+        servo::pose_travel();   // arm down, jaws open: the camera sees past the arm
         g_tf = sensing::TofFilter{};
         // planning can take a while: keep the watchdog fed and keep draining the gyro FIFO (it holds ~2.5 s of
         // samples; an overflow during a long plan loses that rotation and the heading drifts)

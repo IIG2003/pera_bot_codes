@@ -110,7 +110,7 @@ inline int localize(const mission::Section1Planner &P, const sensing::TofFilter 
 
 class Runner {
 public:
-    enum State : uint8_t { Idle, Plan, Turn, Drive, Done, Failed, BackOff, PanScan };
+    enum State : uint8_t { Idle, Plan, Turn, Drive, Done, Failed, BackOff, PanScan, Cruise };
 
     // use_layout: start with the official cube layout on the map (the ToF corrects it); false = discover everything
     void start(motion::Controller &C, mission::Section1Planner &P, bool use_layout = true, float x0 = kStartX,
@@ -170,10 +170,10 @@ public:
 #endif
             (void)ox; (void)oy; (void)oh;
         }
-        correct_from_sides(P, tf, st == Drive || ((st == Plan || st == PanScan) && C.done()));
+        correct_from_sides(P, tf, st == Drive || st == Cruise || ((st == Plan || st == PanScan) && C.done()));
         P.integrate_tof(x, y, h, tf);
         tof_ok_b = tf.ok[sensing::B]; tof_b = tf.mm[sensing::B]; tof_ok_f = tf.ok[sensing::F]; tof_f = tf.mm[sensing::F];
-        if (st == Drive) {
+        if (st == Drive || st == Cruise) {
             // 1. Dynamic corner speed cushion: slow down smoothly to 95 mm/s near any cube corner!
             static constexpr int kGuardIds[5] = {sensing::FL45, sensing::FR45, sensing::L, sensing::R, sensing::F};
             float near_mm = 999.0f;
@@ -182,6 +182,18 @@ public:
                 if (tf.ok[si] && tf.mm[si] < near_mm) near_mm = tf.mm[si];
             }
             C.P.v_max = (near_mm < 155.0f) ? 95.0f : base_vmax_;
+            // smooth drive: look AHEAD. A cube beside the lane is passed on purpose (the route keeps 18 mm from it);
+            // something in front within 250 mm scales the speed down to 95 mm/s at 100 mm; only a very close side
+            // (< 70 mm) slows it (130 mm/s)
+            float front = 999.0f, side = 999.0f;
+            static constexpr int kFront[3] = {sensing::F, sensing::FL45, sensing::FR45};
+            static constexpr int kSide[4] = {sensing::L, sensing::R, sensing::FL70, sensing::FR70};
+            for (int si : kFront) if (tf.ok[si] && tf.mm[si] < front) front = tf.mm[si];
+            for (int si : kSide) if (tf.ok[si] && tf.mm[si] < side) side = tf.mm[si];
+            float cap = kCruiseV;
+            if (front < 250.0f) cap = std::fmax(95.0f, std::fmin(cap, 95.0f + (front - 100.0f) * (kCruiseV - 95.0f) / 150.0f));
+            if (side < 70.0f) cap = std::fmin(cap, 130.0f);
+            near_mm_ = cap;   // (Cruise reads it as its speed cap)
 
             // 2. Direct hardware VL53L0X corner emergency guard (prevents brushing front-45 or front cube corners!)
             const float v_now = 0.5f * (C.v_est[0] + C.v_est[1]);
@@ -191,13 +203,22 @@ public:
             const float cyh = std::cos(h), syh = std::sin(h);
             auto unexpected = [&](int i, float limit) {
                 if (!tf.ok[i] || tf.mm[i] >= limit) return false;
-                if (tf.mm[i] < 45.0f) return true;                                   // about to touch: always
+                // about to touch: always. 25 mm: the route may pass 18 mm from a known cube on purpose and the 45 deg
+                // sensors sit ~12 mm inside the body edge, so a legal pass reads 30-40 mm (45 mm stopped the robot there)
+                if (tf.mm[i] < 25.0f) return true;
                 const auto &sp = sensing::kTof[i];
                 const float sx = x + sp.x * cyh - sp.y * syh, syw = y + sp.x * syh + sp.y * cyh, a0 = h + sp.yaw_deg * 0.0174533f;
                 float pred = 1800.0f;
                 for (int k = -2; k <= 2; ++k) pred = std::fmin(pred, P.predict(sx, syw, a0 + 0.109f * static_cast<float>(k)));
-                return tf.mm[i] < pred - 30.0f;
+                // the SAME test as the mapper (integrate_tof): a reading it calls "explained" must not stop the robot,
+                // or the guard stops, the map stays unchanged and the planner hands back the same route (stop loop)
+                if (tf.mm[i] >= pred - 60.0f) return false;
+                const float hx = sx + tf.mm[i] * std::cos(a0), hy = syw + tf.mm[i] * std::sin(a0);
+                if (P.near_prior(hx, hy, 80.0f)) return false;
+                guard_id_ = i;
+                return true;
             };
+            guard_id_ = -1;
             const bool corner_hit = unexpected(sensing::F, 105.0f + brake) || unexpected(sensing::FL45, 80.0f + 0.6f * brake) ||
                                     unexpected(sensing::FR45, 80.0f + 0.6f * brake);
 
@@ -211,8 +232,8 @@ public:
             P.margin_cells = keep;
             if (blocked) {
 #ifdef PB_T1_TRACE
-                std::fprintf(stderr, "[t1] t %.2f corner/obstacle guard at (%.0f,%.0f) hd %.0f (corner=%d): brake & pan-scan\n",
-                             t, ax, ay, h * 57.3f, corner_hit ? 1 : 0);
+                std::fprintf(stderr, "[t1] t %.2f corner/obstacle guard at (%.0f,%.0f) hd %.0f (corner=%d tof%d %.0f mm): brake & pan-scan\n",
+                             t, ax, ay, h * 57.3f, corner_hit ? 1 : 0, guard_id_ + 1, guard_id_ >= 0 ? tf.mm[guard_id_] : 0.0f);
 #endif
 #ifdef PB_T1_TRACE
                 std::fprintf(stderr, "[t1]   brake: v %.0f, brake %.0f mm, a_dec %.0f, v_max %.0f\n", v_now, brake, C.P.a_dec, C.P.v_max);
@@ -274,6 +295,9 @@ public:
                     //  2. drive reactively toward the goal a little (turn toward it if the turn fits, or creep on)
                     //  3. same failure spot again and again: stamp it a dead end so the routes go elsewhere
                     if (fails_in_row == 2) { P.forget_near(ax, ay, 200.0f); t_state = t; return; }
+                    // still no route: phantoms far away can seal the only lane (the Red B exit). The layout is known,
+                    // so forget everything LEARNED on the whole map (the layout stays) and let the ToF find it again
+                    if (fails_in_row == 8) { P.forget_near(ax, ay, 3000.0f); t_state = t; return; }
                     if (fails_in_row == 4 || fails_in_row % 6 == 0) {
                         if (std::hypot(ax - fail_x_, ay - fail_y_) < 50.0f) { if (++fail_here_ >= 3) P.mark_dead_end(ax, ay, h); }
                         else { fail_here_ = 1; fail_x_ = ax; fail_y_ = ay; }
@@ -305,7 +329,7 @@ public:
                 fails_in_row = 0;
                 leg = 0;
                 plan_ver_ = P.map_version();
-                begin_leg(C);
+                begin_leg(C, P);
                 return;
             }
             case Turn: {
@@ -321,10 +345,18 @@ public:
                 cam_tilt_ = 38.0f;
                 if (C.done()) {
                     cam_pan_ = 0.0f; cam_tilt_ = 34.0f;
+                    if (smooth) { start_cruise(C, P, ax, ay); return; }
                     C.move(std::hypot(route[leg].x - ax, route[leg].y - ay));
                     leg_x0 = ax; leg_y0 = ay;
                     st = Drive; t_state = t;
                 }
+                return;
+            }
+            case Cruise: {
+                cam_pan_ = 0.0f;
+                const float ax = x + kAxle * std::cos(h), ay = y + kAxle * std::sin(h);
+                cam_tilt_ = (std::hypot(kGoalX - ax, kGoalY - ay) < 350.0f) ? 48.0f : 34.0f;
+                cruise_step(C, P, ax, ay);
                 return;
             }
             case Drive: {
@@ -337,7 +369,7 @@ public:
                     ++legs;
                     // the next leg of the same route, unless the map changed since it was planned (re-planning at
                     // every corner cost a long pause each time)
-                    if (leg + 1 < n && P.map_version() == plan_ver_) { ++leg; begin_leg(C); }
+                    if (leg + 1 < n && P.map_version() == plan_ver_) { ++leg; begin_leg(C, P); }
                     else { st = Plan; localized = false; t_state = t; }
                 }
                 else if (t - t_state > 8.0f) { C.stop(); st = Plan; localized = false; t_state = t; }   // leg timeout (UC: 8 s)
@@ -351,15 +383,151 @@ public:
     }
 
 private:
-    void begin_leg(motion::Controller &C) {
+    void begin_leg(motion::Controller &C, mission::Section1Planner &P) {
         const float ax = x + kAxle * std::cos(h), ay = y + kAxle * std::sin(h);
         const float want = std::atan2(route[leg].y - ay, route[leg].x - ax);
         float dh = want - h;
         while (dh > 3.14159265f) dh -= 6.2831853f;
         while (dh < -3.14159265f) dh += 6.2831853f;
         if (std::fabs(dh) > 0.035f) { C.turn(dh * 57.2958f); st = Turn; }
+        else if (smooth) { start_cruise(C, P, ax, ay); return; }
         else { C.move(std::hypot(route[leg].x - ax, route[leg].y - ay)); leg_x0 = ax; leg_y0 = ay; st = Drive; }
         t_state = t;
+    }
+
+    // ---- smooth driving: the route as ONE continuous drive, curving through the corners like a driver ----------
+    // Pure pursuit: steer for a point kLook mm ahead along the route. Through a corner of angle th that rounds it
+    // with an arc of radius R = T / tan(th / 2), starting T before the corner. A corner is driven as a curve only if
+    // the robot's whole outline along that arc (+ 12 mm) touches nothing on the map; otherwise the drive stops there
+    // and the robot spins on the spot as before. Speed: kCruiseV on straights, w <= kCurveW in curves, braking for
+    // the next curve and for the stop at the end, 95 mm/s with something within 155 mm (the cushion).
+    static constexpr float kCruiseV = 240.0f, kCurveW = 1.3f, kLook = 100.0f;
+    bool smooth = true;
+    int run_end_ = 0;                                                // the route point where this drive stops
+    float run_T_[mission::Section1Planner::kMaxRoute]{};             // per corner: blend length (0 = stop there)
+    float run_vc_[mission::Section1Planner::kMaxRoute]{};            // per corner: speed through the curve
+    float run_x0_ = 0, run_y0_ = 0, near_mm_ = kCruiseV, run_len_ = 0;   // near_mm_: Cruise speed cap from the ToF
+
+    float seg_start_x(int i) const { return i == leg0_ ? run_x0_ : route[i - 1].x; }
+    float seg_start_y(int i) const { return i == leg0_ ? run_y0_ : route[i - 1].y; }
+    int leg0_ = 0;
+
+    bool arc_clear(const mission::Section1Planner &P, float cx, float cy, float h_in, float th, float T) const {
+        // tangent point T before the corner, arc of angle th, radius R; sample the outline every ~12 mm
+        const float R = T / std::tan(0.5f * std::fabs(th)), sg = th > 0 ? 1.0f : -1.0f;
+        const float tx = cx - T * std::cos(h_in), ty = cy - T * std::sin(h_in);
+        const float ox = tx - sg * R * std::sin(h_in), oy = ty + sg * R * std::cos(h_in);   // arc centre
+        const int k = 2 + static_cast<int>(R * std::fabs(th) / 12.0f);
+        for (int i = 0; i <= k; ++i) {
+            const float a = h_in + th * static_cast<float>(i) / static_cast<float>(k);
+            const float px = ox + sg * R * std::sin(a), py = oy - sg * R * std::cos(a);
+            if (P.outline_hits(px, py, a)) return false;
+        }
+        return true;
+    }
+
+    void start_cruise(motion::Controller &C, mission::Section1Planner &P, float ax, float ay) {
+        leg0_ = leg; run_x0_ = ax; run_y0_ = ay;
+        const int keep = P.margin_cells;
+        P.margin_cells = 3;                                         // 18 mm around the curve (the real path drifts outward)
+        run_end_ = n - 1;
+        for (int k = leg; k < n - 1; ++k) {
+            const float sx = seg_start_x(k), sy = seg_start_y(k);
+            const float L1 = std::hypot(route[k].x - sx, route[k].y - sy);
+            const float L2 = std::hypot(route[k + 1].x - route[k].x, route[k + 1].y - route[k].y);
+            const float h1 = std::atan2(route[k].y - sy, route[k].x - sx), h2 = std::atan2(route[k + 1].y - route[k].y, route[k + 1].x - route[k].x);
+            float th = h2 - h1;
+            while (th > 3.14159265f) th -= 6.2831853f;
+            while (th < -3.14159265f) th += 6.2831853f;
+            run_T_[k] = 0.0f; run_vc_[k] = 0.0f;
+            if (std::fabs(th) < 0.03f) { run_T_[k] = 1.0f; run_vc_[k] = kCruiseV; continue; }   // straight on
+            bool ok = false;
+            if (std::fabs(th) < 1.75f) {
+                for (float T = kLook; T >= 40.0f && !ok; T -= 20.0f) {
+                    if (T > 0.45f * L1 || T > 0.45f * L2) continue;
+                    if (arc_clear(P, route[k].x, route[k].y, h1, th, T)) {
+                        const float R = T / std::tan(0.5f * std::fabs(th));
+                        // 75 % of the turn-rate limit: spare steering to pull back onto the curve
+                        run_T_[k] = T; run_vc_[k] = std::fmin(kCruiseV, 0.75f * kCurveW * R); ok = true;
+                    }
+                }
+            }
+            if (!ok) { run_end_ = k; break; }
+        }
+        P.margin_cells = keep;
+        run_len_ = std::hypot(route[leg].x - ax, route[leg].y - ay);
+        for (int k = leg + 1; k <= run_end_; ++k) run_len_ += std::hypot(route[k].x - route[k - 1].x, route[k].y - route[k - 1].y);
+#ifdef PB_T1_TRACE
+        std::fprintf(stderr, "[t1] t %.2f cruise from leg %d to point %d:", t, leg, run_end_);
+        for (int k = leg; k < run_end_; ++k) std::fprintf(stderr, " corner %d T %.0f v %.0f;", k, run_T_[k], run_vc_[k]);
+        std::fprintf(stderr, "\n");
+#endif
+        st = Cruise; t_state = t;
+    }
+
+    void cruise_step(motion::Controller &C, mission::Section1Planner &P, float ax, float ay) {
+        // where on the route: project onto the current segment, move on once past its end
+        float px = 0, py = 0, along = 0, L = 0;
+        for (;;) {
+            const float sx = seg_start_x(leg), sy = seg_start_y(leg);
+            const float dx = route[leg].x - sx, dy = route[leg].y - sy;
+            L = std::fmax(std::hypot(dx, dy), 1.0f);
+            along = ((ax - sx) * dx + (ay - sy) * dy) / L;
+            // on to the next segment once past the corner's bisector (a curve cuts inside the corner and never
+            // reaches it; "ahead along the next segment" misfired at sharp corners: it is the side offset there)
+            if (leg < run_end_) {
+                const float nx = route[leg + 1].x - route[leg].x, ny = route[leg + 1].y - route[leg].y, nl = std::fmax(std::hypot(nx, ny), 1.0f);
+                const float bx = dx / L + nx / nl, by = dy / L + ny / nl;   // u_in + u_out: the curve's direction at its middle
+                if ((ax - route[leg].x) * bx + (ay - route[leg].y) * by >= 0.0f) { ++leg; ++legs; continue; }
+            }
+            px = sx + dx / L * along; py = sy + dy / L * along;
+            break;
+        }
+        // distance left to the stop, and to the next curve
+        float rem = L - along;
+        for (int k = leg + 1; k <= run_end_; ++k) rem += std::hypot(route[k].x - route[k - 1].x, route[k].y - route[k - 1].y);
+        // look-ahead point kLook along the route (straight on past the stop point)
+        float look = kLook;
+        if (leg < run_end_ && run_T_[leg] > 1.0f) look = std::fmin(kLook, run_T_[leg]);
+        float lx = px, ly = py, left = look, segrem = L - along;
+        int k = leg;
+        float ux = (route[k].x - seg_start_x(k)) / L, uy = (route[k].y - seg_start_y(k)) / L;
+        while (left > segrem && k < run_end_) {
+            left -= segrem; lx = route[k].x; ly = route[k].y; ++k;
+            const float sl = std::fmax(std::hypot(route[k].x - route[k - 1].x, route[k].y - route[k - 1].y), 1.0f);
+            ux = (route[k].x - route[k - 1].x) / sl; uy = (route[k].y - route[k - 1].y) / sl; segrem = sl;
+        }
+        if (k == leg) { lx = px + ux * left; ly = py + uy * left; } else { lx += ux * left; ly += uy * left; }
+        float alpha = std::atan2(ly - ay, lx - ax) - h;
+        while (alpha > 3.14159265f) alpha -= 6.2831853f;
+        while (alpha < -3.14159265f) alpha += 6.2831853f;
+        // speed: straight, near something, before the next curve, before the stop
+        float v = std::fmin(kCruiseV, near_mm_);
+        const float a_dec = 0.8f * C.P.a_dec;
+        if (leg < run_end_ && run_T_[leg] > 1.0f) {
+            const float to_curve = std::fmax(0.0f, (L - along) - run_T_[leg]);
+            v = std::fmin(v, std::sqrt(run_vc_[leg] * run_vc_[leg] + 2.0f * a_dec * to_curve));
+        }
+        v = std::fmin(v, std::sqrt(2.0f * a_dec * std::fmax(0.0f, rem - 2.0f)));
+        if (std::fabs(alpha) > 0.6f) v = std::fmin(v, 60.0f);     // well off the line: slow down and turn back
+        if (rem > 6.0f) v = std::fmax(v, 25.0f);
+        float w = 2.0f * v * std::sin(alpha) / std::fmax(look, 40.0f);
+        const float wl = kCurveW * 1.3f;
+        w = w > wl ? wl : (w < -wl ? -wl : w);
+        if (rem <= 4.0f || (rem < 12.0f && along > L)) {           // there
+            C.hold();
+            leg = run_end_;
+            if (leg + 1 < n && P.map_version() == plan_ver_) { ++leg; ++legs; begin_leg(C, P); }
+            else { ++legs; st = Plan; localized = false; t_state = t; }
+            return;
+        }
+        C.velocity(v, w);
+#ifdef PB_T1_TRACE
+        if (static_cast<int>(t * 10.0f) != static_cast<int>((t - motion::kDt) * 10.0f))
+            std::fprintf(stderr, "[cruise] t %.2f axle (%.0f,%.0f) hd %.1f leg %d along %.0f/%.0f rem %.0f look (%.0f,%.0f) alpha %.1f v %.0f w %.2f vest %.0f %.0f\n",
+                         t, ax, ay, h * 57.3f, leg, along, L, rem, lx, ly, alpha * 57.3f, v, w, C.v_est[0], C.v_est[1]);
+#endif
+        if (t - t_state > 6.0f + run_len_ / 80.0f) { C.stop(); st = Plan; localized = false; t_state = t; }   // timeout
     }
     // Small, safe pose corrections: the side sensors look square at the lane's walls / cubes, so their nearest
     // point is the perpendicular one and the reading can be compared with the map directly. Each agreeing reading
@@ -386,9 +554,12 @@ private:
             if (std::fabs(e) < 40.0f) { lat += e; ++n; }
         }
         if (n) { lat = 0.15f * lat / n; x += -sy * lat; y += cy * lat; }
-        if (st == Plan && tf.ok[sensing::F] && tf.mm[sensing::F] < 350.0f) {
+        // along the heading from the front sensor: at the stops (Plan) and, gently, while cruising (it hardly stops
+        // now, and without this the odometry's length error reached ~50 mm at Red B)
+        if ((st == Plan || st == Cruise) && tf.ok[sensing::F] && tf.mm[sensing::F] < 350.0f) {
             const float e = pred_of(sensing::F) - tf.mm[sensing::F];   // + = really further forward
-            if (std::fabs(e) < 40.0f) { x += cy * 0.15f * e; y += sy * 0.15f * e; }
+            const float g = st == Plan ? 0.15f : 0.06f;
+            if (std::fabs(e) < 40.0f) { x += cy * g * e; y += sy * g * e; }
         }
     }
     // stay ON the planned line: aim at a point 80 mm further along it (pure pursuit), so a small heading error
@@ -425,6 +596,7 @@ private:
     int n = 0, leg = 0, replans = 0, legs = 0, stops = 0, fails_in_row = 0, scan_idx_ = 0, fail_here_ = 0;
     float fail_x_ = -1e6f, fail_y_ = -1e6f;
     uint32_t plan_ver_ = 0;   // map version the current route was planned on
+    int guard_id_ = -1;       // the sensor that last tripped the guard (trace)
     bool tof_ok_b = false, tof_ok_f = false, localized = false, use_localize = false;
     sensing::TofFilter last_tf{};
     float tof_b = 2000.0f, tof_f = 2000.0f, base_vmax_ = 150.0f;

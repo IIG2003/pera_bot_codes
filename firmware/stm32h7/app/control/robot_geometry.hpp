@@ -19,12 +19,15 @@ inline constexpr TofPose kTof[8] = {{36.1f, 0.0f, 0.0f},     {30.5f, 38.5f, 45.0
                                     {-20.5f, 52.5f, 70.0f},  {-20.5f, -52.5f, -70.0f}, {-44.0f, 53.1f, 90.0f},
                                     {-44.0f, -53.1f, -90.0f}, {-86.6f, 0.0f, 180.0f}};
 
-// Outline around the AXLE (x - 8): rectangles x0, x1, y0, y1 (mm). Body, wheels, stowed arm (+62 deg, closed 10 deg;
-// jaw tips at x = +98.7 mm = +90.7 mm ahead of axle, outer jaw width 37 mm, grip servo on +y to 47 mm).
+// Outline around the AXLE (x - 8): rectangles x0, x1, y0, y1 (mm). Body, wheels, arm. The arm box covers BOTH poses it
+// travels in (it moves between them at the start of a mission):
+//   travel / camera-clear (arm -48 deg, jaws open 60): x up to 84 mm ahead of the axle, y -37..+47 (jaws 12 mm above
+//     the floor; the camera sees 96 % of its forward view instead of 72 %)
+//   stowed (+62 deg, closed 10 deg; boot pose): jaw tips 91 mm ahead of the axle, y -23..+47 (grip servo on +y)
 inline constexpr float kOutline[3][4] = {
     {-94.0f, 26.0f, -51.0f, 51.0f},   // body (base, deck, canopy, caster)
     {-22.0f, 22.0f, -62.0f, 62.0f},   // wheels (tyre radius 21.9 mm)
-    {26.0f, 91.0f, -23.0f, 47.0f},    // arm stowed (+62 deg, closed 10 deg): booms, wrist, jaws, grip servo
+    {26.0f, 91.0f, -37.0f, 47.0f},    // arm: travel (-48 deg, open) and stowed (+62 deg, closed) together
 };
 inline constexpr float kHalfWidthMm = 62.0f;
 

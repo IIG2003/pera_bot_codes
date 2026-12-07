@@ -28,5 +28,11 @@
     "x": 1.75,
     "y": 3.05,
     "heading": 180.0
+  },
+  "redb": {
+    "label": "Trial 2: on Red B facing the maze entrance",
+    "x": 0.22,
+    "y": 1.267,
+    "heading": 90
   }
 }

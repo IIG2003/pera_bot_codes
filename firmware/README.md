@@ -204,6 +204,28 @@ don't need them: `rm -rf sim/out/20261205_*` (that example removes every run fro
 
 ### 7b. What we found (simulation results, 6–7 Dec)
 
+**Design 3 "Slim" is the robot now** (124 mm wide, turning circle 211 mm). Latest Trial 1 results, running our real
+firmware in the simulator (`sim/physics/stall_report.py`, page: `sim/out/stalls/index.html`):
+
+| Trial 1, Red A → Red B | Time | Stalls | Contacts | Ends from the Red B centre |
+|---|---|---|---|---|
+| before the planning fixes (`f03ca97`) | failed at 83 s | 7 | – | – |
+| stop at each corner, spin, go | ~41 s | 0 (3 runs) | 0 | ~12 mm |
+| **smooth driving (now)** | **~29 s** | **0 (3 runs)** | **0** | **~15 mm** |
+
+- **Smooth driving:** the route is one continuous drive. It curves through a corner when the robot's whole outline
+  fits through the curve on the map with 18 mm to spare; otherwise it stops and spins there as before. Speed is up
+  to 240 mm/s on straights, slower in curves and for anything AHEAD (a cube beside the lane is passed on purpose).
+- **Travel pose = the team's "safe stand"** (arm down, jaws wide open): the stowed arm hid 28 % of the camera's
+  forward view and 55 % of its floor view; arm down hides 4 % / 23 %. Same turning circle, all 8 ToF clear.
+- **The 3D model moves now:** arm, jaws, camera pan and tilt follow the servo pulses the firmware writes (TIM2/TIM3),
+  and the simulated camera is blocked by the robot's own arm like the real one.
+- **Bugs fixed:** the wheel-speed estimate read 0 whenever the main loop fell behind (the brake guard thought the
+  robot was standing still); the planner's search budget was shared between its 18 / 12 / 6 mm margins (in a tight
+  spot the smaller margins were never tried); simulated camera hits were stamped as permanent obstacles (phantoms
+  sealed the lane to Red B); the brake guard stopped for readings the map already explained (stop / re-plan loop).
+- **Still to do:** the maze (Trial 2) and Trial 3 end to end with our firmware; calibration on the real robot.
+
 **We build Option 2 "Mars Rover".** Both designs were trained the same way and tested on the same 1000 random
 worlds (about a third of them carrying a 40 g block in the jaws):
 

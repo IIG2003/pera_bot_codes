@@ -1,9 +1,7 @@
 module;
 
 #include <cstdint>
-#ifndef PB_SIM
-#include "stm32h7xx_hal.h"
-#endif
+#include "stm32h7xx_hal.h"   // the simulator has its own (TIM2 / TIM3 modelled: the arm moves in the 3D view)
 
 export module servo;
 
@@ -104,7 +102,7 @@ inline void timer_50hz_init(TIM_TypeDef *tim) {
 
 inline void write_hw(uint8_t ch, uint16_t us) {
     st.pulse_us[ch] = us;
-#ifndef PB_SIM
+    // also in the simulator: stm32_sim models TIM2 / TIM3 and moves the arm and camera joints from these pulses
     const uint32_t v = st.enabled ? static_cast<uint32_t>(us) : 0U;
     switch (ch) {
         case 0U: TIM3->CCR1 = v; break;  // PB4  Lift
@@ -113,7 +111,6 @@ inline void write_hw(uint8_t ch, uint16_t us) {
         case 3U: TIM2->CCR1 = v; break;  // PA15 CamPan
         default: break;
     }
-#endif
 }
 } // namespace detail
 
@@ -207,6 +204,10 @@ inline void grip_open()   { set_target(Channel::Grip,  60.0f); } // Wide funnel 
 inline void pose_stowed()      { lift_stowed(); grip_closed(); } // Trials 1 & 2 default (184.5 mm, 190 mm spin dia, zero snag)
 inline void pose_ready_grab()  { lift_floor();  grip_open();   } // Trial 3 ready-to-grab (12.4 mm clear, 73 mm wide, ds_f clear!)
 inline void pose_carry_block() { lift_carry();  grip_block();  } // Carrying captured 50 mm Cube / Cylinder
+// Travel pose for Trials 1 & 2 (the team's "safe stand"): arm down, jaws wide open. The stowed arm sits in front of
+// the lens (28 % of the forward view, 55 % of the floor view blocked); this pose blocks 4 % / 23 %. Same spin circle
+// (the rear body corners set it), 7 mm shorter in front, all 8 ToF cones clear (CAD ray check, 7 Dec).
+inline void pose_travel()      { lift_floor();  grip_open();   }
 
 inline void tilt_ahead()  { set_target(Channel::CamTilt,  0.0f); }
 inline void tilt_far()    { set_target(Channel::CamTilt, 34.0f); } // Arena / piece scan

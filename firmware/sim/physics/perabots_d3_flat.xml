@@ -14,17 +14,21 @@
     <mesh name="d3_canopy" file="d3_canopy.stl" scale="0.001 0.001 0.001"/>
     <mesh name="d3_caster" file="d3_caster.stl" scale="0.001 0.001 0.001"/>
     <mesh name="d3_pedestal" file="d3_pedestal.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="d3_booms" file="d3_booms.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="d3_wrist" file="d3_wrist.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="d3_jaws" file="d3_jaws.stl" scale="0.001 0.001 0.001"/>
     <mesh name="d3_servos_blk" file="d3_servos_blk.stl" scale="0.001 0.001 0.001"/>
     <mesh name="d3_servos_blu" file="d3_servos_blu.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="d3_cam" file="d3_cam.stl" scale="0.001 0.001 0.001"/>
     <mesh name="d3_tofs" file="d3_tofs.stl" scale="0.001 0.001 0.001"/>
     <mesh name="d3_line" file="d3_line.stl" scale="0.001 0.001 0.001"/>
     <mesh name="d3_motors" file="d3_motors.stl" scale="0.001 0.001 0.001"/>
     <mesh name="d3_tire_l" file="d3_tire_l.stl" scale="0.001 0.001 0.001"/>
     <mesh name="d3_tire_r" file="d3_tire_r.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="d3_boom_lo" file="d3_boom_lo.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="d3_boom_hi" file="d3_boom_hi.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="d3_wrist" file="d3_wrist.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="d3_grip_servo" file="d3_grip_servo.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="d3_jaw_l" file="d3_jaw_l.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="d3_jaw_r" file="d3_jaw_r.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="d3_arch" file="d3_arch.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="d3_cam" file="d3_cam.stl" scale="0.001 0.001 0.001"/>
   </asset>
   <worldbody>
     <light pos="1.2 1.8 3" dir="0 0 -1" directional="true"/>
@@ -51,16 +55,10 @@
       <geom class="robot" group="3" name="col_deck" type="box" pos="-0.02525 0 0.0595" size="0.05925 0.051 0.002" mass="0.01388"/>
       <geom class="robot" group="3" name="col_canopy" type="box" pos="-0.03705 0 0.0925" size="0.04745 0.051 0.0315" mass="0.02378"/>
       <geom class="robot" group="3" name="col_pedestal" type="box" pos="0.02215 0 0.0875" size="0.01135 0.018 0.0265" mass="0.00497"/>
-      <geom class="robot" group="3" name="col_mast" type="box" pos="0.02515 0.0011 0.14578" size="0.01835 0.0331 0.031725" mass="0.00567"/>
-      <geom class="robot" group="3" name="col_booms" type="box" pos="0.027307 0 0.1018" size="0.011404 0.0075 0.024399" mass="0.00319"/>
-      <geom class="robot" group="3" name="col_wrist" type="box" pos="0.052115 0.012 0.11511" size="0.0235 0.035 0.012" mass="0.00544"/>
-      <geom class="robot" group="3" name="col_jaw_l" type="box" pos="0.08172 0.011765 0.085555" size="0.017 0.00675 0.02595" mass="0.00442"/>
-      <geom class="robot" group="3" name="col_jaw_r" type="box" pos="0.08172 -0.011765 0.085555" size="0.017 0.00675 0.02595" mass="0.00442"/>
+      <geom class="robot" group="3" name="col_mast" type="box" pos="0.01765 0.004675 0.12378" size="0.01085 0.017675 0.009725" mass="0.00229"/>
       <geom group="3" contype="0" conaffinity="0" name="col_caster" type="box" pos="-0.068 0 0.02175" size="0.0105 0.0185 0.00475" mass="0.00160"/>
       <geom group="3" contype="0" conaffinity="0" name="mass_lift_servo" type="box" pos="0.0205 -0.01875 0.0765" size="0.0061 0.01265 0.0162" mass="0.01340"/>
-      <geom group="3" contype="0" conaffinity="0" name="mass_grip_servo" type="box" pos="0.050204 0.03088 0.12456" size="0.0061 0.0161 0.01135" mass="0.01340"/>
       <geom group="3" contype="0" conaffinity="0" name="mass_pan_servo" type="box" pos="0.0155 0.0055 0.1282" size="0.0061 0.0161 0.0131" mass="0.00900"/>
-      <geom group="3" contype="0" conaffinity="0" name="mass_cam" type="box" pos="0.03312 0.004225 0.1582" size="0.01505 0.027775 0.016756" mass="0.02600"/>
       <geom group="3" contype="0" conaffinity="0" name="mass_motors" type="box" pos="0.008 0 0.02515" size="0.016 0.0398 0.01145" mass="0.02400"/>
       <geom group="3" contype="0" conaffinity="0" name="mass_tofs" type="box" pos="-0.02525 0 0.045" size="0.06095 0.05392 0.01235" mass="0.00800"/>
       <geom group="3" contype="0" conaffinity="0" name="mass_line" type="box" pos="0.028 0 0.0137" size="0.008 0.033 0.0063" mass="0.00400"/>
@@ -79,12 +77,8 @@
       <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_canopy" rgba="0.29 0.33 0.39 1" mass="0"/>
       <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_caster" rgba="0.62 0.66 0.72 1" mass="0"/>
       <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_pedestal" rgba="1.0 0.48 0.0 1" mass="0"/>
-      <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_booms" rgba="1.0 0.48 0.0 1" mass="0"/>
-      <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_wrist" rgba="0.84 0.21 0.22 1" mass="0"/>
-      <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_jaws" rgba="0.88 0.11 0.28 1" mass="0"/>
       <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_servos_blk" rgba="0.10 0.10 0.12 1" mass="0"/>
       <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_servos_blu" rgba="0.18 0.44 0.88 1" mass="0"/>
-      <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_cam" rgba="0.82 0.48 0.24 1" mass="0"/>
       <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_tofs" rgba="0.45 0.18 0.50 1" mass="0"/>
       <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_line" rgba="0.78 0.16 0.13 1" mass="0"/>
       <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_motors" rgba="0.55 0.55 0.58 1" mass="0"/>
@@ -119,10 +113,97 @@
         <geom class="robot" group="3" type="ellipsoid" size="0.0219 0.0095 0.0219" priority="1" condim="4" friction="1.0 0.00085 0" rgba="0.1 0.1 0.1 1" mass="0"/>
         <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_tire_r" rgba="0.12 0.12 0.13 1" mass="0"/>
       </body>
+      <body name="boom_lo" pos="0.0205 0 0.082">
+        <joint name="arm_lift" type="hinge" axis="0 -1 0" ref="62" springref="62" stiffness="5.0" damping="0.05" armature="0.0001"/>
+      <geom class="robot" group="3" name="col_boom_lo" type="box" pos="0.0068073 0 0.012803" size="0.011404 0.0075 0.017399" mass="0.00179"/>
+        <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_boom_lo" rgba="1.0 0.48 0.0 1" mass="0"/>
+      </body>
+      <body name="boom_hi" pos="0.0205 0 0.096">
+        <joint name="arm_lift2" type="hinge" axis="0 -1 0" ref="62" springref="62" stiffness="5.0" damping="0.05" armature="0.0001"/>
+      <geom class="robot" group="3" name="col_boom_hi" type="box" pos="0.0068073 0 0.012803" size="0.011404 0.0075 0.017399" mass="0.00178"/>
+        <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_boom_hi" rgba="1.0 0.48 0.0 1" mass="0"/>
+      </body>
+      <body name="hand" pos="0 0 0">
+        <joint name="hand_x" type="slide" axis="1 0 0" ref="0.0406147" springref="0.0406147" stiffness="3000.0" damping="15.0" armature="0.0001"/>
+        <joint name="hand_z" type="slide" axis="0 0 1" ref="0.0716055" springref="0.0716055" stiffness="3000.0" damping="15.0" armature="0.0001"/>
+      <geom class="robot" group="3" name="col_wrist" type="box" pos="0.052115 0.012 0.11511" size="0.0235 0.035 0.012" mass="0.00544"/>
+      <geom group="3" contype="0" conaffinity="0" name="mass_grip_servo" type="box" pos="0.050204 0.03088 0.12456" size="0.0061 0.0161 0.01135" mass="0.01340"/>
+        <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_wrist" rgba="0.84 0.21 0.22 1" mass="0"/>
+        <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_grip_servo" rgba="0.10 0.10 0.12 1" mass="0"/>
+        <body name="jaw_l" pos="0 0 0">
+          <joint name="jaw_l_x" type="slide" axis="1 0 0" ref="0.039605" springref="0.039605" stiffness="3000.0" damping="15.0" armature="0.0001"/>
+          <joint name="jaw_l_y" type="slide" axis="0 1 0" ref="0.0145149" springref="0.0145149" stiffness="3000.0" damping="15.0" armature="0.0001"/>
+        <geom class="robot" group="3" name="col_jaw_l" type="box" pos="0.08172 0.011765 0.085555" size="0.017 0.00675 0.02595" mass="0.00442"/>
+          <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_jaw_l" rgba="0.88 0.11 0.28 1" mass="0"/>
+        </body>
+        <body name="jaw_r" pos="0 0 0">
+          <joint name="jaw_r_x" type="slide" axis="1 0 0" ref="0.039605" springref="0.039605" stiffness="3000.0" damping="15.0" armature="0.0001"/>
+          <joint name="jaw_r_y" type="slide" axis="0 1 0" ref="-0.0145149" springref="-0.0145149" stiffness="3000.0" damping="15.0" armature="0.0001"/>
+        <geom class="robot" group="3" name="col_jaw_r" type="box" pos="0.08172 -0.011765 0.085555" size="0.017 0.00675 0.02595" mass="0.00442"/>
+          <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_jaw_r" rgba="0.88 0.11 0.28 1" mass="0"/>
+        </body>
+      </body>
+      <body name="cam_pan" pos="0.0155 0 0">
+        <joint name="cam_pan" type="hinge" axis="0 0 1" ref="0" springref="0" stiffness="2.0" damping="0.02" armature="0.0001"/>
+      <geom class="robot" group="3" name="col_arch" type="box" pos="0.01025 0.0011 0.158" size="0.01775 0.0331 0.0195" mass="0.00337"/>
+        <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="d3_arch" rgba="1.0 0.48 0.0 1" mass="0"/>
+        <body name="cam_tilt" pos="0.0185 0 0.1585">
+          <joint name="cam_tilt" type="hinge" axis="0 1 0" ref="34" springref="34" stiffness="2.0" damping="0.02" armature="0.0001"/>
+        <geom group="3" contype="0" conaffinity="0" name="mass_cam" type="box" pos="-0.00087951 0.004225 -0.00030171" size="0.01505 0.027775 0.016756" mass="0.02600"/>
+          <geom group="2" contype="0" conaffinity="0" type="mesh" mesh="d3_cam" rgba="0.82 0.48 0.24 1" mass="0"/>
+        </body>
+      </body>
     </body>
   </worldbody>
   <actuator>
     <motor name="motor_left" joint="wheel_left"/>   <!-- torque in N.m, set by the DC motor model -->
     <motor name="motor_right" joint="wheel_right"/>
   </actuator>
+  <contact>
+    <exclude body1="robot" body2="wheel_left"/>
+    <exclude body1="robot" body2="wheel_right"/>
+    <exclude body1="robot" body2="boom_lo"/>
+    <exclude body1="robot" body2="boom_hi"/>
+    <exclude body1="robot" body2="hand"/>
+    <exclude body1="robot" body2="jaw_l"/>
+    <exclude body1="robot" body2="jaw_r"/>
+    <exclude body1="robot" body2="cam_pan"/>
+    <exclude body1="robot" body2="cam_tilt"/>
+    <exclude body1="wheel_left" body2="wheel_right"/>
+    <exclude body1="wheel_left" body2="boom_lo"/>
+    <exclude body1="wheel_left" body2="boom_hi"/>
+    <exclude body1="wheel_left" body2="hand"/>
+    <exclude body1="wheel_left" body2="jaw_l"/>
+    <exclude body1="wheel_left" body2="jaw_r"/>
+    <exclude body1="wheel_left" body2="cam_pan"/>
+    <exclude body1="wheel_left" body2="cam_tilt"/>
+    <exclude body1="wheel_right" body2="boom_lo"/>
+    <exclude body1="wheel_right" body2="boom_hi"/>
+    <exclude body1="wheel_right" body2="hand"/>
+    <exclude body1="wheel_right" body2="jaw_l"/>
+    <exclude body1="wheel_right" body2="jaw_r"/>
+    <exclude body1="wheel_right" body2="cam_pan"/>
+    <exclude body1="wheel_right" body2="cam_tilt"/>
+    <exclude body1="boom_lo" body2="boom_hi"/>
+    <exclude body1="boom_lo" body2="hand"/>
+    <exclude body1="boom_lo" body2="jaw_l"/>
+    <exclude body1="boom_lo" body2="jaw_r"/>
+    <exclude body1="boom_lo" body2="cam_pan"/>
+    <exclude body1="boom_lo" body2="cam_tilt"/>
+    <exclude body1="boom_hi" body2="hand"/>
+    <exclude body1="boom_hi" body2="jaw_l"/>
+    <exclude body1="boom_hi" body2="jaw_r"/>
+    <exclude body1="boom_hi" body2="cam_pan"/>
+    <exclude body1="boom_hi" body2="cam_tilt"/>
+    <exclude body1="hand" body2="jaw_l"/>
+    <exclude body1="hand" body2="jaw_r"/>
+    <exclude body1="hand" body2="cam_pan"/>
+    <exclude body1="hand" body2="cam_tilt"/>
+    <exclude body1="jaw_l" body2="jaw_r"/>
+    <exclude body1="jaw_l" body2="cam_pan"/>
+    <exclude body1="jaw_l" body2="cam_tilt"/>
+    <exclude body1="jaw_r" body2="cam_pan"/>
+    <exclude body1="jaw_r" body2="cam_tilt"/>
+    <exclude body1="cam_pan" body2="cam_tilt"/>
+  </contact>
 </mujoco>

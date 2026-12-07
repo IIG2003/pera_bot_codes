@@ -169,6 +169,7 @@ struct Sensors {
     int32_t ticks[2] = {0, 0};   // encoder totals, + = forward
     float gyro_dps = 0;          // yaw rate, CCW +
     uint16_t qtr[8] = {};        // QTR-8RC normalised 0 (white) .. 1000 (black), D1 = leftmost
+    uint32_t t_us = 0;           // when the encoders were read (us, any origin); 0 = unknown: every step is kDt apart
 };
 
 // Same maths as qtr8rc::read(): weighted centre of the sensors above 100, in mm (+ = line left of centre)
@@ -183,7 +184,7 @@ inline float line_offset_mm(const uint16_t (&n)[8], bool &seen, int &wide) {
     return seen ? -8.0f * static_cast<float>(w) / static_cast<float>(s) / 1000.0f : 0.0f;
 }
 
-enum class Mode : uint8_t { Hold, Move, Turn, Line };
+enum class Mode : uint8_t { Hold, Move, Turn, Line, Vel };
 
 class Controller {
 public:
@@ -197,7 +198,8 @@ public:
     }
     void set_gyro_bias(float dps) { gyro_bias = dps; }
     void reset(const Sensors &s) {
-        for (int w = 0; w < 2; ++w) { last_ticks[w] = s.ticks[w]; v_est[w] = 0; integ[w] = 0; }
+        for (int w = 0; w < 2; ++w) { last_ticks[w] = s.ticks[w]; v_est[w] = 0; integ[w] = 0; acc_dl[w] = 0; }
+        last_t_us = s.t_us; acc_dt = 0;
         heading = 0; dist = 0; h_int = 0; mode = Mode::Hold; hold_s = 0; hold_h = 0; t_mode = 0;
         v_line = 0; lost_t = 0; y_last = 0; yd = 0; xs[0] = xs[1] = xs[2] = 0;
         ready = true;
@@ -222,13 +224,23 @@ public:
         prof.plan(deg * kPi / 180.0f, P.w_max, P.alpha_max, P.alpha_max);
         mode = Mode::Turn; t_mode = 0; s0 = dist; h0 = heading_ref(); h_int = 0;
     }
+    // Drive at this forward speed (mm/s) and turn rate (rad/s, + = left), like a driver: call it every tick with new
+    // values (a path follower). Speed and turn rate ramp at a_acc / a_dec / alpha_max; the gyro holds the turn rate.
+    // Leave with stop() (brakes to a halt) or hold().
+    void velocity(float v_mm_s, float w_rad_s) {
+        if (mode != Mode::Vel) {
+            mode = Mode::Vel; t_mode = 0; h_int = 0;
+            v_ramp = 0.5f * (v_est[0] + v_est[1]); w_ramp = 0; h_vref = heading_ref(); h_move = h_vref;
+        }
+        v_cmd = v_mm_s; w_cmd = w_rad_s;
+    }
     void follow_line() {
         mode = Mode::Line; t_mode = 0; lost_t = 0; v_line = 0.5f * (v_est[0] + v_est[1]);
         xs[0] = xs[1] = xs[2] = 0; yd = 0; h_int = 0;
     }
     bool done() const {   // move / turn finished and settled
         if (mode == Mode::Hold) return true;
-        if (mode == Mode::Line) return false;
+        if (mode == Mode::Line || mode == Mode::Vel) return false;
         if (t_mode <= prof.t3 + 0.05f) return false;
         if (t_mode > prof.t3 + 0.6f) return true;                         // settled as well as it will
         const bool slow = std::fabs(v_est[0]) < 15.0f && std::fabs(v_est[1]) < 15.0f;
@@ -253,13 +265,28 @@ public:
         if (!ready) reset(s);
         // measurements
         float dl[2];
+        // Wheel speed over the REAL time between encoder readings. When the main loop falls behind, several steps
+        // run back to back: the first sees all the ticks, the next ones none. Dividing by kDt made that 745 mm/s
+        // and then 0 (the estimate read 0 most of a Trial 1 run in the simulator: the brake guard thought the robot
+        // was standing). Now the ticks are summed until >= 4 ms of real time has passed.
+        float dt_meas = kDt;
+        if (s.t_us != 0U) {
+            if (last_t_us != 0U) dt_meas = static_cast<float>(s.t_us - last_t_us) * 1e-6f;
+            last_t_us = s.t_us;
+        }
+        acc_dt += dt_meas;
         for (int w = 0; w < 2; ++w) {
             dl[w] = static_cast<float>(s.ticks[w] - last_ticks[w]) * mm_per_tick;
             last_ticks[w] = s.ticks[w];
-            // faster than the motors can go = ticks that piled up while the loop paused (planning): the distance
-            // counts, the speed estimate ignores it (it once read 745 mm/s and "braked" 485 mm past the leg)
-            const float raw = dl[w] / kDt;
-            if (std::fabs(raw) < 400.0f) v_est[w] += lpf * (raw - v_est[w]);
+            acc_dl[w] += dl[w];
+        }
+        if (acc_dt >= 0.004f) {
+            for (int w = 0; w < 2; ++w) {
+                const float raw = acc_dl[w] / acc_dt;
+                if (std::fabs(raw) < 1000.0f) v_est[w] += lpf * (raw - v_est[w]);   // more than the motors can do: a glitch
+                acc_dl[w] = 0.0f;
+            }
+            acc_dt = 0.0f;
         }
         const float gyro = (s.gyro_dps - gyro_bias) * kPi / 180.0f;
         heading += gyro * kDt;
@@ -293,6 +320,18 @@ public:
             case Mode::Line:
                 line_step(y, gyro, v, a, om);
                 break;
+            case Mode::Vel: {
+                const float dv = v_cmd - v_ramp, lv = (dv * v_ramp >= 0.0f ? P.a_acc : P.a_dec) * kDt;
+                const float sv = dv > lv ? lv : (dv < -lv ? -lv : dv);
+                v_ramp += sv;
+                const float dw = w_cmd - w_ramp, lw = P.alpha_max * kDt;
+                const float sw = dw > lw ? lw : (dw < -lw ? -lw : dw);
+                w_ramp += sw;
+                h_vref += w_ramp * kDt;                 // the heading the turn rate should have produced
+                v = v_ramp; a = sv / kDt;
+                om = w_ramp + heading_hold(h_vref); al = sw / kDt;
+                break;
+            }
         }
         // wheel references
         const float half = 0.5f * P.track_mm;
@@ -316,6 +355,9 @@ public:
 
 private:
     float heading_ref() const { return mode == Mode::Hold ? hold_h : heading; }
+    float v_cmd = 0, w_cmd = 0, v_ramp = 0, w_ramp = 0, h_vref = 0;   // Mode::Vel
+    uint32_t last_t_us = 0;                                          // wheel speed over real time
+    float acc_dt = 0, acc_dl[2] = {0, 0};
 
     float heading_hold(float target) {
         const float e = target - heading;

@@ -80,5 +80,8 @@ int floor_color_ahead(double fwd_m);   // stand-in for the camera: floor colour 
 int floor_color_cam(double pan_deg, double tilt_deg);  // true 3D Mars Rover Mast raycast (respects walls!): 0 other, 1 blue, 2 green, 3 red
 double cam_scan_ray(double pan_deg, double rel_deg, double max_m); // 3D optical obstacle ray from panned mast (sees matte-black cubes up to max_m!)
 const char *scene();
+// servo pulse (us) the firmware wrote to TIM3 CCR1/2, TIM2 CCR2/1: 0 Lift, 1 Grip, 2 CamTilt, 3 CamPan (0 = off)
+void set_servo_us(int ch, uint32_t us);
+double servo_deg(int ch);          // the angle that pulse means (the firmware's servo calibration)
 
 }  // namespace phys

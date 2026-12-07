@@ -303,11 +303,17 @@ public:
         const float dx = std::cos(a), dy = std::sin(a);
         if (hit && dist_mm < 640.0f) {
             const float hx = ox + dx * dist_mm, hy = oy + dy * dist_mm;
-            // Respect known layout tolerance so camera jitter doesn't hallucinate shifted walls
-            if (!have_prior_ || !near_prior(hx, hy, 22.0f)) {
+            // The same rules as a ToF hit (integrate_tof): near a known surface it IS that surface (80 mm: a 2 deg
+            // heading error alone moves a hit 600 mm out by 21 mm), and what it adds stays forgettable: not the
+            // permanent "known" value 7. A 22 mm tolerance + permanent marks left phantom specks in the Red B lane
+            // that no re-plan or forget_near could remove (the robot stood there re-planning "no route").
+            if (!have_prior_ || !near_prior(hx, hy, 80.0f)) {
                 mark_surface(hx, hy);
                 const Cell c = world_to_cell(hx, hy);
-                if (in_bounds(c.gx, c.gy)) mark(c.gx, c.gy);
+                if (in_bounds(c.gx, c.gy)) {
+                    int8_t &v = grid_[c.gy * kW + c.gx];
+                    if (v < 6 && v != 7) v = static_cast<int8_t>(v + 2 > 6 ? 6 : v + 2);
+                }
             }
         }
     }
@@ -463,8 +469,12 @@ public:
                    float goal_heading = NAN) {
         goal_h_ = goal_heading;
         struct Off { bool &f; ~Off() { f = false; } } off{prefilter_};   // the prefilter only inside planning
-        budget_ = 28;                        // grid searches per call: planning must never freeze the robot
+        // grid searches per call: planning must never freeze the robot. Each margin gets its OWN share (8 + 8 + 12 =
+        // the old 28): with one shared budget a tight spot spent all 28 on the 18 mm margin and the 12 / 6 mm tries
+        // never ran, so the robot stood there re-planning "no route" for the rest of the run
+        static constexpr int kBudget[4] = {0, 12, 8, 8};
         for (int mc = 3; mc >= 1; --mc) {   // 18 mm, then 12 mm, then 6 mm; never 0!
+            budget_ = kBudget[mc];
             margin_cells = mc;
             const int r = plan_route_margin(sx, sy, heading, gx, gy, out, allow_tight);
             if (r > 0) return r;

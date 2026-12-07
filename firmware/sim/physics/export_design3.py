@@ -6,8 +6,12 @@
   sim/physics/meshes_d3/*.stl        visual meshes (robot frame, mm)
 
 Robot frame = CAD frame of cad/chassis_optimized/make_option3_slim.py: x forward, y left, z up (mm -> m).
-Travel pose: arm stowed (+62 deg, jaws at block width 46 deg): every ToF cone is clear of the robot's own parts
-in that pose (CAD ray check), and the arm sits inside the 211 mm spin circle set by the rear body corners.
+The arm, the jaws and the camera mast MOVE: each is its own body with joints (arm_lift / arm_lift2 hinges for the
+two booms, hand_x / hand_z slides for the 4-bar's hand, jaw_*_x / jaw_*_y slides, cam_pan / cam_tilt hinges). The
+joints are stiff springs: stm32_sim moves their spring targets to the servo angles the firmware commands (TIM2 / TIM3
+CCR pulses), anything else (the trainer) keeps the exported pose. Exported pose = the boot pose (arm stowed +62,
+jaws closed, camera tilt 34). The camera's own view is blocked by these parts in the simulator (they are hit by its
+rays), like on the real robot.
 
 Masses: printed parts from their CAD volume (PLA 1.24 g/cm3 x 0.35 effective infill, the same estimate as
 make_option3_slim.py's audit); bought parts at their CAD positions with their datasheet / measured masses.
@@ -37,6 +41,7 @@ from make_chassis import stl, union
 VIS = HERE / 'meshes_d3'
 THETA = d3.THETA3_U          # travel: stowed (+62 deg)
 ALPHA = og.ALPHA_CLOSED      # jaws closed (10 deg, 37 mm outer width, 0 mm3 ds_f 25-deg cone hit!)
+TILT = 34.0                  # camera tilt at boot (deg, down)
 PLA = 0.00124 * 0.35         # g per mm^3 (printed, with infill)
 WHEEL_MASS = 0.012
 WHEEL_R = 21.9               # true tyre radius (mm)
@@ -90,35 +95,63 @@ def main():
     grip_sv = at(og.grip_servo_body())
     jaw_l = at(d3.make_slim_jaw(1).translate([dx, dy, 0.0]))
     jaw_r = at(d3.make_slim_jaw(-1).translate([dx, -dy, 0.0]))
-    cam_head = union([m.rotate([0, 34.0, 0]).translate([d3.AX3, 0, d3.AZ3]) for _, m, _ in cam.tilt_parts()])
+    cam_head = union([m.rotate([0, TILT, 0]).translate([d3.AX3, 0, d3.AZ3]) for _, m, _ in cam.tilt_parts()])
+    hand = union([wrist, grip_sv])
     tofs = union([ch.tof_module(sx, sy, yaw, kind)[0] for _, sx, sy, yaw, kind in d3.TOF3])
     elec = d3.option3_electronics()
 
     # ---- visual meshes
     vis = [('d3_base', base, '0.25 0.45 0.79 1'), ('d3_deck', deck, '0.25 0.45 0.79 1'),
            ('d3_canopy', canopy, '0.29 0.33 0.39 1'), ('d3_caster', caster, '0.62 0.66 0.72 1'),
-           ('d3_pedestal', union([ped, pan_b, arch]), '1.0 0.48 0.0 1'), ('d3_booms', union([blo, bhi]), '1.0 0.48 0.0 1'),
-           ('d3_wrist', wrist, '0.84 0.21 0.22 1'), ('d3_jaws', union([jaw_l, jaw_r]), '0.88 0.11 0.28 1'),
-           ('d3_servos_blk', union([lift_sv, grip_sv]), '0.10 0.10 0.12 1'), ('d3_servos_blu', pan_sv, '0.18 0.44 0.88 1'),
-           ('d3_cam', cam_head, '0.82 0.48 0.24 1'), ('d3_tofs', tofs, '0.45 0.18 0.50 1'), ('d3_line', line, '0.78 0.16 0.13 1'),
+           ('d3_pedestal', union([ped, pan_b]), '1.0 0.48 0.0 1'),
+           ('d3_servos_blk', lift_sv, '0.10 0.10 0.12 1'), ('d3_servos_blu', pan_sv, '0.18 0.44 0.88 1'),
+           ('d3_tofs', tofs, '0.45 0.18 0.50 1'), ('d3_line', line, '0.78 0.16 0.13 1'),
            ('d3_motors', union([motors, cradles]), '0.55 0.55 0.58 1')]
     for nm, m, _ in vis:
         stl(m, VIS / f'{nm}.stl')
+    # moving bodies: (body, parent, pos in parent (mm), joints, [(mesh name, posed mesh, rgba)], [(mass name, posed solid, kg or None = PLA)])
+    # every mesh / solid is posed in the robot frame and shifted by the body's robot-frame origin
+    PAN = (d3.PAN3_X, d3.PAN3_Y, 0.0)
+    moving = [
+        ('boom_lo', 'robot', (d3.PIV3_X, 0.0, d3.PIV3_Z), [('arm_lift', 'hinge', '0 -1 0', math.radians(THETA), 5.0, 0.05)],
+         [('d3_boom_lo', blo, '1.0 0.48 0.0 1')], [('col_boom_lo', blo, None)]),
+        ('boom_hi', 'robot', (d3.PIV3_X, 0.0, d3.PIV3_Z + d3.LINK_H3), [('arm_lift2', 'hinge', '0 -1 0', math.radians(THETA), 5.0, 0.05)],
+         [('d3_boom_hi', bhi, '1.0 0.48 0.0 1')], [('col_boom_hi', bhi, None)]),
+        ('hand', 'robot', (0.0, 0.0, 0.0), [('hand_x', 'slide', '1 0 0', bx / 1000, 3000.0, 15.0),
+                                            ('hand_z', 'slide', '0 0 1', bz / 1000, 3000.0, 15.0)],
+         [('d3_wrist', wrist, '0.84 0.21 0.22 1'), ('d3_grip_servo', grip_sv, '0.10 0.10 0.12 1')],
+         [('col_wrist', wrist, None), ('mass_grip_servo', grip_sv, 0.0134)]),
+        ('jaw_l', 'hand', (0.0, 0.0, 0.0), [('jaw_l_x', 'slide', '1 0 0', dx / 1000, 3000.0, 15.0),
+                                            ('jaw_l_y', 'slide', '0 1 0', dy / 1000, 3000.0, 15.0)],
+         [('d3_jaw_l', jaw_l, '0.88 0.11 0.28 1')], [('col_jaw_l', jaw_l, None)]),
+        ('jaw_r', 'hand', (0.0, 0.0, 0.0), [('jaw_r_x', 'slide', '1 0 0', dx / 1000, 3000.0, 15.0),
+                                            ('jaw_r_y', 'slide', '0 1 0', -dy / 1000, 3000.0, 15.0)],
+         [('d3_jaw_r', jaw_r, '0.88 0.11 0.28 1')], [('col_jaw_r', jaw_r, None)]),
+        ('cam_pan', 'robot', PAN, [('cam_pan', 'hinge', '0 0 1', 0.0, 2.0, 0.02)],
+         [('d3_arch', arch, '1.0 0.48 0.0 1')], [('col_arch', arch, None)]),
+        ('cam_tilt', 'cam_pan', (d3.AX3, 0.0, d3.AZ3), [('cam_tilt', 'hinge', '0 1 0', math.radians(TILT), 2.0, 0.02)],
+         [('d3_cam', cam_head, '0.82 0.48 0.24 1')], [('mass_cam', cam_head, 0.026)]),   # ESP32-CAM + OV3660 + tilt SG90
+    ]
+    origin = {'robot': (0.0, 0.0, 0.0)}
+    for b, par, pos, *_ in moving:
+        origin[b] = pos
+    for b, par, pos, _, meshes, _ in moving:
+        for nm, m, _ in meshes:
+            stl(m.translate([-pos[0], -pos[1], -pos[2]]), VIS / f'{nm}.stl')
     wy = d3.WHEEL3_Y
     stl(tl.translate([-ch.AXLE_X, -wy, -ch.AXLE_Z]), VIS / 'd3_tire_l.stl')
     stl(tr.translate([-ch.AXLE_X, wy, -ch.AXLE_Z]), VIS / 'd3_tire_r.stl')
 
     # ---- masses: printed (volume) + bought (CAD position)
     parts = []
-    printed = [('col_base', base), ('col_deck', deck), ('col_canopy', canopy), ('col_pedestal', ped), ('col_mast', union([pan_b, arch])),
-               ('col_booms', union([blo, bhi])), ('col_wrist', wrist), ('col_jaw_l', jaw_l), ('col_jaw_r', jaw_r), ('col_caster', caster)]
+    printed = [('col_base', base), ('col_deck', deck), ('col_canopy', canopy), ('col_pedestal', ped), ('col_mast', pan_b),
+               ('col_caster', caster)]
     total = 0.0
     for nm, m in printed:
         g = m.volume() * PLA
         total += g
         parts.append(solid(nm, m, g / 1000.0, collide=nm not in ('col_caster',)))
-    bought = [('mass_lift_servo', lift_sv, 0.0134), ('mass_grip_servo', grip_sv, 0.0134), ('mass_pan_servo', pan_sv, 0.009),
-              ('mass_cam', cam_head, 0.026),            # ESP32-CAM + OV3660 + tilt SG90 (9 g)
+    bought = [('mass_lift_servo', lift_sv, 0.0134), ('mass_pan_servo', pan_sv, 0.009),
               ('mass_motors', union([motors, cradles]), 0.024), ('mass_tofs', tofs, 0.008), ('mass_line', line, 0.004)]
     for nm, m, kg in bought:
         total += kg * 1000
@@ -160,18 +193,48 @@ def main():
               f'friction="1.0 0.00085 0" rgba="0.1 0.1 0.1 1" mass="0"/>',
               f'        <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="{mesh}" rgba="0.12 0.12 0.13 1" mass="0"/>',
               '      </body>']
+    def body_xml(b, ind):
+        _, par, pos, joints, meshes, solids = next(x for x in moving if x[0] == b)
+        po = origin[par]
+        out = [f'{ind}<body name="{b}" pos="{f([(pos[i] - po[i]) / 1000 for i in range(3)])}">']
+        for jn, kind, axis, ref, k, damp in joints:
+            if kind == 'hinge':   # MJCF angles are in degrees (compiler default); qpos stays in radians
+                ref = math.degrees(ref)
+            out.append(f'{ind}  <joint name="{jn}" type="{kind}" axis="{axis}" ref="{ref:.6g}" springref="{ref:.6g}" '
+                       f'stiffness="{k}" damping="{damp}" armature="0.0001"/>')
+        for nm, m, kg in solids:
+            mm = m.translate([-pos[0], -pos[1], -pos[2]])
+            g = mm.volume() * PLA / 1000.0 if kg is None else kg
+            nonlocal_total[0] += g * 1000
+            out.append(ind + solid(nm, mm, g, collide=kg is None).strip())
+        for nm, _, rgba in meshes:   # the camera head is group 2: the camera's own rays start inside it
+            grp = 2 if nm == 'd3_cam' else 1
+            out.append(f'{ind}  <geom group="{grp}" contype="0" conaffinity="0" type="mesh" mesh="{nm}" rgba="{rgba}" mass="0"/>')
+        for c in [x[0] for x in moving if x[1] == b]:
+            out += body_xml(c, ind + '  ')
+        out.append(f'{ind}</body>')
+        return out
+    nonlocal_total = [0.0]
+    for b in [x[0] for x in moving if x[1] == 'robot']:
+        L += body_xml(b, '      ')
+    total += nonlocal_total[0]
     L.append('    </body>')
+    # the robot's own parts never touch each other (the arm bodies overlap the base where they are mounted)
+    rbodies = ['robot', 'wheel_left', 'wheel_right'] + [x[0] for x in moving]
+    excl = [f'    <exclude body1="{a}" body2="{b}"/>' for i, a in enumerate(rbodies) for b in rbodies[i + 1:]]
 
     xml = (HERE / 'arena_template.xml').read_text(encoding='utf-8')
     xml = xml.replace('meshdir="meshes_visual"', 'meshdir="meshes_d3"')
-    meshes = '\n'.join(f'    <mesh name="{nm}" file="{nm}.stl" scale="0.001 0.001 0.001"/>' for nm in [v[0] for v in vis] + ['d3_tire_l', 'd3_tire_r'])
+    mnames = [v[0] for v in vis] + ['d3_tire_l', 'd3_tire_r'] + [nm for x in moving for nm, _, _ in x[4]]
+    meshes = '\n'.join(f'    <mesh name="{nm}" file="{nm}.stl" scale="0.001 0.001 0.001"/>' for nm in mnames)
     xml = xml.replace('  </asset>', meshes + '\n  </asset>', 1)
     xml = re.sub(r'    <body name="robot" pos="0 0 0">.*?\n    </body>\n', '\n'.join(L) + '\n', xml, count=1, flags=re.S)
     xml = xml.replace('<mujoco model="perabots">', '<mujoco model="perabots_design3">', 1)
+    xml = xml.replace('</mujoco>', '  <contact>\n' + '\n'.join(excl) + '\n  </contact>\n</mujoco>', 1)
     out = HERE / 'perabots_d3.xml'
     out.write_text(xml, encoding='utf-8')
     flat_model.write_flat(out, HERE / 'perabots_d3_flat.xml')
-    print(f'Design 3: {len(vis)} meshes, robot ~{total + 2 * WHEEL_MASS * 1000:.0f} g -> {out.name}, perabots_d3_flat.xml')
+    print(f'Design 3: {len(mnames)} meshes, {len(moving)} moving bodies, robot ~{total + 2 * WHEEL_MASS * 1000:.0f} g -> {out.name}, perabots_d3_flat.xml')
 
 
 if __name__ == '__main__':

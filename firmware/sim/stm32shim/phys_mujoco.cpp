@@ -34,6 +34,8 @@ int floor_color_ahead(double) { return 0; }
 int floor_color_cam(double, double) { return 0; }
 double cam_scan_ray(double, double, double max_m) { return max_m; }
 const char *scene() { return "off"; }
+void set_servo_us(int, uint32_t) {}
+double servo_deg(int) { return 0; }
 #else
 
 namespace {
@@ -55,6 +57,31 @@ double last_tof_t = -1;                         // ToF readings refresh at 30 Hz
 
 double yaw_of(const mjtNum *q);
 
+// ---- the arm, jaws and camera mast follow the servo pulses (joints are stiff springs: their targets move)
+// pulse -> angle: the firmware's servo calibration (drivers/servo.cppm kDefaultCal: deg_min, deg_max, us_min, us_max)
+constexpr double kServoCal[4][4] = {{-48, 62, 550, 2350}, {10, 60, 900, 2100}, {0, 75, 700, 2100}, {-90, 90, 550, 2450}};
+double servo_deg_[4] = {62, 10, 34, 0};            // boot pose (the exported model's pose)
+int jnt_arm[9] = {-1, -1, -1, -1, -1, -1, -1, -1, -1};   // arm_lift, arm_lift2, hand_x, hand_z, jaw_l_x/y, jaw_r_x/y, -
+int jnt_pan = -1, jnt_tilt = -1;
+void apply_servos() {
+    if (jnt_arm[0] < 0) return;                        // a model without moving parts
+    // Design 3 4-bar (cad/chassis_optimized/make_option3_slim.py bar_pos3, make_optimus_gripper.py jaws), mm
+    const double th = servo_deg_[0] * kPi / 180.0, al = servo_deg_[1] * kPi / 180.0;
+    const double bx = 20.5 + 29.0 * std::cos(th) + 6.5, bz = 82.0 + 29.0 * std::sin(th) - 36.0;
+    const double jx = 14.0 + 26.0 * std::cos(al), jy = 10.0 + 26.0 * std::sin(al);
+    const double tgt[8] = {th, th, bx / 1000, bz / 1000, jx / 1000, jy / 1000, jx / 1000, -jy / 1000};
+    for (int i = 0; i < 8; ++i) m->qpos_spring[m->jnt_qposadr[jnt_arm[i]]] = tgt[i];
+    m->qpos_spring[m->jnt_qposadr[jnt_pan]] = servo_deg_[3] * kPi / 180.0;
+    m->qpos_spring[m->jnt_qposadr[jnt_tilt]] = servo_deg_[2] * kPi / 180.0;
+}
+void snap_servos() {   // at a reset: put the joints where their targets are (no spring transient)
+    if (jnt_arm[0] < 0) return;
+    apply_servos();
+    for (int i = 0; i < 8; ++i) d->qpos[m->jnt_qposadr[jnt_arm[i]]] = m->qpos_spring[m->jnt_qposadr[jnt_arm[i]]];
+    d->qpos[m->jnt_qposadr[jnt_pan]] = m->qpos_spring[m->jnt_qposadr[jnt_pan]];
+    d->qpos[m->jnt_qposadr[jnt_tilt]] = m->qpos_spring[m->jnt_qposadr[jnt_tilt]];
+}
+
 // SIM_PHYS_TRACE=<file>: every qpos at 60 Hz (sim time), one text line each, for sim/physics/preview_3d.py --firmware
 FILE *trace_fp = nullptr;
 double trace_next = 0.0;
@@ -74,6 +101,7 @@ void place_robot() {
     hd_prev = hd_total = 0;
     last_sense_t = -1;
     last_tof_t = -1;
+    snap_servos();
     mj_forward(m, d);
     // settle onto the wheels and caster (0.3 s, motors off), then restart the clock at 0
     for (int i = 0; i < 600; ++i) {
@@ -115,6 +143,15 @@ double ray(const mjtNum p[3], const mjtNum v[3], int *geom) {
     const mjtNum dist = mj_ray(m, d, p, v, groups, 1, robot_body, &g, nullptr);
     if (geom) *geom = g;
     return dist;
+}
+
+// Does the robot's own arm / jaws / camera mast / wheels block this ray within max_m? (their visual meshes, group 1;
+// the base itself is excluded with the robot body, the camera head is group 2: the ray starts inside it)
+bool self_blocked(const mjtNum p[3], const mjtNum v[3], double max_m) {
+    const mjtByte groups[mjNGROUP] = {0, 1, 0, 0, 0, 0};
+    int g = -1;
+    const mjtNum dist = mj_ray(m, d, p, v, groups, 1, robot_body, &g, nullptr);
+    return g >= 0 && dist >= 0 && dist < max_m;
 }
 
 uint64_t noise_state = 0x9E3779B97F4A7C15ULL;
@@ -179,6 +216,13 @@ bool init() {
     joint_r = mj_name2id(m, mjOBJ_JOINT, "wheel_right");
     qadr[0] = m->jnt_qposadr[joint_l]; qadr[1] = m->jnt_qposadr[joint_r];
     dadr[0] = m->jnt_dofadr[joint_l];  dadr[1] = m->jnt_dofadr[joint_r];
+    {
+        const char *arm[8] = {"arm_lift", "arm_lift2", "hand_x", "hand_z", "jaw_l_x", "jaw_l_y", "jaw_r_x", "jaw_r_y"};
+        bool all = true;
+        for (int i = 0; i < 8; ++i) { jnt_arm[i] = mj_name2id(m, mjOBJ_JOINT, arm[i]); all = all && jnt_arm[i] >= 0; }
+        jnt_pan = mj_name2id(m, mjOBJ_JOINT, "cam_pan"); jnt_tilt = mj_name2id(m, mjOBJ_JOINT, "cam_tilt");
+        if (!all || jnt_pan < 0 || jnt_tilt < 0) jnt_arm[0] = -1;   // older model: fixed arm
+    }
     char nm[16];
     for (int i = 0; i < 8; ++i) {
         std::snprintf(nm, sizeof nm, "tof%d", i + 1); site_tof[i] = mj_name2id(m, mjOBJ_SITE, nm);
@@ -236,6 +280,7 @@ void step_to(double t_s, const DriveCmd &c) {
             const double om = d->qvel[dadr[w]];
             d->ctrl[w] = c.coast[w] ? -K_coast * om : K_drive * (c.u[w] * omega0 - om);
         }
+        apply_servos();
         mj_step(m, d);
         if (d->time - last_sense_t >= 0.001) { sense(); last_sense_t = d->time; }   // sensors at 1 kHz
         trace_frame();
@@ -332,6 +377,7 @@ int floor_color_cam(double pan_deg, double tilt_deg) {
     if (dist < 0 || g < 0 || dist > 0.90) return 0;
     const double hz = p[2] + v[2] * dist;
     if (hz > 0.015) return 0;   // blocked by a wall or cube before reaching the floor!
+    if (self_blocked(p, v, dist)) return 0;   // the robot's own arm / jaws in front of the lens
     const float *c = m->geom_rgba + 4 * g;
     if (c[2] > 0.3f && c[2] > c[0] + 0.15f && c[2] > c[1] + 0.15f) return 1;
     if (c[1] > 0.3f && c[1] > c[0] + 0.15f && c[1] > c[2] + 0.15f) return 2;
@@ -356,12 +402,28 @@ double cam_scan_ray(double pan_deg, double rel_deg, double max_m) {
         R[3] * vx + R[4] * vy,
         0.0,
     };
+    // the lens (at its height, current tilt) must see past the robot's own arm / jaws in that direction
+    {
+        const double tr = servo_deg_[2] * kPi / 180.0;
+        const double lx2 = std::cos(tr) * std::cos(ar), ly2 = std::cos(tr) * std::sin(ar), lz2 = -std::sin(tr);
+        const mjtNum lp[3] = {p[0], p[1], o[2] + R[6] * lx + R[7] * ly + R[8] * 0.1585};   // lens height 158.5 mm
+        const mjtNum lv[3] = {R[0] * lx2 + R[1] * ly2 + R[2] * lz2, R[3] * lx2 + R[4] * ly2 + R[5] * lz2, R[6] * lx2 + R[7] * ly2 + R[8] * lz2};
+        if (self_blocked(lp, lv, 0.30)) return 0.0;   // 0 = too close to use: the firmware ignores it
+    }
     int g = -1;
     const double dist = ray(p, v, &g);
     if (dist < 0 || dist > max_m) return max_m;
     return dist;
 }
 double qtr_reflect(int i) { return (on && i >= 0 && i < 8) ? qtr_cache[i] : 1.0; }
+void set_servo_us(int ch, uint32_t us) {
+    if (ch < 0 || ch > 3 || us == 0) return;                  // 0 = PWM off: the servo stays where it is
+    const double *c = kServoCal[ch];
+    double u = (static_cast<double>(us) - c[2]) / (c[3] - c[2]);
+    u = u < 0 ? 0 : (u > 1 ? 1 : u);
+    servo_deg_[ch] = c[0] + u * (c[1] - c[0]);
+}
+double servo_deg(int ch) { return (ch >= 0 && ch < 4) ? servo_deg_[ch] : 0.0; }
 #endif
 
 }  // namespace phys

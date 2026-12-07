@@ -49,8 +49,10 @@ extern SCB_Type       pbsim_SCB;
 extern DWT_Type       pbsim_DWT;
 extern CoreDebug_Type pbsim_CoreDebug;
 extern NVIC_Type      pbsim_NVIC;
-extern TIM_TypeDef    pbsim_TIM1, pbsim_TIM4, pbsim_TIM6, pbsim_TIM8;
+extern TIM_TypeDef    pbsim_TIM1, pbsim_TIM2, pbsim_TIM3, pbsim_TIM4, pbsim_TIM6, pbsim_TIM8;
 #define TIM1      (&pbsim_TIM1)
+#define TIM2      (&pbsim_TIM2)   // servos: CamPan (CCR1), CamTilt (CCR2)
+#define TIM3      (&pbsim_TIM3)   // servos: Lift (CCR1), Grip (CCR2)
 #define TIM4      (&pbsim_TIM4)
 #define TIM6      (&pbsim_TIM6)
 #define TIM8      (&pbsim_TIM8)

@@ -580,7 +580,7 @@ NVIC_Type      pbsim_NVIC{};
 #define T(b) TIM_TypeDef{PbReg{b}, PbReg{b + 0x04}, PbReg{b + 0x08}, PbReg{b + 0x0C}, PbReg{b + 0x10}, PbReg{b + 0x14}, \
                          PbReg{b + 0x18}, PbReg{b + 0x1C}, PbReg{b + 0x20}, PbReg{b + 0x24}, PbReg{b + 0x28}, PbReg{b + 0x2C}, \
                          PbReg{b + 0x30}, PbReg{b + 0x34}, PbReg{b + 0x38}, PbReg{b + 0x3C}, PbReg{b + 0x40}, PbReg{b + 0x44}}
-TIM_TypeDef pbsim_TIM1 = T(0x40010000U), pbsim_TIM4 = T(0x40000800U), pbsim_TIM6 = T(0x40001000U), pbsim_TIM8 = T(0x40010400U);
+TIM_TypeDef pbsim_TIM1 = T(0x40010000U), pbsim_TIM2 = T(0x40000000U), pbsim_TIM3 = T(0x40000400U), pbsim_TIM4 = T(0x40000800U), pbsim_TIM6 = T(0x40001000U), pbsim_TIM8 = T(0x40010400U);
 #undef T
 I2C_TypeDef pbsim_I2C1{1}, pbsim_I2C4{4};
 I2C_HandleTypeDef hi2c1{I2C1, {}, 0};
@@ -671,6 +671,11 @@ extern "C" void pbsim_reg_write(uint32_t a, uint32_t v) {
     else if (a == 0x4000083CU) { drive_physics(); tim4_ccr3 = v; }              // TIM4 CCR3 (PWMA)
     else if (a == 0x40000840U) { drive_physics(); tim4_ccr4 = v; }              // TIM4 CCR4 (PWMB)
     else if (a == 0x4000082CU) tim4_arr = v;
+    // servo pulses (us at 1 MHz): TIM3 CCR1 Lift, CCR2 Grip, TIM2 CCR2 CamTilt, CCR1 CamPan -> the arm / mast joints
+    else if (a == 0x40000434U) { regs[a] = v; phys::set_servo_us(0, v); }
+    else if (a == 0x40000438U) { regs[a] = v; phys::set_servo_us(1, v); }
+    else if (a == 0x40000038U) { regs[a] = v; phys::set_servo_us(2, v); }
+    else if (a == 0x40000034U) { regs[a] = v; phys::set_servo_us(3, v); }
     else if (a == 0x40010424U || a == 0x40010024U) {                            // Encoder CNT write
         const int w = (a == 0x40010424U) ? 0 : 1;
         enc_offset[w] = static_cast<int32_t>(std::llround(wheel_ticks[w])) - static_cast<int32_t>(v);
