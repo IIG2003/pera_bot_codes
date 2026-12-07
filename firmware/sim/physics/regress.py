@@ -31,7 +31,9 @@ import stall_report as sr   # noqa: E402  (parse, find_stalls)
 ROOT = HERE.parent.parent
 OUT = ROOT / 'sim' / 'out' / 'regress'
 GOALS = {'O': (220.0, 1275.0), 'o': (220.0, 1275.0)}   # axle target per mission (mm)
-DONE_STATE = {'O': 4, 'o': 4, 'M': 7}                   # the runner's Done state per mission
+DONE_STATE = {'O': 4, 'o': 4, 'M': 7, 'P': 5, 'A': 5}    # the runner's Done state per mission (A ends with Trial 3)
+LOSHU = [[6, 1, 8], [7, 5, 3], [2, 9, 4]]               # mission_brain.hpp kLoShuGrid (row 0 = entrance side)
+ROW_X, COL_Y = (1500, 1100, 700), (2750, 3050, 3350)     # trial3.hpp: board positions (mm)
 
 
 def one_run(mission, scene, seed, limit_s, sim_bin, workdir, port, model_path=None):
@@ -132,6 +134,34 @@ def maze_map_errors(text, xml=None):
     return errs
 
 
+def trial3_truth():
+    """The winning position for the arena's board and maze (independent of the firmware): our side from the tiles,
+    win first, else block, else centre / corners (rulebook / mission_brain.hpp solve_loshu order)."""
+    t = maze_truth()
+    blue = t['majority'] == 'BLUE'
+    s = Path(sr.MODEL).read_text()
+    board = [[None] * 3 for _ in range(3)]
+    for px, py, kind in re.findall(r'<body name="board_\d+" pos="([\d.]+) ([\d.]+) [\d.]+"><freejoint/><geom class="arena" type="(\w+)"', s):
+        r = min(range(3), key=lambda i: abs(ROW_X[i] - float(px) * 1000)); c = min(range(3), key=lambda i: abs(COL_Y[i] - float(py) * 1000))
+        board[r][c] = 'B' if kind == 'cylinder' else 'G'
+    me, them = ('B', 'G') if blue else ('G', 'B')
+    lines = [[(r, 0), (r, 1), (r, 2)] for r in range(3)] + [[(0, c), (1, c), (2, c)] for c in range(3)] + \
+            [[(0, 0), (1, 1), (2, 2)], [(0, 2), (1, 1), (2, 0)]]
+    for who in (me, them):
+        for ln in lines:
+            v = [board[r][c] for r, c in ln]
+            if v.count(who) == 2 and v.count(None) == 1:
+                r, c = ln[v.index(None)]
+                return {'side': 'BLUE' if blue else 'GREEN', 'pos': LOSHU[r][c], 'xy': (ROW_X[r], COL_Y[c])}
+    return {'side': 'BLUE' if blue else 'GREEN', 'pos': 5, 'xy': (ROW_X[1], COL_Y[1])}
+
+
+def body_xy(model, Q, name, i=-1):
+    j = model.body(name).jntadr[0]
+    a = int(model.jnt_qposadr[j])
+    return np.array([Q[i, a], Q[i, a + 1]]) * 1000.0
+
+
 def evaluate(mission, seed, trace, log, wall_s, model, rq):
     text = log.read_text(errors='replace')
     T, Q, start, events, plans = sr.parse(trace, log, model.nq)
@@ -158,14 +188,27 @@ def evaluate(mission, seed, trace, log, wall_s, model, rq):
     if mr:
         r['maze'] = {'cells': int(mr.group(1)), 'blue': int(mr.group(2)), 'green': int(mr.group(3)), 'right': int(mr.group(4)),
                      'left': int(mr.group(5)), 'path': int(mr.group(6)), 'majority': mr.group(7)}
+    m3 = re.search(r'\[t3-result\] (\w+) target (\d+)', text)
+    if mission in ('P', 'A') and len(T):
+        tt = trial3_truth()
+        mine = 'piece_blue' if tt['side'] == 'BLUE' else 'piece_green'
+        moved = max(float(np.hypot(*(body_xy(model, Q, f'board_{k}') - body_xy(model, Q, f'board_{k}', 0)))) for k in range(1, 5))
+        piece = body_xy(model, Q, mine)
+        r['t3'] = {'result': m3.group(1) if m3 else None, 'target_fw': int(m3.group(2)) if m3 else None, 'target_truth': tt['pos'],
+                   'piece_err_mm': round(float(np.hypot(*(piece - np.array(tt['xy'])))), 1), 'board_pieces_moved_mm': round(moved, 1),
+                   'end_err_mm': round(float(np.hypot(r['final_axle'][0] - 125.0, r['final_axle'][1] - 3050.0)), 1)}
     ok = r['end_state'] == DONE_STATE.get(mission) and r['resets'] == 0
-    if mission == 'M':
+    if mission in ('P', 'A'):
+        t3 = r.get('t3', {})
+        ok = ok and t3.get('result') == 'DONE' and t3.get('target_fw') == t3.get('target_truth') and t3.get('piece_err_mm', 1e9) < 40.0 \
+            and t3.get('board_pieces_moved_mm', 1e9) < 10.0 and t3.get('end_err_mm', 1e9) < 150.0
+    if mission in ('M', 'A'):
         r['map_errors'] = maze_map_errors(text)
         truth = maze_truth()
         r['maze_truth'] = truth
         ok = ok and mr is not None and r['maze']['majority'] == truth['majority'] and r['maze']['right'] == truth['right'] \
             and r['maze']['left'] == truth['left'] and r['contacts'] == 0
-    if 'goal_err_mm' in r:
+    if 'goal_err_mm' in r and mission in GOALS:
         ok = ok and r['goal_err_mm'] < 60.0
     r['success'] = bool(ok)
     return r
@@ -209,7 +252,7 @@ def main():
     ap.add_argument('--bin', default=None, help='default sim/bin/stm32_sim (Design 3) or stm32_sim_d4 with --design 4')
     ap.add_argument('--design', type=int, default=3, help='3 (Slim, default) or 4 (Pocket): picks the model and the binary')
     a = ap.parse_args()
-    scene = a.scene or ('redb' if a.mission == 'M' else 'start')
+    scene = a.scene or {'M': 'redb', 'P': 's3'}.get(a.mission, 'start')
     model_path = HERE / f'perabots_d{a.design}.xml'
     if a.bin is None:
         a.bin = str(ROOT / 'sim' / 'bin' / ('stm32_sim' if a.design == 3 else f'stm32_sim_d{a.design}'))

@@ -30,6 +30,7 @@ inline constexpr float kOutline[3][4] = {
     {19.0f, 84.0f, -37.0f, 47.0f},    // arm: travel (-48, open) and stowed (+62, closed), 7 mm further back than D3
 };
 inline constexpr float kHalfWidthMm = 54.0f;
+inline constexpr float kJawSeatMm = 60.0f;        // piece centre between the open jaws, ahead of the axle (CAD, arm -48)
 #else
 
 
@@ -56,6 +57,7 @@ inline constexpr float kOutline[3][4] = {
     {26.0f, 91.0f, -37.0f, 47.0f},    // arm: travel (-48 deg, open) and stowed (+62 deg, closed) together
 };
 inline constexpr float kHalfWidthMm = 62.0f;
+inline constexpr float kJawSeatMm = 67.0f;        // piece centre between the open jaws, ahead of the axle (CAD, arm -48)
 
 #endif
 }  // namespace robot

@@ -41,6 +41,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <deque>
+#include <mutex>
 #include <random>
 #include <string>
 #include <thread>
@@ -706,8 +707,41 @@ static void put565(uint8_t *p, int r, int g, int b) {
     p[1] = static_cast<uint8_t>(v & 0xFF);
 }
 
+// SIM_CAM_FRAMES=<udp port>: frames rendered from the robot's camera in the MuJoCo arena (sim/physics/cam_bridge.py)
+// arrive as one datagram each: RGB565 big-endian, exactly the sensor's DMA format at the current frame size. The
+// latest one is what the sensor "sees"; with none for 0.5 s the synthetic test picture comes back.
+static std::mutex g_inj_m;
+static std::vector<uint8_t> g_inj_buf;
+static std::atomic<int64_t> g_inj_ms{-100000};
+static void start_frame_injection() {
+    static bool started = false;
+    if (started) return;
+    started = true;
+    const char *p = std::getenv("SIM_CAM_FRAMES");
+    if (!p || !*p) return;
+    const int port = std::atoi(p);
+    std::thread([port] {
+        const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+        int rcv = 1 << 20;
+        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcv, sizeof rcv);
+        sockaddr_in a{};
+        a.sin_family = AF_INET; a.sin_port = htons(static_cast<uint16_t>(port)); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (::bind(fd, reinterpret_cast<sockaddr *>(&a), sizeof a) != 0) { std::fprintf(stderr, "[cam] frame port %d busy\n", port); return; }
+        std::vector<uint8_t> b(70000);
+        for (;;) {
+            const ssize_t n = ::recv(fd, b.data(), b.size(), 0);
+            if (n <= 0) continue;
+            std::lock_guard<std::mutex> lk(g_inj_m);
+            g_inj_buf.assign(b.begin(), b.begin() + n);
+            g_inj_ms = now_ms();
+        }
+    }).detach();
+    std::fprintf(stderr, "[cam] rendered frames from udp %d\n", port);
+}
+
 camera_fb_t *esp_camera_fb_get() {
     if (g_cam_w == 0) return nullptr;
+    start_frame_injection();
     if (now_ms() < cam_stall_until_ms.load()) {
         // DMA stall: the driver waits its full frame timeout, then returns NULL
         cpu_settle();
@@ -724,6 +758,15 @@ camera_fb_t *esp_camera_fb_get() {
     if (wait > 0) std::this_thread::sleep_for(std::chrono::milliseconds(wait));
     g_next_frame_ms = std::max(g_next_frame_ms + period, now_ms());
 
+    {   // a rendered frame from the arena (cam_bridge.py), if fresh and the right size
+        std::lock_guard<std::mutex> lk(g_inj_m);
+        if (now_ms() - g_inj_ms.load() < 500 && g_inj_buf.size() == static_cast<size_t>(g_cam_w * g_cam_h * 2)) {
+            std::copy(g_inj_buf.begin(), g_inj_buf.end(), g_fb_buf.begin());
+            cpu_exclude();
+            g_fb = {g_fb_buf.data(), g_fb_buf.size(), static_cast<size_t>(g_cam_w), static_cast<size_t>(g_cam_h), PIXFORMAT_RGB565};
+            return &g_fb;
+        }
+    }
     // Render a synthetic arena view: light floor, dark line, a coloured block, sensor noise
     static std::mt19937 rng(42);
     std::uniform_int_distribution<int> noise(-10, 10);

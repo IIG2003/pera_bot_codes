@@ -2,6 +2,7 @@
 #include "sensing.hpp"       // control/: filtered ToF, walls, wall angle, stall
 #include "maze.hpp"          // control/: Trial 2 maze explorer
 #include "trial1.hpp"        // control/: Trial 1 runner (footprint-aware routes through the cube field)
+#include "trial3.hpp"        // control/: Trial 3 runner (line -> piece -> Nine-Point Board -> END)
 #include "mission_brain.hpp" // control/: Trial 1 A*, Trial 3 Lo Shu Magic Square solver & 2-stage Capture FSM
 #ifdef PB_SIM
 #include "phys.h"            // simulator only: camera floor-colour stand-in until the camera is rendered
@@ -12,6 +13,8 @@
 #endif
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include "main.h"
 #include "app_main.h"
 
@@ -119,6 +122,8 @@ static vision::Packet  g_pkt{};
 static qtr8rc::Reading g_ir{};
 static vl53l0x::State  g_tof{};
 static mission::CaptureFSM      g_capture{};
+static trial3::Runner           g_t3{};       // 'P': Trial 3 (also the last part of the full run 'A')
+static uint8_t g_clue_b = 3U, g_clue_g = 2U, g_clue_r = 5U, g_clue_l = 4U;   // maze results (defaults: the sim arena)
 static uint32_t g_last_blink_ms = 0U;
 static uint32_t g_last_cal_ms   = 0U;
 static uint32_t g_last_sens_ms  = 0U;
@@ -139,6 +144,8 @@ static uint32_t g_mc_last = 0U;
 static uint32_t g_mc_n = 0U;
 static char     g_mc_task = 0;          // 'T', 'F', 'R', 'M'
 static int      g_mc_phase = 0;
+static bool     g_full = false;       // 'A': Trial 1 -> corridor -> maze in one run (rulebook order)
+static uint32_t g_full_t0 = 0U;
 static float    g_mc_open_at = 0.0f;
 static bool     g_mc_opened = false;
 static sensing::TofFilter g_tf;          // ToF median filter, fed once per new ToF reading (30 Hz)
@@ -151,7 +158,10 @@ static uint8_t  g_mis_led = 0U;          // != 0: the mission owns the RGB LED (
 // Floor colour the Mars Rover Mast camera sees at its actual (pan, tilt) angles (1 blue, 2 green, 0 other).
 static uint8_t floor_at_cam(float pan_deg, float tilt_deg, bool &valid) {
 #ifdef PB_SIM
-    if (phys::active()) {
+    // SIM_CAM=render: the real ESP32 vision code on frames rendered from the robot's camera (cam_sim + cam_bridge.py)
+    // answers through the UART like on the robot; otherwise the quick ray stand-in (batch runs, training)
+    static const bool rendered = std::getenv("SIM_CAM") && std::strcmp(std::getenv("SIM_CAM"), "render") == 0;
+    if (phys::active() && !rendered) {
         valid = true;
         const int c = phys::floor_color_cam(pan_deg, tilt_deg);
         return c == 1 || c == 2 ? static_cast<uint8_t>(c) : 0U;
@@ -190,6 +200,17 @@ static motion::Sensors mc_sensors() {
     return s;
 }
 
+// Trial 3 from the maze's result: our side, the winning position (rulebook: B, G, R, L -> the board)
+static void t3_begin(float x0, float y0, float h0) {
+    const auto mv = mission::solve_from_maze_clues(g_clue_b, g_clue_g, g_clue_r, g_clue_l);
+    const uint8_t target = mv.found ? mission::kLoShuGrid[mv.row][mv.col] : 1U;
+    servo::pose_travel();
+    g_t3.start(g_mc, g_clue_b > g_clue_g, target, x0, y0, h0);
+    g_mc_task = 'P';
+    sdlog::event("trial 3: %s, B=%u G=%u R=%u L=%u -> position %u", g_clue_b > g_clue_g ? "BLUE" : "GREEN", g_clue_b, g_clue_g,
+                 g_clue_r, g_clue_l, target);
+}
+
 static void mc_start(char task) {
     const char norm = (task == 'o') ? 'O' : task;
     // Ignore duplicate start commands while the exact same mission is already running!
@@ -203,8 +224,11 @@ static void mc_start(char task) {
         // (test drive: a turn ended 17-28 deg off). These are the last values that behaved well.
         if (p.h_kp > 8.0f) p.h_kp = 8.0f;
         if (p.w_kp > 0.003f) p.w_kp = 0.003f;
-        if (p.w_max > 2.5f) p.w_max = 2.5f;
-        if (p.alpha_max > 20.0f) p.alpha_max = 20.0f;
+        // turns: 1.5 rad/s, 10 rad/s^2. Faster turns run away in the simulator (test drive 'T' ended 25-70 deg off on
+        // both designs, also on older builds; the maze span several full turns): Trial 1 never showed it (it caps
+        // 1.4 rad/s). Until the turn controller is retrained with the gyro delay modelled.
+        if (p.w_max > 1.5f) p.w_max = 1.5f;
+        if (p.alpha_max > 10.0f) p.alpha_max = 10.0f;
         p.track_mm = robot::kTrackMm; p.wheel_mm = robot::kWheelMm;   // the robot's geometry, not the trained set's
         g_mc.configure(p);
         { auto op = odometry::params(); op.wheelbase_mm = robot::kTrackMm; op.wheel_diameter_mm = robot::kWheelMm; odometry::set_params(op); }
@@ -220,10 +244,13 @@ static void mc_start(char task) {
 #ifdef PB_SIM
     std::fprintf(stderr, "[mission] %c start at %lu ms\n", task, static_cast<unsigned long>(HAL_GetTick()));   // stall_report.py
 #endif
+    g_full = (task == 'A');
+    if (g_full) { task = 'O'; g_mc_task = 'O'; g_full_t0 = HAL_GetTick(); sdlog::event("full run: Trial 1 -> corridor -> maze"); }
     if (task == 'T') g_mc.move(500.0f);
     else if (task == 'C') { servo::pose_travel(); g_mc_phase = 0; }   // calibration drive: see calib_duty()
     else if (task == 'F') { servo::pose_ready_grab(); servo::tilt_line(); servo::pan_center(); g_mc.follow_line(); }
     else if (task == 'M') { servo::pose_travel(); g_tf = sensing::TofFilter{}; g_mis_led = 0U; g_maze.start(g_mc); }
+    else if (task == 'P') { g_tf = sensing::TofFilter{}; t3_begin(trial3::kExit.x, trial3::kExit.y, 1.5707963f); }   // from the exit tile
     else if (task == 'O' || task == 'o') {
         servo::pose_travel();   // arm down, jaws open: the camera sees past the arm
         g_tf = sensing::TofFilter{};
@@ -246,7 +273,7 @@ static void mc_off() {
     motor::stop();
     sdlog::event("motion off");
 #ifdef PB_SIM
-    std::fprintf(stderr, "[mission] %c end state %u at %lu ms\n", g_mc_task ? g_mc_task : '?', static_cast<unsigned>(g_mis_state),
+    std::fprintf(stderr, "[mission] %c end state %u at %lu ms\n", g_full ? 'A' : (g_mc_task ? g_mc_task : '?'), static_cast<unsigned>(g_mis_state),
                  static_cast<unsigned long>(HAL_GetTick()));   // sim/physics/regress.py
 #endif
 }
@@ -277,8 +304,59 @@ static void mc_task_step() {
         g_mis_state = g_t1.state(); g_mis_legs = static_cast<uint16_t>(g_t1.legs_driven());
         g_mis_x = static_cast<int16_t>(g_t1.pos_x()); g_mis_y = static_cast<int16_t>(g_t1.pos_y());
         g_mis_visited = static_cast<uint8_t>(g_t1.replans_done());
-        if (g_t1.state() == trial1::Runner::Done) { sdlog::event("trial 1 done: Red B after %d legs, %d plans", g_t1.legs_driven(), g_t1.replans_done()); mc_off(); }
+        if (g_t1.state() == trial1::Runner::Done) {
+            sdlog::event("trial 1 done: Red B after %d legs, %d plans", g_t1.legs_driven(), g_t1.replans_done());
+            if (!g_full) { mc_off(); }
+            else {
+                // corridor (PeraBots_UC enter_maze_through_transition): face north on Red B, then the maze runner
+                // drives into cell (0,0) from where Trial 1 really stopped
+                float dh = 1.5707963f - g_t1.heading();
+                while (dh > 3.14159265f) dh -= 6.2831853f;
+                while (dh < -3.14159265f) dh += 6.2831853f;
+                g_mc.turn(dh * 57.2958f);
+                g_mc_task = 'K'; g_mc_phase = 0;
+#ifdef PB_SIM
+                std::fprintf(stderr, "[full] Trial 1 done at %lu ms: turn %.1f deg to face the maze\n", static_cast<unsigned long>(HAL_GetTick() - g_full_t0), dh * 57.3f);
+#endif
+            }
+        }
         else if (g_t1.state() == trial1::Runner::Failed) { sdlog::event("trial 1: no route"); mc_off(); }
+        return;
+    }
+    if (g_mc_task == 'P') {   // Trial 3
+        g_t3.step(g_mc, g_tf);
+        switch (g_t3.arm()) {
+            case trial3::Arm::Ready:   servo::lift_floor(); servo::grip_open();  break;
+            case trial3::Arm::Grip:    servo::lift_floor(); servo::grip_block(); break;
+            case trial3::Arm::Carry:   servo::lift_carry(); servo::grip_block(); break;
+            case trial3::Arm::Lower:   servo::lift_floor(); servo::grip_block(); break;
+            case trial3::Arm::Release: servo::lift_floor(); servo::grip_open();  break;
+        }
+        servo::set_target(servo::Channel::CamPan, 0.0f);
+        servo::set_target(servo::Channel::CamTilt, 50.0f);   // the floor ahead (line, tiles)
+        g_mis_state = g_t3.state(); g_mis_legs = static_cast<uint16_t>(g_t3.step_index());
+        g_mis_x = static_cast<int16_t>(g_t3.pos_x()); g_mis_y = static_cast<int16_t>(g_t3.pos_y());
+        if (g_t3.state() == trial3::Runner::Done || g_t3.state() == trial3::Runner::Failed) {
+            sdlog::event("trial 3 %s at step %d", g_t3.state() == trial3::Runner::Done ? "done" : "FAILED", g_t3.step_index());
+#ifdef PB_SIM
+            std::fprintf(stderr, "[t3-result] %s target %u at (%.0f,%.0f)\n", g_t3.state() == trial3::Runner::Done ? "DONE" : "FAILED",
+                         g_t3.target(), g_t3.pos_x(), g_t3.pos_y());
+#endif
+            mc_off();
+        }
+        return;
+    }
+    if (g_mc_task == 'K') {   // full run: turning to face the maze on Red B
+        if (g_mc.done()) {
+            const float hd = g_t1.heading();
+            const float ax = g_t1.pos_x() + robot::kAxleX * std::cos(hd), ay = g_t1.pos_y() + robot::kAxleX * std::sin(hd);
+            g_tf = sensing::TofFilter{}; g_mis_led = 0U;
+            g_maze.start_at(g_mc, ax - trial1::kGoalX, ay - (trial1::kGoalY + 180.0f));   // maze frame: cell (0,0) = Red B + 180 mm
+            g_mc_task = 'M';
+#ifdef PB_SIM
+            std::fprintf(stderr, "[full] corridor: maze starts from (%.0f,%.0f) mm\n", ax - trial1::kGoalX, ay - (trial1::kGoalY + 180.0f));
+#endif
+        }
         return;
     }
     if (g_mc_task == 'M') {
@@ -314,7 +392,14 @@ static void mc_task_step() {
                          mp.count(maze::Blue), mp.count(maze::Green), g_maze.right_turns(), g_maze.left_turns(), g_maze.shortest_len(),
                          g_maze.majority() == maze::Blue ? "BLUE" : "GREEN");   // sim/physics/regress.py checks it
 #endif
-            mc_off();
+            g_clue_b = static_cast<uint8_t>(mp.count(maze::Blue)); g_clue_g = static_cast<uint8_t>(mp.count(maze::Green));
+            g_clue_r = static_cast<uint8_t>(g_maze.right_turns()); g_clue_l = static_cast<uint8_t>(g_maze.left_turns());
+            if (g_full) {
+                // the maze runner left the robot on the exit tile facing north: maze frame -> arena (cell (0,0) centre
+                // = (220, 1455) mm)
+                const float th = g_maze.heading();
+                t3_begin(g_maze.pos_x() + trial1::kGoalX, g_maze.pos_y() + trial1::kGoalY + 180.0f, th);
+            } else mc_off();
         } else if (g_maze.state() == maze::Runner::Failed) {
             sdlog::event("maze failed at cell (%d,%d) after %d legs", g_maze.row(), g_maze.col(), g_maze.legs_driven());
             mc_off();
@@ -390,7 +475,7 @@ static void mc_service(uint32_t now) {
     if (now - g_mc_last > 50U) { g_mc_last = now - 5U; g_mc_paused = true; }   // fell far behind (planning, SD stall)
     while (now - g_mc_last >= 5U) {
         g_mc_last += 5U;
-        if (g_mc.mode_now() == motion::Mode::Line) qtr8rc::read(g_ir, false);   // fresh line reading every step
+        if (g_mc.mode_now() == motion::Mode::Line || g_mc_task == 'P') qtr8rc::read(g_ir, false);   // fresh line reading every step
         if (g_tof_seq != g_tof_seen) {
             g_tof_seen = g_tof_seq;
             g_tf.update(g_tof.mm.data(), g_tof.online_mask);
@@ -420,7 +505,7 @@ static void mc_service(uint32_t now) {
 
 static void motor_command(char c) {
     switch (c) {
-        case 'T': case 'F': case 'R': case 'M': case 'O': case 'o': case 'C': mc_start(c); break;
+        case 'T': case 'F': case 'R': case 'M': case 'O': case 'o': case 'C': case 'A': case 'P': mc_start(c); break;
         case 'w': case 's': case 'a': case 'd': case 'x': mc_off(); motor::drive(c); break;
         case 'k': motor::keepalive(); break;
         case 'r': motor::reset_encoders(); g_odo_reset_at = HAL_GetTick() + 5U; break; // + pose reset

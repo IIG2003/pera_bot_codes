@@ -53,6 +53,21 @@ inline void hit(int i, float r, float &x, float &y) {
     y = kTof[i].y + r * std::sin(a);
 }
 
+// The VL53L0X reports the NEAREST thing in its +-12.5 deg cone. For a wall alongside, the nearest return of the 70 deg
+// sensor comes from the cone edge closest to the wall's normal (82.5 deg), not the 70 deg centre line: placing the
+// hit on the centre line read a parallel wall as ~4 deg off (and the maze then "corrected" its heading by that again
+// and again, spiralling 20+ deg off). Side sensors: the effective direction is the cone edge nearest 90 deg.
+inline void hit_side(int i, float r, float &x, float &y) {
+    float yaw = kTof[i].yaw_deg;
+    const float s = yaw > 0.0f ? 1.0f : -1.0f;
+    float a = std::fabs(yaw) + 12.5f;
+    if (a > 90.0f) a = 90.0f;
+    yaw = s * a;
+    const float ar = yaw * 0.0174533f;
+    x = kTof[i].x + r * std::cos(ar);
+    y = kTof[i].y + r * std::sin(ar);
+}
+
 struct Side {
     bool wall = false;        // a wall within the threshold
     float dist = kFar;        // perpendicular distance from the axle centre line (mm)
@@ -82,9 +97,9 @@ inline Walls walls(const TofFilter &t, float wall_mm = 180.0f) {
         s.wall = s.dist < wall_mm;
         if (s.wall && t.ok[i70]) {
             float x70, y70;
-            hit(i70, t.mm[i70], x70, y70);
+            hit_side(i70, t.mm[i70], x70, y70);
             const float dx = x70 - x90, dy = y70 - y90;
-            if (dx > 20.0f && std::fabs(std::fabs(y70) - s.dist) < 60.0f) {   // same straight wall, not a corner
+            if (dx > 15.0f && std::fabs(std::fabs(y70) - s.dist) < 60.0f) {   // same straight wall, not a corner
                 s.angle_ok = true;
                 s.angle = -std::atan2(dy, dx);    // wall drifting towards +y ahead = robot turned right of it
                 // perpendicular distance from the axle to the wall line through both hits

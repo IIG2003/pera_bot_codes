@@ -255,6 +255,7 @@ public:
     float heading_rad() const { return heading; }
     float distance_mm() const { return dist; }
     float line_mm() const { return y_last; }
+    float line_now_mm() const { return y_now; }   // this step's QTR line offset (+ = line left of centre); valid if line_seen()
     bool line_seen() const { return seen; }
     float line_lost_s() const { return lost_t; }
     bool junction() const { return wide >= 5; }
@@ -293,6 +294,7 @@ public:
         heading += gyro * kDt;
         dist += 0.5f * (dl[0] + dl[1]);
         float y = line_offset_mm(s.qtr, seen, wide);
+        y_now = y;   // the line under the QTR, every mode (Trial 3 drives on lines with move() too)
         t_mode += kDt;
 
         // body loop -> v, w references (+ accel feedforward)
@@ -485,7 +487,7 @@ private:
     Trapezoid prof;
     bool seen = false, ready = false;
     int wide = 0;
-    float v_line = 0, lost_t = 0, y_last = 0, y_prev = 0, yd = 0;
+    float v_line = 0, lost_t = 0, y_last = 0, y_prev = 0, yd = 0, y_now = 0;
     float xs[3] = {0, 0, 0};   // LQG estimate: line offset at the axle (mm), line angle (rad), curve rate (rad/s)
 };
 

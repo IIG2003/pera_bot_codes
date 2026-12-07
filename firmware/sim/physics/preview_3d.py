@@ -727,6 +727,48 @@ def run_firmware(letter, scene, video=None, seconds=180.0):
         shutil.rmtree(run_dir, ignore_errors=True)
 
 
+def replay_trace(trace_path, design=4, start_s=0.0, speed=1.0):
+    """Replay any saved regress.py trace.txt in 3D MuJoCo, jumping straight to --from SEC."""
+    xml = HERE / f'perabots_d{design}.xml'
+    model = mujoco.MjModel.from_xml_path(str(xml))
+    data = mujoco.MjData(model)
+    rq = int(model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, 'robot_free')])
+    rows = []
+    with open(trace_path) as fh:
+        for line in fh:
+            vals = line.split()
+            if len(vals) >= model.nq + 1:
+                t_val = float(vals[0])
+                if t_val >= start_s:
+                    rows.append((t_val, np.array([float(v) for v in vals[1:1 + model.nq]])))
+    if not rows:
+        print(f'[error] no trace frames >= {start_s} s in {trace_path}')
+        return
+    print(f'Replaying {trace_path} (Design {design}) from t={rows[0][0]:.2f} s to {rows[-1][0]:.2f} s ({len(rows)} frames, {speed:g}x)...')
+    data.qpos[:] = rows[0][1]
+    mujoco.mj_forward(model, data)
+    with mujoco.viewer.launch_passive(model, data) as viewer:
+        viewer.cam.lookat[:] = [data.qpos[rq], data.qpos[rq + 1], 0.08]
+        viewer.cam.distance = 0.65
+        viewer.cam.elevation = -55.0
+        viewer.cam.azimuth = 90.0
+        t_wall0, t_sim0 = time.time(), rows[0][0]
+        i = 0
+        while viewer.is_running() and i < len(rows):
+            target_sim = t_sim0 + (time.time() - t_wall0) * speed
+            while i + 1 < len(rows) and rows[i + 1][0] <= target_sim:
+                i += 1
+            data.qpos[:] = rows[i][1]
+            mujoco.mj_forward(model, data)
+            viewer.cam.lookat[0] = data.qpos[rq]
+            viewer.cam.lookat[1] = data.qpos[rq + 1]
+            viewer.sync()
+            if i == len(rows) - 1:
+                time.sleep(0.05)
+            else:
+                time.sleep(0.015)
+
+
 def main():
     scenes = json.loads(SCENES_PATH.read_text(encoding='utf-8'))
     ap = argparse.ArgumentParser(description='Run real PeraBots_UC submission algorithms in 3D MuJoCo physics!')
@@ -741,6 +783,9 @@ def main():
     ap.add_argument('--task', default='grid', choices=list(TASKS), help='--demo task (default grid)')
     ap.add_argument('--seed', type=int, default=1, help='--demo scenario number (each one is a different random world)')
     ap.add_argument('--replay', metavar='JSON', help='replay a run recorded by sim/bin/motion_bench record')
+    ap.add_argument('--trace', metavar='TXT', help='replay a saved regress.py trace.txt in 3D MuJoCo')
+    ap.add_argument('--from', dest='start_s', type=float, default=0.0, help='with --trace: jump straight to this timestamp (seconds)')
+    ap.add_argument('--design', type=int, default=4, help='with --trace: robot design XML (3 or 4, default 4)')
     ap.add_argument('--naive', action='store_true', help='--task turn: spin where it stands (old way) instead of the safe turn')
     ap.add_argument('--video', metavar='MP4', help='with --demo/--replay/--firmware: render to an MP4 instead of a window')
     ap.add_argument('--firmware', metavar='LETTER', help='run OUR firmware (sim/bin/stm32_sim) live: O = Trial 1, M = maze, '
@@ -748,6 +793,9 @@ def main():
     ap.add_argument('--seconds', type=float, default=180.0, help='--firmware: how long to run')
     ap.add_argument('--uc', action='store_true', help='run the OLD PeraBots_UC Python (Webots) controller instead of our firmware')
     args = ap.parse_args()
+    if args.trace:
+        replay_trace(args.trace, design=args.design, start_s=args.start_s, speed=args.speed)
+        return
     if not (args.firmware or args.demo or args.replay or args.uc):
         # default: OUR firmware (the code that gets flashed), the mission that fits the scene
         args.firmware = {'maze': 'M', 'redb': 'M', 'line': 'F', 'piece': 'F'}.get(args.scene, 'O')

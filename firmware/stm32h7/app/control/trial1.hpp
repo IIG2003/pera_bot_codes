@@ -226,14 +226,19 @@ public:
             const bool corner_hit = unexpected(sensing::F, 105.0f + brake) || unexpected(sensing::FL45, 80.0f + 0.6f * brake) ||
                                     unexpected(sensing::FR45, 80.0f + 0.6f * brake);
 
-            // 3. Map check along remaining leg for NEW obstacles with 6 mm safety buffer (past first 45 mm)
+            // 3. Map check along remaining leg ONLY when a NEW obstacle was added since this route was planned!
+            //    Checking only when map_version changed prevents contradicting a brand-new mc=0 route 0.01 s later.
             const float ax = x + kAxle * std::cos(h), ay = y + kAxle * std::sin(h);
-            const int keep = P.margin_cells;
-            P.margin_cells = 1;
-            P.new_only = true;
-            const bool blocked = corner_hit || !P.segment_clear_from(ax, ay, route[leg].x, route[leg].y, true);
-            P.new_only = false;
-            P.margin_cells = keep;
+            bool map_blocked = false;
+            if (!corner_hit && P.map_version() != plan_ver_) {
+                const int keep = P.margin_cells;
+                P.margin_cells = 1;
+                P.new_only = true;
+                map_blocked = !P.segment_clear_from(ax, ay, route[leg].x, route[leg].y, true);
+                P.new_only = false;
+                P.margin_cells = keep;
+            }
+            const bool blocked = corner_hit || map_blocked;
             if (blocked) {
 #ifdef PB_T1_TRACE
                 std::fprintf(stderr, "[t1] t %.2f corner/obstacle guard at (%.0f,%.0f) hd %.0f (corner=%d tof%d %.0f mm): brake & pan-scan\n",
@@ -313,12 +318,11 @@ public:
                     //  1. forget what was LEARNED within 20 cm (drift and phantoms near the robot box it in)
                     //  2. drive reactively toward the goal a little (turn toward it if the turn fits, or creep on)
                     //  3. same failure spot again and again: stamp it a dead end so the routes go elsewhere
-                    if (fails_in_row == 2) { P.forget_near(ax, ay, 200.0f); t_state = t; return; }
-                    // still no route: phantoms far away can seal the only lane (the Red B exit). The layout is known,
-                    // so forget everything LEARNED on the whole map (the layout stays) and let the ToF find it again
-                    if (fails_in_row == 8) { P.forget_near(ax, ay, 3000.0f); t_state = t; return; }
-                    if (fails_in_row == 4 || fails_in_row % 6 == 0) {
-                        if (std::hypot(ax - fail_x_, ay - fail_y_) < 50.0f) { if (++fail_here_ >= 3) P.mark_dead_end(ax, ay, h); }
+                    if (fails_in_row == 2) { P.forget_near(ax, ay, 220.0f); t_state = t; return; }
+                    // Fast escape well under the 15 s no-progress rulebook limit:
+                    if (fails_in_row == 5 || fails_in_row == 11) { P.forget_near(ax, ay, 3000.0f); t_state = t; return; }
+                    if (fails_in_row == 3 || fails_in_row == 6 || fails_in_row % 4 == 0) {
+                        if (std::hypot(ax - fail_x_, ay - fail_y_) < 50.0f) { if (++fail_here_ >= 2) P.mark_dead_end(ax, ay, h); }
                         else { fail_here_ = 1; fail_x_ = ax; fail_y_ = ay; }
                         float dh = std::atan2(kGoalY - ay, kGoalX - ax) - h;
                         while (dh > 3.14159265f) dh -= 6.2831853f;
@@ -329,18 +333,18 @@ public:
                         const bool turn_fits = std::fabs(dh) > 0.1f && P.sweep_clear(ax, ay, h, h + dh);
                         P.margin_cells = keep;
                         if (turn_fits) { C.turn(dh * 57.2958f); st = BackOff; }
-                        else if (!tof_ok_f || tof_f > 250.0f) { C.move(100.0f); st = BackOff; }
-                        else if (!tof_ok_b || tof_b > 160.0f) { C.move(-60.0f); st = BackOff; }
+                        else if (!tof_ok_b || tof_b > 140.0f) { C.move(-65.0f); st = BackOff; }
+                        else if (!tof_ok_f || tof_f > 220.0f) { C.move(85.0f); st = BackOff; }
                         t_state = t;
                         return;
                     }
 #ifdef PB_T1_TRACE
                     if (fails_in_row == 1) { P.dump("t1_map.bin"); std::fprintf(stderr, "[t1] map dumped (pose %.1f %.1f %.4f)\n", ax, ay, h); }
 #endif
-                    if (fails_in_row > 40) { st = Failed; return; }
+                    if (fails_in_row > 22) { st = Failed; return; }
                     if (fails_in_row % 3 == 0) {
-                        const bool back_free = !tof_ok_b || tof_b > 160.0f, front_free = !tof_ok_f || tof_f > 200.0f;
-                        if (back_free) { C.move(-60.0f); st = BackOff; } else if (front_free) { C.move(40.0f); st = BackOff; }
+                        const bool back_free = !tof_ok_b || tof_b > 140.0f, front_free = !tof_ok_f || tof_f > 200.0f;
+                        if (back_free) { C.move(-65.0f); st = BackOff; } else if (front_free) { C.move(45.0f); st = BackOff; }
                     }
                     t_state = t;
                     return;
@@ -412,7 +416,7 @@ public:
             }
             case BackOff:
                 cam_pan_ = 0.0f; cam_tilt_ = 34.0f;
-                if (C.done()) { st = enable_pan_scan ? PanScan : Plan; scan_idx_ = 0; localized = false; t_state = t; }
+                if (C.done()) { st = (enable_pan_scan && fails_in_row == 0) ? PanScan : Plan; scan_idx_ = 0; localized = false; t_state = t; }
                 return;
         }
     }
