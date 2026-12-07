@@ -27,17 +27,18 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 MODEL = HERE / 'perabots_d3.xml'
-OUT = ROOT / 'sim' / 'out' / 'stalls'
+OUT_BASE = ROOT / 'sim' / 'out' / 'stalls'
+OUT = OUT_BASE / 'latest'           # set per run (--label)
 STALL_RADIUS_MM, STALL_MIN_S = 60.0, 4.0
 
 
-def run_firmware(mission, scene, seconds, workdir):
+def run_firmware(mission, scene, seconds, workdir, sim_bin):
     trace, log = workdir / 'trace.txt', workdir / 'firmware.log'
     port = 47700
     env = dict(os.environ, SIM_PHYS='1', SIM_PHYS_MODEL=str(MODEL), SIM_PHYS_SCENE=scene, SIM_PHYS_TRACE=str(trace),
                SIM_PHYS_CONTACTS='1', SIM_CTRL_PORT=str(port), SIM_UART_PORT=str(port + 1), SIM_UART_PEER=str(port + 2))
     with open(log, 'w') as lf:
-        proc = subprocess.Popen([str(ROOT / 'sim' / 'bin' / 'stm32_sim')], cwd=workdir, env=env, stdout=lf, stderr=lf)
+        proc = subprocess.Popen([str(sim_bin)], cwd=workdir, env=env, stdout=lf, stderr=lf)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(0.2)
     status = []
@@ -81,7 +82,8 @@ def parse(trace, log, nq):
             T.append(float(v[0])); Q.append([float(x) for x in v[1:]])
     text = open(log, errors='replace').read()
     m = re.search(r'\[mission\] \S start at (\d+) ms', text)
-    start = int(m.group(1)) / 1000.0 if m else 0.0
+    m2 = re.search(r'\[\s*([\d.]+) stm32\] CTRL: mot', text)        # older firmware: when the command arrived
+    start = int(m.group(1)) / 1000.0 if m else (float(m2.group(1)) if m2 else 0.0)
     events, plans = [], []
     for line in text.splitlines():
         mt = re.match(r'\[t1\] t ([\d.]+) (.*)', line) or re.match(r'\[maze\] t ([\d.]+) (.*)', line)
@@ -138,7 +140,12 @@ def main():
     ap.add_argument('--scene', default='start')
     ap.add_argument('--seconds', type=float, default=180.0)
     ap.add_argument('--reuse', action='store_true', help='re-render the last run without running the firmware again')
+    ap.add_argument('--label', default='latest', help='name of this run (its own folder under sim/out/stalls/)')
+    ap.add_argument('--bin', default=str(ROOT / 'sim' / 'bin' / 'stm32_sim'), help='firmware simulator to run (e.g. an older build)')
+    ap.add_argument('--note', default='', help='one line describing this firmware, shown on the index page')
     args = ap.parse_args()
+    global OUT
+    OUT = OUT_BASE / re.sub(r'[^A-Za-z0-9_.-]+', '_', args.label)
     OUT.mkdir(parents=True, exist_ok=True)
     model = mujoco.MjModel.from_xml_path(str(MODEL))
     data = mujoco.MjData(model)
@@ -146,9 +153,9 @@ def main():
     if args.reuse:
         trace, log, status = OUT / 'trace.txt', OUT / 'firmware.log', json.loads((OUT / 'status.json').read_text())
     else:
-        if not (ROOT / 'sim' / 'bin' / 'stm32_sim').exists():
+        if not Path(args.bin).exists():
             raise SystemExit('build it first: xmake build -P sim stm32_sim')
-        trace, log, status = run_firmware(args.mission, args.scene, args.seconds, OUT)
+        trace, log, status = run_firmware(args.mission, args.scene, args.seconds, OUT, args.bin)
         (OUT / 'status.json').write_text(json.dumps(status))
     T, Q, start, events, plans = parse(trace, log, model.nq)
     if len(T) == 0:
@@ -261,7 +268,37 @@ video,img{{width:100%;border-radius:6px;background:#111}} table{{border-collapse
 {r["err"]} from the true one.</p><div class="ev">{ev}</div></div></div>''')
     page.append('</body></html>')
     (OUT / 'index.html').write_text('\n'.join(page), encoding='utf-8')
-    print(f'wrote {OUT / "index.html"}')
+    # this run's summary + the index of every run kept under sim/out/stalls/
+    rp = P[-1]
+    summary = dict(label=args.label, note=args.note, mission=args.mission, scene=args.scene, stalls=len(stalls),
+                   end_state=end_state, seconds=float(T[-1] - start), final=[float(rp[0]), float(rp[1])],
+                   stall_seconds=float(sum(b - a for a, b, _ in stalls)), when=time.strftime('%Y-%m-%d %H:%M'))
+    (OUT / 'summary.json').write_text(json.dumps(summary))
+    runs = []
+    for d in sorted(OUT_BASE.iterdir()):
+        if (d / 'summary.json').exists():
+            runs.append((d.name, json.loads((d / 'summary.json').read_text())))
+    state_name = {4: 'DONE (reached the goal)', 5: 'FAILED', 1: 'still planning', 7: 'scanning', 3: 'driving', 6: 'backing off'}
+    idx = ['''<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Stall reports</title>
+<style>body{font:15px/1.5 system-ui,sans-serif;max-width:1100px;margin:24px auto;padding:0 16px;color:#1d2330}
+td,th{padding:6px 12px;text-align:left;border-bottom:1px solid #e3e6eb} table{border-collapse:collapse}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px} img,video{width:100%;border-radius:6px;background:#111}</style></head><body>
+<h1>Stall reports: our firmware in the MuJoCo arena (Design 3)</h1>
+<p>Each run is a real firmware build on the physics simulator. A stall = the robot stayed within 60 mm for 4 s or more.
+Open a run for its clips (every stall, 5 s before it starts) and the firmware's own event log.</p>
+<table><tr><th>run</th><th>firmware</th><th>mission</th><th>stalls</th><th>time stalled</th><th>ended</th><th>run time</th><th>final position (mm)</th><th>when</th></tr>''']
+    for name, r in runs:
+        idx.append(f'<tr><td><a href="{name}/index.html">{html.escape(name)}</a></td><td>{html.escape(r.get("note", ""))}</td>'
+                   f'<td>{r["mission"]} / {r["scene"]}</td><td><b>{r["stalls"]}</b></td><td>{r["stall_seconds"]:.0f} s</td>'
+                   f'<td>{state_name.get(r["end_state"], r["end_state"])}</td><td>{r["seconds"]:.0f} s</td>'
+                   f'<td>({r["final"][0]:.0f}, {r["final"][1]:.0f})</td><td>{r["when"]}</td></tr>')
+    idx.append('</table><div class="grid">')
+    for name, r in runs:
+        idx.append(f'<div><h2><a href="{name}/index.html">{html.escape(name)}</a>: {r["stalls"]} stall(s)</h2>'
+                   f'<img src="{name}/overview.png" alt="{html.escape(name)} overview"><video src="{name}/run.mp4" controls muted loop playsinline></video></div>')
+    idx.append('</div></body></html>')
+    (OUT_BASE / 'index.html').write_text('\n'.join(idx), encoding='utf-8')
+    print(f'wrote {OUT / "index.html"} and {OUT_BASE / "index.html"}')
 
 
 if __name__ == '__main__':
