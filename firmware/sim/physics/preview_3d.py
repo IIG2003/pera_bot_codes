@@ -17,6 +17,7 @@ import importlib.util
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -537,9 +538,28 @@ def run_firmware(letter, scene, video=None, seconds=180.0):
     run_dir = Path(tempfile.mkdtemp(prefix='pb_fw_'))
     trace = run_dir / 'trace.txt'
     # Pick a guaranteed-free UDP port trio so stale runs never block communication!
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        probe.bind(('127.0.0.1', 0))
-        port = probe.getsockname()[1]
+    port = None
+    for _ in range(50):   # port, port + 1 and port + 2 must all be free (control, UART in, UART peer)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.bind(('127.0.0.1', 0))
+            cand = probe.getsockname()[1]
+        if cand + 2 > 65535:
+            continue
+        socks = []
+        try:
+            for k in range(3):
+                s_ = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); socks.append(s_)
+                s_.bind(('127.0.0.1', cand + k))
+            port = cand
+        except OSError:
+            pass
+        finally:
+            for s_ in socks:
+                s_.close()
+        if port:
+            break
+    if port is None:
+        raise SystemExit('no free UDP port trio found')
     # SIM_NO_CATCHUP: the simulated STM32's clock never jumps to catch up with wall time, so a busy computer only
     # slows the preview down (it used to make the watchdog fire: "IWDG1 timeout" right after the start)
     # SIM_AUTO_MOT: the simulator starts the mission itself at 3.0 s of STM32 time, after the gyro calibration
@@ -558,7 +578,10 @@ def run_firmware(letter, scene, video=None, seconds=180.0):
     last_mot = [0.0]
     last_mis = [None]
     started = [False]
-    STATE_NAMES = {0: 'Idle', 1: 'Plan', 2: 'Turn', 3: 'Drive', 4: 'Done', 5: 'Failed', 6: 'BackOff', 7: 'PanScan', 8: 'Cruise', 9: 'Recover'}
+    STATE_NAMES = ({0: 'Idle', 1: 'Plan', 2: 'Turn', 3: 'Drive', 4: 'Done', 5: 'Failed', 6: 'BackOff', 7: 'PanScan', 8: 'Cruise', 9: 'Recover'}
+                   if letter in ('O', 'o') else   # trial1.hpp Runner::State
+                   {0: 'Idle', 1: 'Enter', 2: 'Settle', 3: 'Align', 4: 'Turn', 5: 'Leg', 6: 'Exit', 7: 'Done', 8: 'Failed', 9: 'Peek'}
+                   if letter == 'M' else {})       # maze.hpp Runner::State
     fh = [None]
     buf = ['']
     def frames():   # new complete trace lines -> qpos rows (never drops partial lines!)
@@ -615,9 +638,36 @@ def run_firmware(letter, scene, video=None, seconds=180.0):
                     started[0] = True
                 if m != last_mis[0]:
                     last_mis[0] = list(m)
-                    sname = STATE_NAMES.get(m[0], str(m[0])) if letter in ('O', 'o') else str(m[0])
+                    sname = STATE_NAMES.get(m[0], str(m[0]))
                     print(f'  t {el:5.1f} s  state {m[0]} ({sname})  legs {m[4]}  plans/visited {m[3]}  pose ({m[7]}, {m[8]})', flush=True)
         return el
+
+    rq = int(model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, 'robot_free')])
+    tof_sites = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, f'tof{i + 1}') for i in range(8)]
+    trail = []
+    arena_only = np.array([1, 0, 0, 0, 0, 0], dtype=np.uint8)
+
+    def overlay(scn):
+        # orange: the path driven so far; green / red: the 8 ToF beams to what they hit (red = closer than 150 mm)
+        if not trail or np.hypot(*(np.array(data.qpos[rq:rq + 2]) - trail[-1])) > 0.01:
+            trail.append(np.array(data.qpos[rq:rq + 2]))
+        def seg(a, b, rgba, w):
+            if scn.ngeom >= scn.maxgeom:
+                return
+            g = scn.geoms[scn.ngeom]
+            mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.zeros(9), np.array(rgba, dtype=np.float32))
+            mujoco.mjv_connector(g, mujoco.mjtGeom.mjGEOM_CAPSULE, w, np.asarray(a, float), np.asarray(b, float))
+            scn.ngeom += 1
+        for a, b in zip(trail[::2], trail[2::2]):
+            seg([a[0], a[1], 0.004], [b[0], b[1], 0.004], [1.0, 0.55, 0.0, 0.9], 0.003)
+        for sid in tof_sites:
+            if sid < 0:
+                continue
+            p = data.site_xpos[sid].copy(); v = data.site_xmat[sid].reshape(3, 3)[:, 0].copy()
+            gid = np.zeros(1, dtype=np.int32)
+            d = mujoco.mj_ray(model, data, p, v, arena_only, 1, robot_bid, gid)
+            d = 2.0 if d < 0 or d > 2.0 else d
+            seg(p, p + v * d, [0.9, 0.1, 0.1, 0.8] if d < 0.15 else [0.1, 0.85, 0.2, 0.6], 0.0015)
 
     try:
         if video:
@@ -634,6 +684,7 @@ def run_firmware(letter, scene, video=None, seconds=180.0):
                     data.qpos[:] = q[1:]
                     mujoco.mj_forward(model, data)
                     renderer.update_scene(data, camera=cam)
+                    overlay(renderer.scene)
                     ff.stdin.write(renderer.render().tobytes())
                     n += 1
                 time.sleep(0.02)
@@ -649,6 +700,8 @@ def run_firmware(letter, scene, video=None, seconds=180.0):
                 if fr:
                     data.qpos[:] = fr[-1][1:]
                     mujoco.mj_forward(model, data)
+                    viewer.user_scn.ngeom = 0
+                    overlay(viewer.user_scn)
                     viewer.sync()
                 time.sleep(1.0 / 60.0)
     finally:
@@ -657,6 +710,21 @@ def run_firmware(letter, scene, video=None, seconds=180.0):
             proc.wait(timeout=3)
         except subprocess.TimeoutExpired:
             proc.kill()
+        for h in (err_fh, fh[0], sock):
+            try:
+                if h is not None:
+                    h.close()
+            except OSError:
+                pass
+        # keep the firmware log of the last run, drop the temporary folder
+        keep = ROOT / 'sim' / 'out' / 'preview_last_firmware.log'
+        try:
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(err_path, keep)
+            print(f'  firmware log: {keep}')
+        except OSError:
+            pass
+        shutil.rmtree(run_dir, ignore_errors=True)
 
 
 def main():
@@ -678,7 +746,12 @@ def main():
     ap.add_argument('--firmware', metavar='LETTER', help='run OUR firmware (sim/bin/stm32_sim) live: O = Trial 1, M = maze, '
                     'T = test drive, F = line, R = safe turn (the robot starts at --scene)')
     ap.add_argument('--seconds', type=float, default=180.0, help='--firmware: how long to run')
+    ap.add_argument('--uc', action='store_true', help='run the OLD PeraBots_UC Python (Webots) controller instead of our firmware')
     args = ap.parse_args()
+    if not (args.firmware or args.demo or args.replay or args.uc):
+        # default: OUR firmware (the code that gets flashed), the mission that fits the scene
+        args.firmware = {'maze': 'M', 'redb': 'M', 'line': 'F', 'piece': 'F'}.get(args.scene, 'O')
+        print(f'(no mode given: running OUR firmware, mission {args.firmware}; --uc runs the old Python controller)')
     if args.firmware:
         run_firmware(args.firmware, args.scene, args.video, args.seconds)
         return
