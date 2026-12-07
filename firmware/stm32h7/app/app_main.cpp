@@ -185,9 +185,23 @@ static motion::Sensors mc_sensors() {
     // sample once per 5 ms lost whatever the robot turned during a pause: 16 deg over a Trial 1 run).
     // Normal steps: the live (bias-corrected) rate - no delay for the turn controller. After a loop pause (planning),
     // the driver's FIFO-integrated heading change instead, so the rotation during the pause isn't lost.
-    const float hd = mpu6050::state().heading_deg;
-    s.gyro_dps = g_mc_paused ? (hd - g_mc_gyro_hd) / motion::kDt : mpu6050::state().rate_dps;
+    const auto gst = mpu6050::state();
+    const float hd = gst.heading_deg;
+    s.gyro_dps = g_mc_paused ? (hd - g_mc_gyro_hd) / motion::kDt : gst.rate_dps;
     g_mc_gyro_hd = hd;
+    // No working gyro (offline or not calibrated yet: its rate then reads exactly 0) -> the encoders' yaw rate. A 0
+    // rate made every turn run blind until its timeout (the simulator's test drive and maze spun several full turns).
+    {
+        static int32_t pl = 0, pr = 0; static uint32_t pt = 0U; static float enc_dps = 0.0f;
+        const uint32_t tn = HAL_GetTick();
+        if (tn != pt) {
+            const float dl = static_cast<float>(s.ticks[0] - pl), dr = static_cast<float>(s.ticks[1] - pr);
+            const float mm_per_tick = 3.14159265f * robot::kWheelMm / 1400.0f;
+            enc_dps = (dr - dl) * mm_per_tick / robot::kTrackMm / (static_cast<float>(tn - pt) * 0.001f) * 57.2958f;
+            pl = s.ticks[0]; pr = s.ticks[1]; pt = tn;
+        }
+        if (!(gst.ok && gst.calibrated)) s.gyro_dps = enc_dps;
+    }
     g_mc_paused = false;
     for (int i = 0; i < 8; ++i) s.qtr[i] = g_ir.norm[i];
     // when the encoders were read: a 64-bit cycle count (CYCCNT wraps every 8.9 s) in us
@@ -408,6 +422,13 @@ static void mc_task_step() {
         }
         return;
     }
+#ifdef PB_SIM
+    if (g_mc_task == 'T' && (g_mc_n % 20U) == 0U) {
+        double tx, ty, th; phys::pose_arena(tx, ty, th);
+        std::fprintf(stderr, "[T] ph %d mode %d hd %.1f true %.1f dist %.0f v %.0f %.0f\n", g_mc_phase, static_cast<int>(g_mc.mode_now()),
+                     g_mc.heading_rad() * 57.3f, th, g_mc.distance_mm(), g_mc.v_est[0], g_mc.v_est[1]);
+    }
+#endif
     if (g_mc_task == 'T' && g_mc.done()) {
         ++g_mc_phase;
         if (g_mc_phase == 1) g_mc.turn(90.0f);
@@ -985,7 +1006,9 @@ extern "C" void app_loop(void) {
         const auto mt = motor::telemetry();
         // Still = motors off and encoders unchanged for 200 ms: gyro calibrates / re-tracks bias
         const uint32_t tnow = HAL_GetTick();
-        if (mt.left_pwm != 0 || mt.right_pwm != 0 || mt.left_ticks != g_still_l || mt.right_ticks != g_still_r) {
+        // still: motors off and the encoders within +-2 ticks (a rocking chassis / contact jitter flickers a tick or
+        // two: exact equality meant "never still" -> the gyro never calibrated -> its rate stayed 0)
+        if (mt.left_pwm != 0 || mt.right_pwm != 0 || std::abs(mt.left_ticks - g_still_l) > 2 || std::abs(mt.right_ticks - g_still_r) > 2) {
             g_still_l = mt.left_ticks; g_still_r = mt.right_ticks; g_still_since = tnow;
         }
         const bool still = (tnow - g_still_since) >= 200U;

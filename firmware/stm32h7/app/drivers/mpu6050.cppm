@@ -124,6 +124,9 @@ inline void service(uint32_t now, bool still) {
             ++st.samples;
             if (!st.calibrated) {                    // Boot: average 1 s of samples while still
                 if (still) { cal_sum += raw; ++cal_n; }
+                // never still for 3 s after power-up (bumped, rocking)? calibrate from the quiet samples instead
+                // (|raw| < 3 dps): an uncalibrated gyro reports 0 and every turn runs blind
+                if (!still && st.samples > 600U && raw > -200 && raw < 200) { cal_sum += raw; ++cal_n; }
                 if (cal_n >= 200U) { st.bias_lsb = static_cast<float>(cal_sum) / cal_n; st.calibrated = true; }
                 continue;
             }

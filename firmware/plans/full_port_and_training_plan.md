@@ -223,6 +223,34 @@ There are two levels of training. Both stay explainable, because every parameter
 - **This Mac has 4 fast and 4 slow cores.** Runs on slow cores make the simulated STM32 look slower. Keep 2 jobs, and re-run any run with slow loops alone.
 - **Deferred:** A2 (tilt check; needs accelerometer reads); B3 adapted (the 45° ToF can't see the next cell's side walls, so "a tile seen ahead means a dead end" is used instead).
 
+## Progress (7 Dec, late)
+
+| Area | Status (simulator) |
+|---|---|
+| Trial 1 | 18/20 randomised arenas on both designs; ~29 s (Design 3), ~27 s (Design 4); 0-3 contacts |
+| Maze (Trial 2) | correct answers (map, BLUE, R=5 L=4) on some randomised starts; still fails on others (wall posts, sideways drift, a turn instability) |
+| Trial 3 | **works on both designs**: piece 12-14 mm from the winning cell, END within 4 mm, no collisions (multi-seed test running) |
+| Full run `A` (T1 -> corridor -> maze -> T3) | written and compiled; not yet run end to end |
+| Camera in the loop | renderer + `cam_sim` frame input written; not yet run with a mission |
+| Calibration | `C` drive + `logparse.py` / `fit_drive.py` written; not yet tested on a simulated log |
+| Design 4 | in the simulator; ahead of Design 3 on Trial 1; Trial 3 equal; maze has twice the turning slack (24 vs 13 mm a side) |
+
+Bugs found today (all fixed):
+- **ToF cone bias:** the 70° side sensor's nearest return comes from its cone edge, so a parallel wall read as 4.2° off. This affects the real robot too.
+- **Wheel speed:** the estimate read 0 whenever the main loop fell behind.
+- **Planner budget:** shared between the margins, so the smaller margins were never tried.
+- **Camera hits:** stamped into the map as permanent obstacles.
+- **Simulator floor markings:** lines and tiles were 1 mm solid steps that trapped the wheels.
+- **Simulator jaw shapes:** the jaw collision hulls included their linkage, which trapped the piece.
+- **Maze:** 14 separate bugs (see the commit log).
+
+Open, in priority order:
+1. **Turn instability.** The `T` test drive's turns end 25-70° off, on older builds too. It also causes the maze's spin-outs. The reverse move after a turn looks suspicious.
+2. **Maze reliability** on randomised starts.
+3. **Full run `A`** end to end.
+4. **Camera-in-the-loop** run, then vision calibration on real photos.
+5. **Real-robot measurement session (H5)**, then calibrate and retrain.
+
 ---
 
 ## Phase H: Full system in the loop (every sensor, motor and the camera), then system-wide training
