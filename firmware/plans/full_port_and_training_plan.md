@@ -1,3 +1,5 @@
+> 8 Dec: Design 3 is retired; KATI (Design 4) is the robot. "Design 3" below means the robot as it was planned then.
+
 # PeraBots Design 3: full mission port + sim-to-real calibration and training plan
 
 ## Context

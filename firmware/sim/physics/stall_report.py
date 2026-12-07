@@ -26,7 +26,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-MODEL = HERE / 'perabots_d3.xml'
+MODEL = HERE / 'perabots_d4.xml'
 OUT_BASE = ROOT / 'sim' / 'out' / 'stalls'
 OUT = OUT_BASE / 'latest'           # set per run (--label)
 STALL_RADIUS_MM, STALL_MIN_S = 60.0, 4.0
@@ -248,7 +248,7 @@ h1{{font-size:22px}} .stall{{display:grid;grid-template-columns:640px 1fr;gap:16
 video,img{{width:100%;border-radius:6px;background:#111}} table{{border-collapse:collapse}} td,th{{padding:3px 10px;text-align:left;border-bottom:1px solid #e3e6eb}}
 .ev{{font:12px/1.4 ui-monospace,monospace;max-height:300px;overflow:auto;background:#f5f6f8;padding:8px;border-radius:6px}}
 .key span{{display:inline-block;width:22px;height:4px;vertical-align:middle;margin:0 6px 0 14px}}</style></head><body>
-<h1>Where the robot stalls: mission {html.escape(args.mission)} from "{html.escape(args.scene)}" (our firmware, Design 3, MuJoCo)</h1>
+<h1>Where the robot stalls: mission {html.escape(args.mission)} from "{html.escape(args.scene)}" (our firmware, KATI Design 4, MuJoCo)</h1>
 <p>{len(T) / 60:.0f} s recorded; final mission state {end_state}; <b>{len(stalls)} stall(s)</b> (stayed within {STALL_RADIUS_MM:.0f} mm for
 {STALL_MIN_S:.0f} s or more). Times are from the mission start.</p>
 <p class="key">Path<span style="background:#ff7300"></span> real path &nbsp; <span style="background:#00d9ff"></span> last planned route &nbsp;
@@ -283,7 +283,7 @@ video,img{{width:100%;border-radius:6px;background:#111}} table{{border-collapse
 <style>body{font:15px/1.5 system-ui,sans-serif;max-width:1100px;margin:24px auto;padding:0 16px;color:#1d2330}
 td,th{padding:6px 12px;text-align:left;border-bottom:1px solid #e3e6eb} table{border-collapse:collapse}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px} img,video{width:100%;border-radius:6px;background:#111}</style></head><body>
-<h1>Stall reports: our firmware in the MuJoCo arena (Design 3)</h1>
+<h1>Stall reports: our firmware in the MuJoCo arena (KATI, Design 4)</h1>
 <p>Each run is a real firmware build on the physics simulator. A stall = the robot stayed within 60 mm for 4 s or more.
 Open a run for its clips (every stall, 5 s before it starts) and the firmware's own event log.</p>
 <table><tr><th>run</th><th>firmware</th><th>mission</th><th>stalls</th><th>time stalled</th><th>ended</th><th>run time</th><th>final position (mm)</th><th>when</th></tr>''']

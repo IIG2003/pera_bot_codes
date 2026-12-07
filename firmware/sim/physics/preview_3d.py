@@ -32,13 +32,13 @@ except ImportError:   # plain python (no mjpython): fine for --video and --headl
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-XML_PATH = HERE / 'perabots_d3.xml'   # Design 3 Slim (export_design3.py); Design 2: perabots_visual.xml
+XML_PATH = HERE / 'perabots_d4.xml'   # KATI, Design 4 Pocket (export_design4.py)
 SCENES_PATH = HERE / 'scenes.json'
 SUBMISSION_CTRL = Path('/Users/kenura/work/projects/PeraBots_UC/controllers/main_controller/main_controller.py')
 
 BASIC_STEP_MS = 16
 
-# Exact 8 physical VL53L0X sensors on our Design 3 Mars Rover (matching perabots_d3.xml tof1..tof8!)
+# The 8 VL53L0X sensors (tof1..tof8 in the robot XML)
 REAL_8_TOF_NAMES = frozenset({
     'ds_f0',          # tof1: ds_f     (0 deg)
     'ds_cl',          # tof2: ds_fl45  (+45 deg)
@@ -325,43 +325,43 @@ def make_mujoco_robot_class(ctx: dict):
 
 
 def calibrate_for_mars_rover(cfg):
-    """Adapt PeraBots_UC RobotConfiguration dimensions to our real Design 3: Ultra-Slim 124 mm Mars Rover."""
+    """Adapt PeraBots_UC RobotConfiguration dimensions to KATI (Design 4 Pocket, robot_geometry.hpp PB_DESIGN 4)."""
     cfg.WHEEL_RADIUS_METERS                    = 0.0219
-    cfg.WHEEL_TRACK_WIDTH_METERS               = 0.105     # Design 3 narrow 105 mm track!
+    cfg.WHEEL_TRACK_WIDTH_METERS               = 0.089     # Design 4: 89 mm track
     cfg.AXLE_FORWARD_OFFSET_METERS             = 0.008
     cfg.MAXIMUM_WHEEL_SPEED_RADIANS_PER_SECOND = 10.5      # ~0.23 m/s
     cfg.MAXIMUM_SPEED_METERS_PER_SECOND        = 0.21
     cfg.MAZE_CRUISE_SPEED_METERS_PER_SECOND    = 0.20
     cfg.ARC_SPEED_METERS_PER_SECOND            = 0.14
-    cfg.ARC_CORNERS_ENABLED                    = 0         # crisp in-place pivots (204 mm spin dia inside 238 mm cell!)
+    cfg.ARC_CORNERS_ENABLED                    = 0         # crisp in-place pivots (190 mm spin circle inside a 238 mm cell)
     cfg.PIVOT_MAXIMUM_TURN_RATE_RADIANS_PER_SECOND = 3.2   # gentler pivot rate -> zero tire slip / corner clipping!
     cfg.PIVOT_PROPORTIONAL_GAIN                = 10.0
     cfg.PRINT_PROGRESS                         = True
 
-    # Exact physical CAD mounting poses for our 8 VL53L0X sensors on Design 3 (make_option3_slim.TOF3):
+    # Exact physical CAD mounting poses for our 8 VL53L0X sensors on Design 4 (make_option4_compact.TOF4 = robot::kTof):
     cfg.DISTANCE_SENSOR_MOUNTING_POSES = {
-        "ds_f0":          ( 0.0361,  0.0000,  0.0000),  # tof1: ds_f     (0 deg)
+        "ds_f0":          ( 0.0291,  0.0000,  0.0000),  # tof1: ds_f     (0 deg)
         "ds_fl15":        ( 0.0360,  0.0140,  0.2618),  # (disabled in strict 8-ToF mode)
         "ds_fl30":        ( 0.0340,  0.0260,  0.5236),  # (disabled in strict 8-ToF mode)
         "ds_fr15":        ( 0.0360, -0.0140, -0.2618),  # (disabled in strict 8-ToF mode)
         "ds_fr30":        ( 0.0340, -0.0260, -0.5236),  # (disabled in strict 8-ToF mode)
-        "ds_cl":          ( 0.0305,  0.0385,  0.7854),  # tof2: ds_fl45  (+45 deg)
-        "ds_cr":          ( 0.0305, -0.0385, -0.7854),  # tof3: ds_fr45  (-45 deg)
-        "ds_left_front":  (-0.0205,  0.0525,  1.2217),  # tof4: ds_fl70  (+70 deg)
-        "ds_right_front": (-0.0205, -0.0525, -1.2217),  # tof5: ds_fr70  (-70 deg)
-        "ds_l":           (-0.0440,  0.0531,  1.5708),  # tof6: ds_l     (+90 deg)
-        "ds_r":           (-0.0440, -0.0531, -1.5708),  # tof7: ds_r     (-90 deg)
-        "ds_rear":        (-0.0866,  0.0000,  3.1416),  # tof8: ds_b     (180 deg)
+        "ds_cl":          ( 0.0252,  0.0298,  0.7854),  # tof2: ds_fl45  (+45 deg)
+        "ds_cr":          ( 0.0252, -0.0298, -0.7854),  # tof3: ds_fr45  (-45 deg)
+        "ds_left_front":  (-0.0205,  0.0465,  1.2217),  # tof4: ds_fl70  (+70 deg)
+        "ds_right_front": (-0.0205, -0.0465, -1.2217),  # tof5: ds_fr70  (-70 deg)
+        "ds_l":           (-0.0460,  0.0471,  1.5708),  # tof6: ds_l     (+90 deg)
+        "ds_r":           (-0.0460, -0.0471, -1.5708),  # tof7: ds_r     (-90 deg)
+        "ds_rear":        (-0.0776,  0.0000,  3.1416),  # tof8: ds_b     (180 deg)
         "ds_rear_left":   (-0.0700,  0.0480,  2.3562),  # (disabled in strict 8-ToF mode)
         "ds_rear_right":  (-0.0700, -0.0480, -2.3562),  # (disabled in strict 8-ToF mode)
         "ds_left_rear":   (-0.0440,  0.0531,  1.9635),  # (disabled in strict 8-ToF mode)
         "ds_right_rear":  (-0.0440, -0.0531, -1.9635),  # (disabled in strict 8-ToF mode)
     }
-    # Centered against 238 mm clear maze walls (0.119 m half-cell) using Design 3 sensor positions:
-    cfg.SIDE_SENSOR_READING_WHEN_CENTERED_AGAINST_WALL_METERS   = 0.119 - 0.0531  # 0.0659 m
-    cfg.FRONT_SENSOR_READING_WHEN_CELL_CENTER_FACES_WALL_METERS = 0.119 - 0.0361  # 0.0829 m
+    # Centered against 238 mm clear maze walls (0.119 m half-cell) using the Design 4 sensor positions:
+    cfg.SIDE_SENSOR_READING_WHEN_CENTERED_AGAINST_WALL_METERS   = 0.119 - 0.0471  # 0.0719 m
+    cfg.FRONT_SENSOR_READING_WHEN_CELL_CENTER_FACES_WALL_METERS = 0.119 - 0.0291  # 0.0899 m
     cfg.WALL_DETECTION_THRESHOLD_METERS                         = 0.150
-    # Heavy Phase 1 corner protection sized for Design 3 (62 mm half-width -> 33 mm extra margin around corners!)
+    # Heavy Phase 1 corner protection sized for Design 4 (54 mm half-width)
     cfg.NORMAL_INFLATION_RADIUS_METERS  = 0.095
     cfg.TIGHT_INFLATION_RADIUS_METERS   = 0.075
     cfg.CLEARANCE_PENALTY_RADIUS_METERS = 0.160

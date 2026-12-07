@@ -33,7 +33,6 @@ import make_chassis as ch
 import make_claw as claw
 import make_optimus_gripper as og
 import make_option2_cam as opt2
-import make_option3_slim as opt3
 import make_option4_compact as opt4
 import make_optimized as opt
 import make_viewer as mv
@@ -283,79 +282,7 @@ def build_parts():
                              kind='printed' if n in ('camera pocket', 'camera cover') else 'bought',
                              ex=(10, 0, 78), variant=None))
 
-    # --- Design 3: Inward-Tucked Production Ultra-Slim 124 mm Mars Rover (0.0 mm3 collisions, -19 mm tighter front!) ---
-    filtered.append(part('Design 3 slim base (102 mm body, recessed front)', opt3.make_slim_base(), PRINTED,
-                         kind='printed', ex=explode('base'), variant='option3'))
-    filtered.append(part('Design 3 slim electronics deck (102 mm)', opt3.make_slim_deck(), PRINTED,
-                         kind='printed', ex=explode('electronics deck'), variant='option3'))
-    filtered.append(part('Design 3 slim top cover (roof cockpit, zero wings)', opt3.make_slim_canopy(), '#4b5563',
-                         kind='printed', ex=explode('top cover'), variant='option3'))
-    filtered.append(part('Design 3 caster mount (RB0265, x=-68)', opt3.make_slim_caster(), PRINTED,
-                         kind='printed', ex=explode('caster'), variant='option3'))
-    c3_ball, c3_house = opt3.slim_caster_meshes()
-    filtered.append(part('Design 3 RB0265 12D steel ball (Ø12mm)', c3_ball, '#e2e8f0', ex=explode('caster'), variant='option3'))
-    filtered.append(part('Design 3 RB0265 12D housing + M5 stud', c3_house, '#94a3b8', ex=explode('caster'), variant='option3'))
-    l3_pcb, l3_sens, l3_pins = opt3.slim_line_sensor()
-    filtered.append(part('Design 3 line sensor board (red PCB, tucked -8mm)', l3_pcb, '#c02820', ex=explode('line sensor board'), variant='option3'))
-    filtered.append(part('Design 3 line sensor board (IR + header)', l3_sens, '#1c1c1c', ex=explode('line sensor board'), variant='option3'))
-    filtered.append(part('Design 3 line sensor board (pins)', l3_pins, '#d9b44a', ex=explode('line sensor board'), variant='option3'))
-    # Design 3 dedicated inward-shifted pedestal, pan_base, 29 mm backhoe booms & compact tucked parallel jaws!
-    filtered.append(part('Design 3 backhoe pedestal (shifted -6 mm)', opt3.slim_pedestal(), '#3f74c9', kind='printed',
-                         ex=(0, 0, 48), variant='option3'))
-    filtered.append(part('Design 3 fasteners (pedestal, mast & lift)', opt2.option2_static_fasteners().translate([opt3.DX3_FRONT, 0, 0]), STEEL,
-                         kind='fastener', ex=(0, 0, 52), variant='option3'))
-    filtered.append(part('Design 3 backhoe lift servo (MG90S)', opt3.slim_lift_servo(), '#2b303a', kind='bought',
-                         ex=(0, -18, 48), variant='option3'))
-    filtered.append(part('Design 3 backhoe boom lower (29 mm, +31% torque)', opt3.make_slim_boom(servo=True), '#ff7a00', 'link3', upper=False, kind='printed',
-                         ex=(20, 0, 28), variant='option3'))
-    filtered.append(part('Design 3 backhoe lift horn (MG90S)', opt2.backhoe_lift_horn(), '#f1f5f9', 'link3', upper=False, kind='bought',
-                         ex=(20, -4, 28), variant='option3'))
-    filtered.append(part('Design 3 lift horn screws', opt2.option2_boom_fasteners(), STEEL, 'link3', upper=False,
-                         kind='fastener', ex=(20, -4, 28), variant='option3'))
-    filtered.append(part('Design 3 backhoe boom upper (29 mm)', opt3.make_slim_boom(servo=False), '#ff7a00', 'link3', upper=True, kind='printed',
-                         ex=(20, 0, 42), variant='option3'))
-    filtered.append(part('Design 3 pan base (Mars Rover neck, -6 mm)', opt3.slim_pan_base(), '#ff7a00', kind='printed',
-                         ex=(0, 0, 56), variant='option3'))
-    filtered.append(part('Design 3 camera pan servo (SG90)', opt3.slim_pan_servo(), SG90_COL, kind='bought',
-                         ex=(0, 0, 62), variant='option3'))
-    filtered.append(part('Design 3 pan servo ear screws', opt2.pan_servo_ear_screws().translate([opt3.DX3_FRONT, 0, 0]), STEEL, kind='fastener',
-                         ex=(0, 0, 62), variant='option3'))
-    for s, tag in ((1, 'L'), (-1, 'R')):
-        filtered.append(part(f'Design 3 compact parallel jaw {tag} (inward-tucked)', opt3.make_slim_jaw(s), '#e11d48', 'opt_jaw',
-                             kind='printed', side=s, variant='option3', ex=(explode('claw carriage')[0] + 18, s * 22, 0)))
-    for s, side in ((1, 'L'), (-1, 'R')):
-        filtered.append(part(f'Design 3 motor cradle {side}', opt3.slim_cradle(s), PRINTED,
-                             kind='printed', ex=explode(f'motor cradle {side}'), variant='option3'))
-        ex_m = explode(f'motor {side}')
-        for sub, m, c in ch.n20_motor_meshes(s):
-            filtered.append(part(f'Design 3 motor {side} GA12-N20 {sub}', m.translate([0.0, -s * opt3.MOTOR3_DY, 0.0]),
-                                 c, ex=ex_m, variant='option3'))
-        tire, hub, shaft = opt3.slim_wheels(s)
-        ex_w = explode(f'wheel {side}')
-        filtered.append(part(f'Design 3 wheel {side} tire (RB0003 43x19mm)', tire, '#1e1e1e', ex=ex_w, variant='option3'))
-        filtered.append(part(f'Design 3 wheel {side} white hub (3mm D-hole)', hub, '#f1f5f9', ex=ex_w, variant='option3'))
-        filtered.append(part(f'Design 3 motor {side} 3mm D-shaft', shaft, STEEL, ex=ex_m, variant='option3'))
-    for name, sx, sy, yaw, kind in opt3.TOF3:
-        pcb, chip = ch.tof_module(sx, sy, yaw, kind)
-        col = '#6a2c70' if kind == 'vl53v2' else '#1b6ca8'
-        label = 'CJVL53L0XV2' if kind == 'vl53v2' else 'GY-530'
-        ex_t = explode(f'ToF {name}')
-        filtered.append(part(f'Design 3 ToF {name} ({label})', pcb, col, ex=ex_t, variant='option3'))
-        filtered.append(part(f'Design 3 ToF {name} (chip)', chip, '#1a1a1a', ex=ex_t, variant='option3'))
-        conn = opt3.TOF3_CONN.get(name, 'solder')
-        hp, hpins, plug = ch.tof_header(sx, sy, yaw, kind, conn)
-        filtered.append(part(f'Design 3 ToF {name} (6-pin header)', hp, '#1c1c1c', ex=ex_t, variant='option3'))
-        filtered.append(part(f'Design 3 ToF {name} (pins)', hpins, '#d9b44a', ex=ex_t, variant='option3'))
-        filtered.append(part(f'Design 3 ToF {name} (soldered wires)', plug, '#d9dde2', ex=ex_t, variant='option3'))
-    for n, m, c, layer in opt3.option3_electronics():
-        up = 35 if layer == 'floor' else (DECK_UP + 75 if layer == 'roof' else DECK_UP + 45)
-        filtered.append(part(n, m, c, kind='elec', ex=(0, 0, up), variant='option3'))
-    kit3 = opt3.option3_fasteners()
-    for g, m in kit3.by_group().items():
-        ex_f = explode('top cover') if 'top cover' in g else (explode('electronics deck') if g == 'deck to base' else (0, 0, 35))
-        filtered.append(part(f'Design 3 screws: {g}', m, STEEL, kind='fastener', ex=ex_f, variant='option3'))
-
-    # --- KATI (Design 4 "Pocket": 90 mm body / 108 mm tire-to-tire / 168.5 mm stowed, 0.0 mm3 collisions; the active build) ---
+    # --- KATI (Design 4 "Pocket": 90 mm body / 108 mm tire-to-tire / 168.5 mm stowed, 0.0 mm3 collisions — ONLY active build!) ---
     filtered.append(part('Design 4 compact base (90 mm body, vertical bay)', opt4.make_compact_base(), PRINTED,
                          kind='printed', ex=explode('base'), variant='option4'))
     filtered.append(part('Design 4 compact electronics deck (90 mm)', opt4.make_compact_deck(), PRINTED,
@@ -433,19 +360,16 @@ def build_parts():
 def main():
     parts, bom = build_parts()
     geo = dict(
-        camAxis=[cam.AX, cam.AZ], camAxis2=[opt2.AX2, opt2.AZ2], camAxis3=[opt3.AX3, opt3.AZ3], camAxis4=[opt4.AX4, opt4.AZ4],
-        panAxis=[opt2.PAN_X, opt2.PAN_Y, opt2.PAN_Z], panAxis3=[opt3.PAN3_X, opt3.PAN3_Y, opt3.PAN3_Z], panAxis4=[opt4.PAN4_X, opt4.PAN4_Y, opt4.PAN4_Z],
+        camAxis=[cam.AX, cam.AZ], camAxis2=[opt2.AX2, opt2.AZ2], camAxis4=[opt4.AX4, opt4.AZ4],
+        panAxis=[opt2.PAN_X, opt2.PAN_Y, opt2.PAN_Z], panAxis4=[opt4.PAN4_X, opt4.PAN4_Y, opt4.PAN4_Z],
         lens=list(cam.LENS), lensY=cam.LENS_Y, hfov=cam.HFOV, aspect=cam.ASPECT,
         tiltFar=cam.TILT_FAR, tiltLine=cam.TILT_LINE, tiltMax=cam.TILT_MAX,
         piv=[claw.PIV_X, claw.PIV_Z], linkH=claw.LINK_H, linkL=claw.LINK_L, cOff=list(claw.C_OFF),
         backhoe=dict(piv=[opt2.PIV2_X, opt2.PIV2_Z], linkH=opt2.LINK_H2, linkL=opt2.LINK_L2, cOff=list(opt2.C_OFF_2),
                      thetaD=opt2.THETA2_D, thetaU=opt2.THETA2_U),
-        backhoe3=dict(piv=[opt3.PIV3_X, opt3.PIV3_Z], linkH=opt3.LINK_H3, linkL=opt3.LINK_L3, cOff=list(opt3.C_OFF_3),
-                      thetaD=opt3.THETA3_D, thetaU=opt3.THETA3_U),
         backhoe4=dict(piv=[opt4.PIV4_X, opt4.PIV4_Z], linkH=opt4.LINK_H4, linkL=opt4.LINK_L4, cOff=list(opt4.C_OFF_4),
                       thetaD=opt4.THETA4_D, thetaU=opt4.THETA4_U),
         tof2=[[nm, sx, sy, yaw] for nm, sx, sy, yaw, _ in ch.TOF],
-        tof3=[[nm, sx, sy, yaw] for nm, sx, sy, yaw, _ in opt3.TOF3],
         tof4=[[nm, sx, sy, yaw] for nm, sx, sy, yaw, _ in opt4.TOF4],
         tofZ=ch.TOF_Z,
         linkY=claw.LINK_Y[0], hinge=list(claw.HINGE),
@@ -488,7 +412,6 @@ def main():
     tab_html = """<nav id="pbnav" aria-label="PeraBots pages"></nav>
   <div class="tabs">
     <button class="tab active" data-variant="option4">KATI · Design 4 Pocket (108 mm)</button>
-    <button class="tab" data-variant="option3">Design 3: Slim (124 mm, reference)</button>
   </div>
   <div class="sub">Drag to orbit, scroll to zoom, right-drag to pan. Click a part to name it.</div>
   <details id="aboutBox"><summary>About this build</summary>

@@ -249,13 +249,13 @@ def main():
     ap.add_argument('--limit', type=float, default=120.0, help='mission time limit (s, MCU time)')
     ap.add_argument('--label', default='latest')
     ap.add_argument('--baseline', default=None)
-    ap.add_argument('--bin', default=None, help='default sim/bin/stm32_sim (Design 3) or stm32_sim_d4 with --design 4')
-    ap.add_argument('--design', type=int, default=3, help='3 (Slim, default) or 4 (Pocket): picks the model and the binary')
+    ap.add_argument('--bin', default=None, help='default sim/bin/stm32_sim (KATI, Design 4)')
+    ap.add_argument('--design', type=int, default=4, help='4 (KATI, default); 3 = retired Design 3 model, needs --bin of a PB_DESIGN=3 build')
     a = ap.parse_args()
     scene = a.scene or {'M': 'redb', 'P': 's3'}.get(a.mission, 'start')
     model_path = HERE / f'perabots_d{a.design}.xml'
     if a.bin is None:
-        a.bin = str(ROOT / 'sim' / 'bin' / ('stm32_sim' if a.design == 3 else f'stm32_sim_d{a.design}'))
+        a.bin = str(ROOT / 'sim' / 'bin' / 'stm32_sim')
     model = mujoco.MjModel.from_xml_path(str(model_path))
     rq = int(model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, 'robot_free')])
     base_dir = OUT / a.label

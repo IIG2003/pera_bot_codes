@@ -25,8 +25,8 @@ board("dongle_sim", function ()
 end)
 
 -- STM32H743 app (C++23 modules) on the register/HAL model in stm32shim/
--- stm32_sim = Design 3 (default robot), stm32_sim_d4 = Design 4 "Pocket" (PB_DESIGN=4, robot_geometry.hpp)
-for _, v in ipairs({{"stm32_sim", 3}, {"stm32_sim_d4", 4}}) do
+-- stm32_sim = KATI, Design 4 "Pocket" (PB_DESIGN=4, robot_geometry.hpp); stm32_sim_d4 = the same build (old name)
+for _, v in ipairs({{"stm32_sim", 4}, {"stm32_sim_d4", 4}}) do
 target(v[1])
     add_defines("PB_DESIGN=" .. v[2])
     set_kind("binary")

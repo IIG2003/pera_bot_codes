@@ -153,7 +153,7 @@ def still(model_path, pose, png, pan=0.0, tilt=34.0):
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--trace'); ap.add_argument('--port', type=int, default=47120)
-    ap.add_argument('--model', default=str(HERE / 'perabots_d3.xml'))
+    ap.add_argument('--model', default=str(HERE / 'perabots_d4.xml'))
     ap.add_argument('--stop-file')
     ap.add_argument('--still', action='store_true'); ap.add_argument('--pose', default='0.22,1.70,90')
     ap.add_argument('--pan', type=float, default=0.0); ap.add_argument('--tilt', type=float, default=34.0)

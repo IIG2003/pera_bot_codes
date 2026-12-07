@@ -1,4 +1,6 @@
-# Design 3: parts and the parameters we assume (and what to measure)
+# KATI (Design 4): parts and the parameters we assume (and what to measure)
+
+> Design 3 is retired (8 Dec): rows that still say Design 3 apply to Design 4 unless a Design 4 value is given.
 
 Status: **D** datasheet / register setting · **C** CAD · **G** guess · **S** tuned in the simulator (not on the robot) · **R** rulebook.
 Fill **Measured** during the hardware session (plan H5); everything measured goes to `calib/robot_calib.json`.
@@ -15,7 +17,7 @@ As of 7 Dec nothing below has been measured on the real robot.
 | 5 | Camera height 158.5 mm (CAD) but gap table made for 147 mm | `vision_cv.cpp:328-374` | gap distances off ~8 % | regenerate `kRowDistCm` from the measured height / FOV |
 | 6 | Shopping list says "139 mm track" for the N20 row | `tools/circuit/shopping.html` | documentation | update to 105 mm |
 | 7 | **Rulebook: an attempt is stopped after 15 s without progress** | rulebook | long recovery loops / re-planning lose the attempt | cap every recovery so the robot always makes progress within ~10 s |
-| 8 | Rulebook robot limit 200 × 200 × 200 mm | rulebook | Design 3 is 124 × ~191 mm: OK; check the arm/mast pose at the start box | measure in the start pose |
+| 8 | Rulebook robot limit 200 × 200 × 200 mm | rulebook | Design 4 is 108 × ~168.5 mm stowed: OK; check the arm/mast pose at the start box | measure in the start pose |
 
 ## Drive: GA12-N20 50:1 with Hall encoder (×2, RB0267), TB6612FNG, wheels 43 × 19 mm (RB0003, out of stock)
 

@@ -7,9 +7,10 @@
 
 namespace robot {
 
-// PB_DESIGN selects the robot: 3 = Design 3 "Slim" (default), 4 = Design 4 "Pocket" (make_option4_compact.py).
+// PB_DESIGN selects the robot: 4 = KATI, Design 4 "Pocket" (make_option4_compact.py), the robot since 8 Dec 2026.
+// 3 = the retired Design 3 "Slim", kept only so old logs can be replayed.
 #ifndef PB_DESIGN
-#define PB_DESIGN 3
+#define PB_DESIGN 4
 #endif
 #if PB_DESIGN == 4
 // Design 4 "Pocket": 108 mm wide over the tyres, 90 mm body, track 89 mm, rear wall 75.5 mm behind the origin;

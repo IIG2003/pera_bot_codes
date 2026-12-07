@@ -228,7 +228,9 @@ don't need them: `rm -rf sim/out/20261205_*` (that example removes every run fro
 
 ### 7b. What we found (simulation results, 6–7 Dec)
 
-**Design 3 "Slim" is the robot now** (124 mm wide, turning circle 211 mm). Latest Trial 1 results, running our real
+**KATI, Design 4 "Pocket", is the robot** from 8 Dec (108 mm wide, track 89 mm, turning circle 190 mm). Design 3 is retired:
+the firmware (`PB_DESIGN` 4 by default), `sim/bin/stm32_sim` and every sim script use Design 4. Trial 1 results below were
+measured on Design 3 (6–7 Dec), running our real
 firmware in the simulator (`sim/physics/stall_report.py`, page: `sim/out/stalls/index.html`):
 
 | Trial 1, Red A → Red B | Time | Stalls | Contacts | Ends from the Red B centre |
