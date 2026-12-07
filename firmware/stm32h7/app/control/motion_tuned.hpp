@@ -29,8 +29,8 @@ inline Params tuned_pid() {
     p.wq_i = 300.0f;
     p.wr = 30000.0f;
     p.motor_tau = 0.08f;
-    p.h_kp = 30.0f;
-    p.h_ki = 3.43076f;
+    p.h_kp = 24.8054f;
+    p.h_ki = 0.0f;   // keep zero heading integral so maze corridor steering never winds up and kicks sideways!
     p.p_kp = 4.71097f;
     p.line_mode = 0.0f;
     p.l_kp = 0.232157f;

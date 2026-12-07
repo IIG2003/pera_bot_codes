@@ -263,7 +263,19 @@ public:
                 return;
             case Settle:
                 cam_pan_ = 0.0f;
-                cam_tilt_ = (in.walls.front && in.walls.front_mm < 220.0f) ? 54.0f : 40.0f;
+                // Dynamic 3-zone vertical tilt:
+                // - wall < 220 mm ahead -> tilt steep down (54 deg) to inspect current cell floor
+                // - open >= 2 cells ahead (> 450 mm) & 1-ahead already seen, 2-ahead unseen -> tilt UP (22 deg, ~410 mm reach!)
+                // - normal 1-cell lookahead -> tilt 40 deg (~207 mm reach)
+                if (in.walls.front && in.walls.front_mm < 220.0f) {
+                    cam_tilt_ = 54.0f;
+                } else if ((!in.walls.front || in.walls.front_mm > 450.0f)
+                           && !cell_unseen(r + kDr[h], c + kDc[h])
+                           && cell_unseen(r + 2 * kDr[h], c + 2 * kDc[h])) {
+                    cam_tilt_ = 22.0f;
+                } else {
+                    cam_tilt_ = 40.0f;
+                }
                 // stand still ~0.15 s so the ToF median holds 3 fresh readings, then read the walls
                 if (t - t_state < 0.15f) return;
                 sense(in);
@@ -487,7 +499,7 @@ private:
         const float pan_r  = in.cam_pan_deg * 0.0174533f;
         float look_mm = 158.5f / std::tan(tilt_r) + 18.5f;
         if (look_mm < 80.0f) look_mm = 80.0f;
-        if (look_mm > 320.0f) look_mm = 320.0f;
+        if (look_mm > 520.0f) look_mm = 520.0f;   // supports shallow 22-deg far-corridor look (~411 mm = 2 cells ahead!)
         // Pan axis sits at x = 15.5 mm = +7.5 mm ahead of wheel axle (x = 8.0 mm)
         const float ox = x + 7.5f * std::cos(th), oy = y + 7.5f * std::sin(th);
         const float ray_a = th + pan_r;
@@ -666,7 +678,7 @@ private:
                 (void)centre_err(in.walls, cok);
                 const bool fwd_ok  = !in.walls.front || in.walls.front_mm > 175.0f;
                 const bool back_ok = !in.tof->ok[sensing::B] || (in.tof->mm[sensing::B] + 70.1f) > 155.0f;
-                if (cok && std::fabs(across) > 20.0f && centers_ < 1 && (fwd_ok || back_ok)) {
+                if (((cok && std::fabs(across) > 20.0f) || std::fabs(across) > 30.0f) && centers_ < 1 && (fwd_ok || back_ok)) {
                     ++centers_;
                     center_sign_ = fwd_ok ? 1.0f : -1.0f;
                     // Moving forward: turn toward centre (-25 if left, +25 if right).
@@ -690,8 +702,31 @@ private:
         }
         turned = false;
         reverse = rel == 2;
+        // Doorpost guard before a straight forward leg: if we are > 35 mm off-center laterally AND the front ToF
+        // is staring at a doorpost (< 180 mm) in an Open doorway, dog-leg back to the corridor centre first so we
+        // don't brake at 3 mm in an infinite loop!
+        if (!reverse && in.walls.front && in.walls.front_mm < 180.0f && centers_ < 2) {
+            const float ux = std::cos(grid_th()), uy = std::sin(grid_th());
+            const float across = -(x - c * kPitch) * uy + (y - r * kPitch) * ux;
+            const bool back_ok = !in.tof->ok[sensing::B] || (in.tof->mm[sensing::B] + 70.1f) > 140.0f;
+            if (std::fabs(across) > 30.0f && back_ok) {
+                ++centers_;
+                center_sign_ = -1.0f;   // reverse away from the doorpost while shifting laterally to centre!
+                center_phi_ = (across > 0.0f ? -25.0f : 25.0f) * center_sign_;
+                center_d_ = std::fabs(across) / std::sin(25.0f * 0.0174533f);
+                if (center_d_ > 85.0f) center_d_ = 85.0f;
+#ifdef PB_T1_TRACE
+                std::fprintf(stderr, "[maze] t %.2f at (%d,%d) %.0f mm off-center facing doorpost (front %.0f): dog-leg rev\n",
+                             t, r, c, across, in.walls.front_mm);
+#endif
+                C.turn(center_phi_); center_phase_ = 0; st = Center; t_state = t;
+                return;
+            }
+        }
         // the leg: from where the axle is to the next cell centre along the heading
         // through cells already visited the leg goes on without stopping (one move over several cells)
+        // Never reverse more than 1 cell without re-sensing & squaring up (multi-cell reversing jackknifes!)
+        if (reverse && run > 1) run = 1;
         if (run < 1) run = 1;
         tr_ = r + kDr[d] * run; tc_ = c + kDc[d] * run;
         leg_cells_ = run; leg_dir_ = d;
@@ -706,16 +741,18 @@ private:
     // centre between the side walls and square up to them while driving (forwards or backwards)
     void steer_leg(motion::Controller &C, const Inputs &in, bool forwards) {
         const auto &w = in.walls;
-        float target = C.heading_rad();                                    // keep what we have, unless...
-        if (w.heading_ok && std::fabs(w.heading_err) < 0.14f) target = C.heading_rad() - w.heading_err;   // ...square to the walls (if plausible)
-        else target = C.move_heading();
+        float target = C.move_heading();
+        // Only square to wall angle while driving forwards (wall-angle feedback while reversing can jackknife!)
+        if (forwards && w.heading_ok && std::fabs(w.heading_err) < 0.14f) target = C.heading_rad() - w.heading_err;
         bool ok = false;
         float e = centre_err(w, ok);
         if (ok) {
             e = e > 30.0f ? 30.0f : (e < -30.0f ? -30.0f : e);
-            target += (forwards ? -1.0f : 1.0f) * 0.004f * e;
+            target += (forwards ? -0.004f : 0.002f) * e;
         }
         const float dlt = target - C.move_heading();
+        // at most ~5 deg from the leg's start heading (squared to the grid by the gyro before every leg): the wall angle
+        // at a new cell's wall END is bogus, and steering on it in a closed loop turned the robot 15-22 deg into walls
         C.steer(dlt > 0.25f ? 0.25f : (dlt < -0.25f ? -0.25f : dlt));
     }
 

@@ -8,7 +8,7 @@ As of 7 Dec nothing below has been measured on the real robot.
 
 | # | Problem | Where | Effect | Action |
 |---|---|---|---|---|
-| 1 | QTR-8RC sensor pitch assumed **8 mm**; the Pololu QTR-8RC is **9.525 mm** | `motion_ctrl.hpp:185` (`line_offset_mm`), `export_design3.py` `QTR_Y` | line position reads ~16 % small; the line controller was trained on the wrong geometry | measure the board, then fix all three (firmware, model, trainer) together |
+| 1 | ~~QTR pitch 8 mm vs Pololu 9.525 mm~~ **resolved**: the board bought is Tronic MD0167 (66 mm wide), 8 mm pitch - the firmware's 8 mm is right | `motion_ctrl.hpp:185` | - | none |
 | 2 | Kinematic simulator still uses the **139 mm** track (Option 1) | `sim/stm32shim/phys.h:55` `kTrueBaseMm` | the non-MuJoCo kinematic yaw is wrong | set to 105 mm (or the fitted track) |
 | 3 | BOM buys **PETG**, masses assume **PLA** (1.24 g/cm³ × 0.35 infill) | `export_design3.py:45` | small mass / CoG error | weigh the real robot; use PETG 1.27 |
 | 4 | Camera FOV given three ways (57° / 65° / 66°), vertical FOV unknown | `make_camera.py:38`, `vision_cv.cpp:279,329` | blob distance and gap table off | ruler photo (H5) |

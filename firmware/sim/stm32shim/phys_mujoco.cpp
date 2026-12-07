@@ -81,10 +81,12 @@ void grasp_assist() {
         // between the jaws: the jaws' midpoint vs the piece centre
         // the fingers' collision shapes (their centres are where the fingers are; the jaw BODY origins sit at the
         // robot's origin, the finger meshes are posed in the robot frame)
-        const mjtNum *a = d->geom_xpos + 3 * body_jaw[0], *b = d->geom_xpos + 3 * body_jaw[1], *p = d->xpos + 3 * body_piece[k];
-        const double mx = 0.5 * (a[0] + b[0]), my = 0.5 * (a[1] + b[1]);
-        const double gap = std::hypot(a[0] - b[0], a[1] - b[1]);
-        if (std::hypot(p[0] - mx, p[1] - my) > 0.025 || gap > 0.075) continue;
+        const mjtNum *p = d->xpos + 3 * body_piece[k];
+        // between the jaws = near the jaw seat (CAD: 60 / 67 mm ahead of the axle), where closing jaws centre it
+        const mjtNum *R0 = d->xmat + 9 * robot_body, *o0 = d->xpos + 3 * robot_body;
+        const double seat0 = seat_d4 ? 0.060 : 0.067;
+        const double mx = o0[0] + R0[0] * (0.008 + seat0), my = o0[1] + R0[3] * (0.008 + seat0);
+        if (std::hypot(p[0] - mx, p[1] - my) > 0.035 || p[2] > 0.06) continue;
         // closing jaws centre the piece between the pads: weld it at the jaw seat (CAD: piece centre 60 mm ahead of the
         // axle on Design 4, 67 mm on Design 3, arm -48 deg), at the height it has now. (The jaw parts' convex hulls
         // include their linkage and pushed the piece ~40 mm ahead during the approach: not what the real fingers do.)

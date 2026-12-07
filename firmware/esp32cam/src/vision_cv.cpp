@@ -326,17 +326,17 @@ Result run_classical_cv(const uint8_t *buf, int w, int h,
     strncpy(res.floor_color, fcol, sizeof(res.floor_color) - 1);
 
     // 20-Ray Perspective + OV3660 Barrel-Curvature (k1=-0.15) Free-Space Gap & Best-Angle Finder
-    // Calibrated for Option 2 Mars Rover Mast (H = 147 mm, tilt = 34 deg, 66 deg HFOV).
-    // Scans each column bottom-up to the first dark obstacle and finds the best corridor >= 18 cm wide!
+    // Calibrated for Design 3/4 Mars Rover Mast (H = 158.5 mm, tilt = 34 deg, 66 deg HFOV / 51.9 deg VFOV).
+    // Scans each column bottom-up to the first dark obstacle and finds the best corridor >= 14 cm wide!
     static constexpr uint8_t kRowDistCm[kGridH] = {
-        90, 75, 54, 43, 35, 29, 25, 22, 19, 17, 15, 13, 11, 10, 8
+        95, 71, 56, 46, 38, 32, 27, 23, 20, 18, 16, 14, 12, 11, 10
     };
     static constexpr int8_t kColAngDeg[kGridW] = {
         35, 31, 28, 24, 20, 17, 13, 9, 6, 2, -2, -6, -9, -13, -17, -20, -24, -28, -31, -35
     };
     uint8_t ray_cm[kGridW];
     for (int gx = 0; gx < kGridW; ++gx) {
-        uint8_t clear_cm = 90U;
+        uint8_t clear_cm = 95U;
         for (int gy = kGridH - 1; gy >= 0; --gy) {
             if (dark_grid[gy][gx]) {
                 clear_cm = (gy < kGridH - 1) ? kRowDistCm[gy + 1] : 6U;
@@ -350,13 +350,13 @@ Result run_classical_cv(const uint8_t *buf, int w, int h,
     int16_t best_deg   = 0;
     int16_t best_cm    = 0;
     for (int gx0 = 0; gx0 < kGridW; ++gx0) {
-        uint8_t d_min = 90U;
+        uint8_t d_min = 95U;
         for (int gx1 = gx0; gx1 < kGridW; ++gx1) {
             if (ray_cm[gx1] < d_min) d_min = ray_cm[gx1];
             const int d_ang = static_cast<int>(kColAngDeg[gx0]) - static_cast<int>(kColAngDeg[gx1]) + 4;
             // Real chord width (cm) at bottleneck distance d_min (rad = deg * 174 / 10000)
             const int width_cm = (static_cast<int>(d_min) * d_ang * 174) / 10000;
-            if (width_cm >= 18 && d_min >= 12U) { // >= 18 cm fits 15.3 cm Mars Rover cleanly!
+            if (width_cm >= 14 && d_min >= 12U) { // >= 14 cm fits 10.8 cm Design 4 Pocket (and 12.4 cm D3) cleanly!
                 const int mid_ang = (static_cast<int>(kColAngDeg[gx0]) + static_cast<int>(kColAngDeg[gx1])) / 2;
                 const int abs_ang = (mid_ang < 0) ? -mid_ang : mid_ang;
                 const int32_t score = static_cast<int32_t>(d_min) * 12

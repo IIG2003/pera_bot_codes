@@ -79,7 +79,8 @@ public:
                 if (C.done()) { st = Drive; t_state = t; start_move(C, o, ax, ay, tof); }
                 return;
             case Drive: {
-                if (o.kind == Go || o.kind == Back) on_line(C, o, ax, ay);
+                // on the line for the approach too: a few degrees carried into the pickup put the jaw edge on the piece
+                if (o.kind == Go || o.kind == Back || o.kind == Approach) on_line(C, o, ax, ay);
                 // measure the piece from ~15 cm and correct the rest of the approach once
                 if (o.kind == Approach && !measured_ && tof.ok[sensing::F] && tof.mm[sensing::F] < 170.0f) {
                     measured_ = true;

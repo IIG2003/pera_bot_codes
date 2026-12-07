@@ -50,9 +50,12 @@ inline void kinematic_step(double tps[2], double ticks[2], const DriveCmd &c, do
     }
 }
 
-// Ground truth of the kinematic model: the REAL robot differs from what the firmware assumes (43 mm wheel,
-// 139 mm track) - the real wheel is 43.8 mm, and turns scrub 3 % (tyres slip sideways).
-constexpr double kTrueWheelMm = 43.8, kTrueBaseMm = 139.0, kTurnScrub = 0.97;
+// Ground truth of the kinematic model: matches active PB_DESIGN (Design 4: 89 mm, Design 3: 105 mm) with 3 % turn scrub.
+#if defined(PB_DESIGN) && PB_DESIGN == 4
+constexpr double kTrueWheelMm = 43.8, kTrueBaseMm = 89.0, kTurnScrub = 0.97;
+#else
+constexpr double kTrueWheelMm = 43.8, kTrueBaseMm = 105.0, kTurnScrub = 0.97;
+#endif
 inline void kinematic_pose(double &x, double &y, double &hd, double &yaw_dps, const double tps[2], double dt) {
     const double mm_per_tick = kPi * kTrueWheelMm / kTicksPerRev;
     const double vl = tps[0] * mm_per_tick, vr = tps[1] * mm_per_tick;

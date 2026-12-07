@@ -172,14 +172,19 @@ def button_model():
     return {'chips': box(0, 12, 0, 12, 0, 3.5), 'cap': cyl(6, 6, 3.5, 7.5, 3.5, 24)}, (12, 12)
 
 
-def oled_model():         # 0.96" SSD1306 128x64 I2C module (DM0025), 27 x 27 mm, 4 x M2 holes
+def oled_model(pins_down: bool = True):  # 0.96" SSD1306 128x64 I2C module (DM0025), 27 x 27 mm, 4 x M2 holes
     L, W, t = 27.0, 27.0, 1.2
     holes = union([cyl(x, y, -1, t + 1, 1.1) for x, y in OLED_HOLES])
     out = {'pcb_blue': box(0, L, 0, W, 0, t) - holes}
     out['glass'] = box(0.15, 26.85, 4.0, 22.9, t, t + 1.4)                       # panel, header edge = +y (top)
     out['oled_blue'] = box(2.6, 24.4, 8.0, 16.2, t + 1.4, t + 1.45)              # rows 16-63 (blue)
     out['oled_yellow'] = box(2.6, 24.4, 16.2, 18.9, t + 1.4, t + 1.45)           # rows 0-15 (yellow band, top)
-    b, p = header_pins(13.5 - 1.5 * PITCH, 25.4, 4, 'x', z=t)                    # VCC GND SCL SDA
+    if pins_down:
+        # Real bought OLED: 4-pin I2C header soldered on underside (180 deg, pointing DOWN into canopy!)
+        b, p = header_pins(13.5 - 1.5 * PITCH, 25.4, 4, 'x', z=0.0)
+        b, p = b.mirror([0, 0, 1]), p.mirror([0, 0, 1])
+    else:
+        b, p = header_pins(13.5 - 1.5 * PITCH, 25.4, 4, 'x', z=t)                # VCC GND SCL SDA pointing up
     out['headers'], out['pins'] = b, p
     return out, (L, W)
 
@@ -451,10 +456,13 @@ def carrier_components():
     return out
 
 
-def carrier_model():
-    """Carrier assembly grouped by colour (robot viewer, fit checks), z = 0 at the carrier underside."""
+def carrier_model(include_rgb: bool = True):
+    """Carrier assembly grouped by colour (robot viewer, fit checks), z = 0 at the carrier underside.
+    Pass include_rgb=False when the 5050 RGB LED module is roof-mounted on a 4-wire Dupont lead (Design 4)."""
     by = {}
     for ref, key, m in carrier_components():
+        if not include_rgb and ref == 'JLED' and key != 'headers':
+            continue
         by.setdefault(key, []).append(m)
     return {k: union(v) for k, v in by.items()}
 
