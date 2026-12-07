@@ -105,7 +105,9 @@ def make_backhoe_pedestal():
         cuts.append(cyl_axis([PIV2_X, -CHEEK_Y1 - 1.0, sv_zc + dz], [0, 1, 0], 0.95, CHEEK_Y1 - CHEEK_Y0 + 2.0, 16))
     # 2x M3 top bolt holes for bolting the Mars Rover Camera Mast cleanly onto z = 100.5 mm
     for x_m, y_m in MAST_BOLTS:
-        cuts.append(cyl(x_m, y_m, z_top_ped - 8.0, z_top_ped + 1.0, M3 / 2.0, 20))
+        # Ø2.6 self-tap pilot, 9 mm deep: the M3 x 12 cuts its own thread (a Ø3.4 clearance hole gave it nothing to grip,
+        # and 8 mm deep it bottomed out)
+        cuts.append(cyl(x_m, y_m, z_top_ped - 9.0, z_top_ped + 1.0, 1.3, 20))
     # Deck mounting bolt holes
     for x, y in PED_DECK_HOLES:
         cuts.append(cyl(x, y, z0 - 1.0, z0 + 6.0, M3 / 2.0, 20))
@@ -256,7 +258,7 @@ def make_top_cam_arch():
     # Clean RIGHT SG90 tilt-servo arm
     r_arm = union([
         box(16.5, AX2 + 4.0, -28.0, -24.2, z_yoke, AZ2 - 5.0),
-        cam.make_tower().translate([DX_CAM2, 0.0, DZ_CAM2]) ^ box(16.5, AX2 + 18.0, -32.0, -23.5, z_yoke, AZ2 + 19.0),
+        cam.make_tower().translate([DX_CAM2, 0.0, DZ_CAM2]) ^ box(16.5, AX2 + 18.0, -32.0, -23.45, z_yoke, AZ2 + 19.0),   # -23.45: -23.5 left a 4-face (non-manifold) edge
     ])
 
     cuts = [

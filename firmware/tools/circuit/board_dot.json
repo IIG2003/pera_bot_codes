@@ -323,7 +323,7 @@
    "pin": 23,
    "hole": "E12",
    "mcu": "PA15",
-   "net": null
+   "net": "SERVO4"
   },
   {
    "ref": "J3",
@@ -491,7 +491,7 @@
    "pin": 35,
    "hole": "E18",
    "mcu": "PB3",
-   "net": null
+   "net": "SERVO3"
   },
   {
    "ref": "J3",
@@ -819,8 +819,8 @@
   },
   {
    "ref": "JSV",
-   "name": "Servo signals (planned)",
-   "note": "Signal + GND only; servos need their own 5 V supply.",
+   "name": "Arm servo signals",
+   "note": "GND · (empty) · S1 lift (PB4, TIM3_CH1) · S2 grip (PB5, TIM3_CH2). Signal + GND only; servos take 5 V from the servo buck.",
    "female": false,
    "module": null,
    "pins": [
@@ -838,6 +838,44 @@
      "hole": "D19",
      "label": "S2",
      "net": "SERVO2"
+    }
+   ]
+  },
+  {
+   "ref": "JSVT",
+   "name": "Camera tilt servo signal",
+   "note": "GND · S3 tilt (PB3, TIM2_CH2). Signal + GND only.",
+   "female": false,
+   "module": null,
+   "pins": [
+    {
+     "hole": "A18",
+     "label": "GND",
+     "net": "GND"
+    },
+    {
+     "hole": "D18",
+     "label": "S3",
+     "net": "SERVO3"
+    }
+   ]
+  },
+  {
+   "ref": "JSVP",
+   "name": "Camera pan servo signal",
+   "note": "GND · S4 pan (PA15, TIM2_CH1). Signal + GND only.",
+   "female": false,
+   "module": null,
+   "pins": [
+    {
+     "hole": "A12",
+     "label": "GND",
+     "net": "GND"
+    },
+    {
+     "hole": "D12",
+     "label": "S4",
+     "net": "SERVO4"
     }
    ]
   },
@@ -1452,6 +1490,15 @@
   {
    "kind": "bridge",
    "holes": [
+    "E12",
+    "D12"
+   ],
+   "net": "SERVO4",
+   "why": "J2 pin 23 (PA15)"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
     "E17",
     "D17"
    ],
@@ -1466,6 +1513,15 @@
    ],
    "net": "UART2_TX",
    "why": "J2 pin 34 (PD5), over D17/E17"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "E18",
+    "D18"
+   ],
+   "net": "SERVO3",
+   "why": "J2 pin 35 (PB3)"
   },
   {
    "kind": "bridge",
@@ -1742,6 +1798,6 @@
  "check": {
   "shorts": 0,
   "opens": 0,
-  "nets": 51
+  "nets": 53
  }
 }

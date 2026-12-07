@@ -323,7 +323,7 @@
    "pin": 23,
    "hole": "E12",
    "mcu": "PA15",
-   "net": null
+   "net": "SERVO4"
   },
   {
    "ref": "J3",
@@ -491,7 +491,7 @@
    "pin": 35,
    "hole": "E18",
    "mcu": "PB3",
-   "net": null
+   "net": "SERVO3"
   },
   {
    "ref": "J3",
@@ -1582,6 +1582,6 @@
  "check": {
   "shorts": 0,
   "opens": 0,
-  "nets": 49
+  "nets": 51
  }
 }

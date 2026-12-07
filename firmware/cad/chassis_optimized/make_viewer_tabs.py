@@ -355,7 +355,7 @@ def build_parts():
         ex_f = explode('top cover') if 'top cover' in g else (explode('electronics deck') if g == 'deck to base' else (0, 0, 35))
         filtered.append(part(f'Design 3 screws: {g}', m, STEEL, kind='fastener', ex=ex_f, variant='option3'))
 
-    # --- Design 4: Ultra-Compact "Pocket Rover" (90 mm body / 108 mm tire-to-tire / 161.5 mm stowed, 0.0 mm3 collisions!) ---
+    # --- KATI (Design 4 "Pocket": 90 mm body / 108 mm tire-to-tire / 168.5 mm stowed, 0.0 mm3 collisions; the active build) ---
     filtered.append(part('Design 4 compact base (90 mm body, vertical bay)', opt4.make_compact_base(), PRINTED,
                          kind='printed', ex=explode('base'), variant='option4'))
     filtered.append(part('Design 4 compact electronics deck (90 mm)', opt4.make_compact_deck(), PRINTED,
@@ -449,7 +449,7 @@ def main():
         tof4=[[nm, sx, sy, yaw] for nm, sx, sy, yaw, _ in opt4.TOF4],
         tofZ=ch.TOF_Z,
         linkY=claw.LINK_Y[0], hinge=list(claw.HINGE),
-        thetaD=opt3.THETA3_D, thetaU=opt2.THETA2_U,
+        thetaD=opt4.THETA4_D, thetaU=opt4.THETA4_U,
         fingerOpen=math.degrees(claw.FINGER_OPEN), fingerClosed=math.degrees(claw.FINGER_CLOSED),
         optimus=dict(xMas=og.X_MAS, yMas=og.Y_MAS, lArm=og.L_ARM,
                      aClosed=og.ALPHA_CLOSED, aOpen=og.ALPHA_OPEN),
@@ -487,8 +487,8 @@ def main():
     # build notes fold into a closed "About this build" drawer
     tab_html = """<nav id="pbnav" aria-label="PeraBots pages"></nav>
   <div class="tabs">
-    <button class="tab" data-variant="option3">Design 3: Slim (124mm)</button>
-    <button class="tab active" data-variant="option4">Design 4: Pocket (108mm)</button>
+    <button class="tab active" data-variant="option4">KATI · Design 4 Pocket (108 mm)</button>
+    <button class="tab" data-variant="option3">Design 3: Slim (124 mm, reference)</button>
   </div>
   <div class="sub">Drag to orbit, scroll to zoom, right-drag to pan. Click a part to name it.</div>
   <details id="aboutBox"><summary>About this build</summary>

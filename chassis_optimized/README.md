@@ -1,6 +1,6 @@
 # KATI — Stress-Tested & Topology-Optimized Chassis (`chassis_optimized/`)
 
-> **KATI (Team Data_LABS · UOC PD · 2026).** Primary printable build: **Design 4 "Pocket"** (`option4_*.stl`, `168.5 × 108.0 × 177.5 mm`, `90 mm` body) + the Optimus geared 4-bar gripper (`optimus_gripper/*.stl`), regenerated via `uv run --python 3.12 cad/chassis_optimized/make_option4_compact.py`. Interactive 2-tab 3D viewer (`Design 3: Slim (124mm)` | `Design 4: Pocket (108mm)`): `uv run --python 3.12 cad/chassis_optimized/make_viewer_tabs.py`. Collision check: `uv run chassis/check_collisions.py --fasteners`.
+> **KATI (Team Data_LABS · UOC PD · 2026).** Single production build only: **KATI — Design 4 "Pocket"** (`option4_*.stl`, `168.5 × 108.0 × 177.5 mm`, `90 mm` body) + Optimus geared 4-bar gripper (`optimus_gripper/*.stl`), regenerated via `uv run --python 3.12 cad/chassis_optimized/make_option4_compact.py`. Interactive 3D viewer: `uv run --python 3.12 cad/chassis_optimized/make_viewer_tabs.py`. Collision check: `uv run cad/chassis/check_collisions.py --fasteners`.
 
 ## Optimus Hand: fasteners and travel
 

@@ -157,7 +157,7 @@ const cx = c => MX + c * P, cy = r => MY + r * P;
 // DevEBox headers (KiCad carrier netlist). J2: odd pins column E (outer), even F (inner).
 // J3: odd pins column S (inner), even T (outer). Pin n sits in row (n-1)/2.
 const J2N = {1:'+5V',2:'+5V',3:'MCU3V3',4:'MCU3V3',5:'GND',6:'GND',7:'MOT_AIN2',8:'MOT_AIN1',9:'MOT_BIN2',10:'MOT_BIN1',12:'MOT_STBY',13:'MOT_PWMB',14:'MOT_PWMA',
-  15:'ENC_L_B',16:'ENC_L_A',19:'ENC_R_B',20:'ENC_R_A',33:'UART2_RX',34:'UART2_TX',37:'SERVO2',38:'SERVO1',39:'I2C4_SDA',40:'I2C4_SCL',41:'I2C1_SDA',42:'I2C1_SCL'};
+  15:'ENC_L_B',16:'ENC_L_A',19:'ENC_R_B',20:'ENC_R_A',23:'SERVO4',33:'UART2_RX',34:'UART2_TX',35:'SERVO3',37:'SERVO2',38:'SERVO1',39:'I2C4_SDA',40:'I2C4_SCL',41:'I2C1_SDA',42:'I2C1_SCL'};
 const J2P = ['+5V','+5V','3V3','3V3','GND','GND','PD9','PD8','PD11','PD10','PD13','PD12','PD15','PD14','PC7','PC6','PC9','PC8','PA9','PA8','PA11','PA10','PA15','PA12','PC11','PC10','PD0','PC12','PD2','PD1','PD4','PD3','PD6','PD5','PB3','PD7','PB5','PB4','PB7','PB6','PB9','PB8','PE1','PE0'];
 const J3N = {1:'MCU3V3',2:'MCU3V3',3:'GND',4:'GND',7:'JOY_UP',8:'XSHUT8',9:'JOY_DWN',10:'XSHUT7',11:'JOY_LFT',12:'XSHUT6',13:'JOY_RHT',14:'XSHUT5',15:'JOY_MID',16:'XSHUT4',
   17:'JOY_SET',18:'XSHUT3',19:'JOY_RST',20:'XSHUT2',21:'LED_R',22:'XSHUT1',23:'LED_G',27:'LED_B',24:'QTR_D8',26:'QTR_D7',28:'QTR_D6',30:'QTR_D5',32:'QTR_D4',34:'QTR_D3',36:'QTR_D2',38:'QTR_D1',40:'QTR_IR'};
@@ -176,7 +176,9 @@ const HDRS_DOT = [
   {ref:'JER', name:'Right encoder', side:'L', note:'GND · 3V3 · C1 · C2', pins:[['A10','GND','GND'],['B10','3V3','+3V3'],['C10','C1','ENC_R_A'],['D10','C2','ENC_R_B']]},
   {ref:'JCAM', name:'ESP32-CAM UART', side:'L', note:'C17 → ESP IO14, D17 ← ESP IO13. Pin B17 is 3V3: leave it unconnected at the camera end.',
    pins:[['A17','GND','GND'],['B17','(3V3)',null],['C17','TX','UART2_TX'],['D17','RX','UART2_RX']]},
-  {ref:'JSV', name:'Servo signals (planned)', side:'L', note:'Signal + GND only; servos need their own 5 V supply.', pins:[['A19','GND','GND'],['C19','S1','SERVO1'],['D19','S2','SERVO2']]},
+  {ref:'JSV', name:'Arm servo signals', side:'L', note:'GND · (empty) · S1 lift (PB4, TIM3_CH1) · S2 grip (PB5, TIM3_CH2). Signal + GND only; servos take 5 V from the servo buck.', pins:[['A19','GND','GND'],['C19','S1','SERVO1'],['D19','S2','SERVO2']]},
+  {ref:'JSVT', name:'Camera tilt servo signal', side:'L', note:'GND · S3 tilt (PB3, TIM2_CH2). Signal + GND only.', pins:[['A18','GND','GND'],['D18','S3','SERVO3']]},
+  {ref:'JSVP', name:'Camera pan servo signal', side:'L', note:'GND · S4 pan (PA15, TIM2_CH1). Signal + GND only.', pins:[['A12','GND','GND'],['D12','S4','SERVO4']]},
   {ref:'JI2C', name:'Aux I2C: MPU-6050 + OLED', side:'L', note:'GND · 3V3 · SCL · SDA. Y-cable or daisy-chain to both modules.',
    pins:[['A20','GND','GND'],['B20','3V3','+3V3'],['C20','SCL','I2C4_SCL'],['D20','SDA','I2C4_SDA']]},
   {ref:'JTOF', name:'ToF I2C bus (8× VL53L0X)', side:'L', note:'GND · 3V3 · SCL · SDA to the ToF distribution cable.',

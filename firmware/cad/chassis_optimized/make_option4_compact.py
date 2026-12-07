@@ -6,13 +6,16 @@
 #     "numpy",
 # ]
 # ///
-"""Design 4: Ultra-Compact "Pocket Rover" (88 mm body / 108 mm tire-to-tire / ~154 mm stowed!).
+"""Design 4: Ultra-Compact "Pocket Rover" (108 mm tire-to-tire, base print 111 x 96 mm, ~154 mm stowed).
+
+Figures checked 8 Dec against the exported STLs and stm32h7/app/control/robot_geometry.hpp (PB_DESIGN 4):
+track 89 mm, turning circle ~190 mm (spin radius 94.9 mm), jaw seat 60 mm ahead of the axle.
 
 Complete, self-contained mechanical build for Design 4 — 0 collisions (0.0 mm3), 100% uncut real boards:
   1. Width : 108.0 mm tire-to-tire (-16 mm vs Design 3, -45 mm vs Design 2!), body = 88.0 mm (under 9 cm!).
              Coaxial N20+encoder motors pulled to 2.4 mm magnet-to-magnet clearance; 66 mm QTR-8RC fits between tires!
   2. Length: ~154 mm stowed (-31 mm vs Design 3!) — electronics rotated vertically + arm pedestal moved over the axle!
-             Wheel axle (x = +8 mm) sits dead-center; turning diameter ~167 mm stowed / ~180 mm lowered (huge margin in 238 mm cell!).
+             Wheel axle (x = +8 mm) near the middle; turning circle ~190 mm (robot_geometry.hpp), 48 mm margin in a 238 mm cell.
   3. Height: 177.5 mm (UNCHANGED vs Design 3, <= 200 mm competition cube PASS!).
   4. 100% REAL UNCUT Tronic.lk boards (zero placeholder boxes, zero PCB sawing!):
        - Vertical on-edge 70 x 90 mm dot-board + DevEBox STM32H743 + 2x AMS1117 + RGB 5050 SMD at rear (only 31 mm of length!)
@@ -44,7 +47,6 @@ import make_chassis as ch
 import make_claw as claw
 import make_optimus_gripper as og
 import make_option2_cam as opt2
-import make_option3_slim as opt3
 from fasteners import Kit, nut, screw, standoff
 from make_chassis import (
     AXLE_X, AXLE_Z, CRADLE_BOSS_H, CRADLE_BOSS_R, CRADLE_CB_D, CRADLE_Y,
@@ -128,8 +130,8 @@ BMS4_POS     = (-16.0, -24.0, 36.5)
 # 5. Flat TB6612FNG tucked right over N20 motors (shortest motor leads!):
 #    x = -5.5..+14.8, y = -10.15..+10.15, z = 44.5..54.6
 TB4_POS      = (-5.5, -10.15, 44.5)
-# 6. Level MPU-9250/6500 (or MPU-6050) IMU on internal 45-deg gusseted canopy shelf (100% enclosed, dead-center Y=0!):
-#    x = -25.0..-9.0, y = -10.5..+10.5, z = 103.0..113.1 (fits both 25.5x15.4 MPU-9250 & 21x16 MPU-6050!)
+# 6. Level MPU-6050 (GY-521) IMU on internal 45-deg gusseted canopy shelf (GY-9250 spare fits the same bay):
+#    x = -25.0..-9.0, y = -10.5..+10.5, z = 103.0..113.1 (fits the 21x16 GY-521 and the 25.5x15.4 GY-9250 spare)
 MPU4_POS     = (-25.0, 10.5, 103.0)
 # 7. Roof cockpit OLED (rear center) + 5050 RGB LED (rear left beside OLED!) + rotated 90-deg Joystick (front):
 OLED4_X0, OLED4_Y0 = -69.5, -13.5          # x = -69.5..-42.5, y = -13.5..+13.5, z = 121.8..131.5
@@ -278,8 +280,29 @@ def make_compact_boom(servo: bool = False):
         opt2.LINK_L2 = old_l
 
 
+def _diamond_cuts(axis, plane, u0, u1, z0, z1, d_half=3.2, step=9.2):
+    holes = []
+    j, z = 0, z0 + d_half
+    while z <= z1 - d_half:
+        u = u0 + d_half + (step / 2.0 if j % 2 else 0.0)
+        while u <= u1 - d_half:
+            pts = []
+            for du, dz in ((d_half, 0.0), (-d_half, 0.0), (0.0, d_half), (0.0, -d_half)):
+                for n in (plane - 4.0, plane + 4.0):
+                    pts.append((n, u + du, z + dz) if axis == 'x' else (u + du, n, z + dz))
+            holes.append(hull(pts))
+            u += step
+        z += step / 2.0
+        j += 1
+    return union(holes) if holes else None
+
+
+@functools.lru_cache(maxsize=None)
 def make_compact_jaw(side: int = 1):
-    return opt3.make_slim_jaw(side)
+    """Compact inward-tucked KATI parallel jaw (-8.3 mm shorter front tip, 34 mm serrated V-notch cradle)."""
+    raw = og.make_jaw(side)
+    trim = box(-20.0, 18.5, -40.0, 40.0, -30.0, 60.0)
+    return raw ^ trim
 
 
 def compact_pedestal():
@@ -287,8 +310,8 @@ def compact_pedestal():
     ped = opt2.make_backhoe_pedestal().translate([DX4_FRONT, 0.0, 0.0])
     # Left full flange (+Y, no servo) + two right ears (-Y) straddling the MG90S lift servo (x=7.4..19.6)!
     left_flange  = box(2.5, 21.5,  11.0,  20.5, DECK4_Z1, DECK4_Z1 + 4.5)
-    rr_ear       = box(0.4,  7.2, -20.5, -11.0, DECK4_Z1, DECK4_Z1 + 4.5)
-    fr_ear       = box(19.8, 26.0, -20.5, -11.0, DECK4_Z1, DECK4_Z1 + 4.5)
+    rr_ear       = box(0.4,  7.0, -20.5, -11.0, DECK4_Z1, DECK4_Z1 + 4.5)
+    fr_ear       = box(20.0, 26.0, -20.5, -11.0, DECK4_Z1, DECK4_Z1 + 4.5)
     holes = union([cyl(x, y, DECK4_Z1 - 1.0, DECK4_Z1 + 6.0, M3 / 2.0, 20) for x, y in PED4_DECK_HOLES])
     return union([ped, left_flange, rr_ear, fr_ear]) - holes
 
@@ -350,7 +373,6 @@ def make_compact_base():
     ])
 
     posts = union([cyl(x, y, DECK_Z0, WALL_TOP, 3.8, 24) for x, y in DECK4_CORNER_HOLES])
-    cradle_bosses = union([cyl(x, y, DECK_Z0 - CRADLE_BOSS_H, DECK_Z0 + 0.1, CRADLE_BOSS_R, 24) for x, y in CRADLE4_HOLES])
     # Floor-level front nose mounting ears for MD0167 line-sensor standoffs (100% clear of front wall, open top screw access!)
     line_ears = union([
         box(BX4_F - 2.5, LINE4_HX + 4.0,
@@ -367,19 +389,19 @@ def make_compact_base():
         box(CARRIER4_X0 - 3.0, CARRIER4_X0 + 1.5,  35.3,  39.0, DECK_Z1, WALL_TOP),
         box(CARRIER4_X0 - 2.0, CARRIER4_X0 + 0.2, -35.0,  35.0, DECK_Z1, CARRIER4_Z0 - 0.1),
     ])
-    # 2. Sideways battery divider & positive retention lip (x = -38.0..-18.0, y = +-38.5)
+    # 2. Sideways battery divider & positive retention lip (x = -38.0..-18.0, 0.35 mm/side print clearance!)
     bat_guides = union([
-        box(-39.4, -38.2, -34.0, 34.0, DECK_Z1, DECK_Z1 + 12.0),   # thin insulating wall behind battery
-        box(-17.8, -16.8, -28.0, 28.0, DECK_Z1, DECK_Z1 + 5.0),    # front retention lip
+        box(-39.6, -38.35, -34.0, 34.0, DECK_Z1, DECK_Z1 + 12.0),  # thin insulating wall behind battery
+        box(-17.65, -16.6, -28.0, 28.0, DECK_Z1, DECK_Z1 + 5.0),   # front retention lip
     ])
-    # 3. Vertical 2S BMS slide-in U-channel card-guide towers at y = +-24.0 (zero floating BMS, notched for B+/B-/BM/P-/P+ leads!)
+    # 3. Vertical 2S BMS slide-in U-channel card-guide towers at y = +-24.0 (2.15 mm slot for 1.6 mm PCB = easy slide fit!)
     bms_x0, bms_y0, bms_z0 = BMS4_POS
     bms_guides = union([
         (box(bms_x0 - 1.5, bms_x0 + 3.2, -26.5, -22.8, DECK_Z1, bms_z0 + 20.0)
-         - box(bms_x0 - 0.2, bms_x0 + 1.85, -24.25, -22.0, bms_z0 - 0.1, bms_z0 + 21.0)
+         - box(bms_x0 - 0.25, bms_x0 + 1.90, -24.3, -22.0, bms_z0 - 0.1, bms_z0 + 21.0)
          - box(bms_x0 + 1.6, bms_x0 + 4.5, -27.0, -22.0, bms_z0 - 1.0, bms_z0 + 21.0)),
         (box(bms_x0 - 1.5, bms_x0 + 3.2,  22.8,  26.5, DECK_Z1, bms_z0 + 20.0)
-         - box(bms_x0 - 0.2, bms_x0 + 1.85,  22.0,  24.25, bms_z0 - 0.1, bms_z0 + 21.0)
+         - box(bms_x0 - 0.25, bms_x0 + 1.90,  22.0,  24.3, bms_z0 - 0.1, bms_z0 + 21.0)
          - box(bms_x0 + 1.6, bms_x0 + 4.5,  22.0,  27.0, bms_z0 - 1.0, bms_z0 + 21.0)),
     ])
     # 4. TB6612FNG raised shelf over N20 encoders (front legs at x=15.0..17.0 -> 100% clear of encoder cable slots x=1.5..14.5!)
@@ -392,7 +414,9 @@ def make_compact_base():
     ])
     bay_mounts = union([car_guides, bat_guides, bms_guides, tb_shelf])
 
-    solid = [(floor_plate + walls - wells), well_walls, posts, cradle_bosses, line_ears, bay_mounts]
+    # no cradle bosses: they stuck 2.5 mm below the floor and left the base no flat face to print on; the cradles
+    # have a flat top instead (compact_cradle)
+    solid = [(floor_plate + walls - wells), well_walls, posts, line_ears, bay_mounts]
     cuts = []
     for _, sx, sy, yaw, kind in TOF4:
         pad, cut = _tof_pad4(sx, sy, yaw, kind)
@@ -413,12 +437,15 @@ def make_compact_base():
         box(AXLE_X - 6.5, AXLE_X + 6.5,   2.0,  12.0, DECK_Z0 - 1.0, DECK_Z1 + 1.0),
         box(AXLE_X - 6.5, AXLE_X + 6.5, -12.0,  -2.0, DECK_Z0 - 1.0, DECK_Z1 + 1.0),
     ]))
-    cuts.append(union([cyl(x, y, DECK_Z0 - 1.0, WALL_TOP + 2.0, M3 / 2.0, 20) for x, y in DECK4_CORNER_HOLES]))
+    # Ø2.6 self-tap pilot in the deck posts: the M3 x 10 from the deck cuts its own thread (a Ø3.4 clearance hole
+    # with no nut gave it nothing to grip)
+    cuts.append(union([cyl(x, y, DECK_Z0 - 1.0, WALL_TOP + 2.0, 1.3, 20) for x, y in DECK4_CORNER_HOLES]))
     for x, y in CRADLE4_HOLES:
         cuts.append(cyl(x, y, DECK_Z0 - CRADLE_BOSS_H - 1.0, DECK_Z1 + 1.0, M3 / 2.0, 20))
         cuts.append(cyl(x, y, DECK_Z1 - CRADLE_CB_D, DECK_Z1 + 1.0, 3.0, 20))
     for x, y in CASTER4_HOLES:
         cuts.append(cyl(x, y, DECK_Z0 - 1.0, DECK_Z1 + 1.0, M3 / 2.0, 20))
+    cuts.append(cyl(CASTER4_X, 0.0, DECK_Z0 - 1.0, DECK_Z1 + 1.0, 2.9, 24))   # Ø5.8 for the caster's M5 stud end
     for s in (1, -1):
         cuts.append(cyl(LINE4_HX, s * LINE_HOLE_Y, DECK_Z0 - 1.0, DECK_Z1 + 1.0, M3 / 2.0, 20))
     # Shallow 1.4 mm nut-clearance pocket on inside of front wall for front-right pedestal M3 nut (x=22.6, y=-16.5)
@@ -451,11 +478,11 @@ def make_compact_deck():
         box(BX4_R + 3.2, -16.5, -BODY4_Y + 3.2, BODY4_Y - 3.2, DECK4_Z0 - 1.0, DECK4_Z1 + 1.0)
         - union([cyl(x, y, DECK4_Z0 - 2.0, DECK4_Z1 + 2.0, 4.4, 24) for x, y in DECK4_CORNER_HOLES[:2]])
     )
-    # 4 upright M3 side-mounting tabs rising from deck (|y| = 39.6..42.85, clears 2 mm canopy wall at 43.0..45.0!)
+    # 4 upright M3 side-mounting tabs rising from deck (|y| = 39.4..42.65 -> 0.35 mm easy slide clearance inside 43.0 canopy wall!)
     side_tabs = union([
         box(sx - 4.0, sx + 4.0,
-            (BODY4_Y - 5.4 if s > 0 else -(BODY4_Y - 2.15)),
-            (BODY4_Y - 2.15 if s > 0 else -(BODY4_Y - 5.4)),
+            (BODY4_Y - 5.6 if s > 0 else -(BODY4_Y - 2.35)),
+            (BODY4_Y - 2.35 if s > 0 else -(BODY4_Y - 5.6)),
             DECK4_Z0, CANOPY4_SIDE_Z + 4.0)
         for sx in CANOPY4_SIDE_X for s in (1, -1)
     ])
@@ -470,7 +497,7 @@ def make_compact_deck():
     # Counterbore the 2 exposed front deck screws (1.5 mm deep -> leaves strong 1.5 mm flange & keeps deck bottom 100% flat!)
     front_cbs = union([cyl(x, y, DECK4_Z1 - 1.5, DECK4_Z1 + 0.5, 3.1, 24) for x, y in DECK4_CORNER_HOLES[2:]])
     side_holes = union([
-        cyl_axis([sx, s * (BODY4_Y - 6.0), CANOPY4_SIDE_Z], [0, s, 0], 1.4, 8.0, 18)   # Ø2.8 mm M3 self-tap pilot
+        cyl_axis([sx, s * (BODY4_Y - 6.0), CANOPY4_SIDE_Z], [0, s, 0], 1.25, 8.0, 18)   # Ø2.5 mm M3 self-tap pilot
         for sx in CANOPY4_SIDE_X for s in (1, -1)
     ])
     return (plate - rear_bay + side_tabs) - union([boom_bay, servo_tab_notch, holes, front_cbs, side_holes])
@@ -507,7 +534,7 @@ def make_compact_canopy():
     # Joystick rotated +90 deg CCW: (u, v) -> (JOY4_X0 + 26.0 - v, JOY4_Y0 + u)
     joy_holes = [(JOY4_X0 + 26.0 - hy, JOY4_Y0 + hx) for hx, hy in lay.JOY_HOLES]
     ui_bosses = (
-        [cyl(x, y, UI4_OLED_Z0 + 1.25, COVER4_Z1 - t + 0.1, 3.0, 20) for x, y in oled_holes]
+        [cyl(x, y, UI4_OLED_Z0 + 1.25, COVER4_Z1 - t + 0.1, 3.25, 22) for x, y in oled_holes]
         + [cyl(x, y, UI4_RGB_Z0 + 1.65, COVER4_Z1 - t + 0.1, 4.0, 22) for x, y in RGB4_HOLES]
         # Stepped joystick bosses: wide R=4.2 counterbore collar above switch bodies (z>=129.6) + R=2.95 post to PCB
         + [cyl(x, y, UI4_JOY_Z0 + 5.3,  COVER4_Z1 - t + 0.1, 4.2, 24) for x, y in joy_holes]
@@ -566,17 +593,22 @@ def make_compact_canopy():
         cuts.append(dl_cut)
     # Side & rear diamond cooling/LED mesh
     for sy in (-BODY4_Y, BODY4_Y):
-        dv = opt3._diamond_cuts('y', sy, x0 + 8.0, x1 - 8.0, DECK4_Z1 + 12.0, COVER4_Z1 - 12.0, d_half=3.0, step=8.8)
+        dv = _diamond_cuts('y', sy, x0 + 8.0, x1 - 8.0, DECK4_Z1 + 12.0, COVER4_Z1 - 12.0, d_half=3.0, step=8.8)
         if dv is not None:
             cuts.append(dv)
-    dv_r = opt3._diamond_cuts('x', x0, -33.0, 33.0, DECK4_Z1 + 10.0, COVER4_Z1 - 10.0, d_half=3.0, step=8.6)
+    dv_r = _diamond_cuts('x', x0, -33.0, 33.0, DECK4_Z1 + 10.0, COVER4_Z1 - 10.0, d_half=3.0, step=8.6)
     if dv_r is not None:
         cuts.append(dv_r)
     return union([shell, xl_bridge, imu_shelf, car_top_guides] + ui_bosses) - union(cuts)
 
 
 def make_compact_caster():
-    return ch.make_caster().translate([CASTER4_X - ch.CASTER_X, 0.0, 0.0])
+    c = ch.make_caster().translate([CASTER4_X - ch.CASTER_X, 0.0, 0.0])
+    # open the captive M5 nut pocket up to the spacer's top face: drop the nut in from above before mounting (it was
+    # sealed inside the print - only possible with a print pause)
+    r_hex = 8.2 / 2.0 / math.cos(math.pi / 6.0)
+    slot = cyl(CASTER4_X, 0.0, ch.RB0265_BODY_H + 3.0, DECK_Z0 + 1.0, r_hex, 6)
+    return c - slot
 
 
 def compact_caster_meshes():
@@ -592,7 +624,17 @@ def compact_wheels(side: int):
 
 
 def compact_cradle(side: int):
-    c = ch.make_cradle()
+    # ch.make_cradle() without the pockets for the (removed) base bosses: a flat top against the flat floor, and
+    # 0.25 mm per side around the N20 (was 0.15: too tight for a printed channel)
+    y0, y1 = CRADLE_Y
+    yh = (y0 + y1) / 2
+    zb = AXLE_Z - ch.MOTOR_H / 2 - 2.8
+    body = box(AXLE_X - 16, AXLE_X + 16, y0, y1, zb, DECK_Z0)
+    nuts = [ch.nut_trap(AXLE_X + sx, yh, zb - 0.01, 2.7) for sx in (-11.2, 11.2)]
+    channel = box(AXLE_X - ch.MOTOR_W / 2 - 0.25, AXLE_X + ch.MOTOR_W / 2 + 0.25, y0 - 1, y1 + 1,
+                  AXLE_Z - ch.MOTOR_H / 2 - 0.25, DECK_Z0 + 1)
+    holes = [cyl(AXLE_X + sx, yh, zb - 1, DECK_Z0 + 1, M3 / 2) for sx in (-11.2, 11.2)]
+    c = body - union([channel] + holes + nuts)
     if side < 0:
         c = c.mirror([0, 1, 0])
     return c.translate([0.0, -side * MOTOR4_DY, 0.0])
@@ -659,7 +701,7 @@ def option4_fasteners():
         kit.add('deck to base', 'M3 x 10 mm screw', screw((x, y, z_head), (0, 0, -1), 'M3', 10))
     zb_cr = AXLE_Z - MOTOR_H / 2.0 - 2.8
     for x, y in CRADLE4_HOLES:
-        kit.add('motor cradles', 'M3 x 12 mm screw', screw((x, y, DECK_Z1 - CRADLE_CB_D), (0, 0, -1), 'M3', 12))
+        kit.add('motor cradles', 'M3 x 16 mm screw', screw((x, y, DECK_Z1 - CRADLE_CB_D), (0, 0, -1), 'M3', 16))   # x12 caught only 1.4 mm of the nut
         kit.add('motor cradles', 'M3 nut', nut((x, y, zb_cr), (0, 0, 1), 'M3'))
     for x, y in CASTER4_HOLES:
         kit.add('caster', 'M3 x 10 mm screw', screw((x, y, DECK_Z1), (0, 0, -1), 'M3', 10))
@@ -691,11 +733,14 @@ def option4_fasteners():
         kit.add('XL4015 buck', 'M3 nut', nut((xl_x0 - 2.6, xl_y0 + hx, xl_z0 + hz), (-1, 0, 0), 'M3'))
     for hx, hy in lay.OLED_HOLES:
         kit.add('OLED cockpit', 'M2 x 6 mm screw', screw((OLED4_X0 + hx, OLED4_Y0 + hy, COVER4_Z1 - 1.7), (0, 0, -1), 'M2', 6))
+        kit.add('OLED cockpit', 'M2 nut', nut((OLED4_X0 + hx, OLED4_Y0 + hy, UI4_OLED_Z0), (0, 0, -1), 'M2'))
     for rx, ry in RGB4_HOLES:
         kit.add('RGB LED cockpit', 'M3 x 6 mm screw', screw((rx, ry, COVER4_Z1 - 2.6), (0, 0, -1), 'M3', 6))
         kit.add('RGB LED cockpit', 'M3 nut', nut((rx, ry, UI4_RGB_Z0), (0, 0, -1), 'M3'))
     for hx, hy in lay.JOY_HOLES:
-        kit.add('joystick cockpit', 'M3 x 8 mm screw', screw((JOY4_X0 + 26.0 - hy, JOY4_Y0 + hx, COVER4_Z1 - 2.6), (0, 0, -1), 'M3', 8))
+        # M3 x 10 + nut (an M3 x 8 stuck out only 1.4 mm below the board: no room for a nut)
+        kit.add('joystick cockpit', 'M3 x 10 mm screw', screw((JOY4_X0 + 26.0 - hy, JOY4_Y0 + hx, COVER4_Z1 - 2.6), (0, 0, -1), 'M3', 10))
+        kit.add('joystick cockpit', 'M3 nut', nut((JOY4_X0 + 26.0 - hy, JOY4_Y0 + hx, UI4_JOY_Z0), (0, 0, -1), 'M3'))
     return kit
 
 
@@ -710,16 +755,21 @@ def audit_and_export(export_stls: bool = True):
     jaw_l  = make_compact_jaw(1)
     jaw_r  = make_compact_jaw(-1)
 
+    cradle_l = compact_cradle(1)
+    cradle_r = compact_cradle(-1)
+
     stls = [
-        ('option4_base_compact',     base,   to_bed(base, 'bottom')),
-        ('option4_deck_compact',     deck,   to_bed(deck, 'bottom')),
-        ('option4_canopy_compact',   canopy, to_bed(canopy, 'top')),
-        ('option4_caster_compact',   caster, to_bed(caster, 'bottom')),
-        ('option4_pedestal_compact', compact_pedestal(), to_bed(compact_pedestal(), 'bottom')),
-        ('option4_boom_lower_servo', boom_s, to_bed(boom_s, 'bottom')),
-        ('option4_boom_link',        boom_l, to_bed(boom_l, 'bottom')),
-        ('option4_jaw_left',         jaw_l,  to_bed(jaw_l,  'bottom')),
-        ('option4_jaw_right',        jaw_r,  to_bed(jaw_r,  'bottom')),
+        ('option4_base_compact',     base,     to_bed(base, False)),                      # flat floor down
+        ('option4_deck_compact',     deck,     to_bed(deck, False)),                      # flat plate down
+        ('option4_canopy_compact',   canopy,   to_bed(canopy, True)),                     # roof down
+        ('option4_caster_compact',   caster,   to_bed(caster, True)),                     # wide flange down
+        ('option4_pedestal_compact', compact_pedestal(), to_bed(compact_pedestal(), False)),  # foot ears down
+        ('option4_cradle_left',      cradle_l, to_bed(cradle_l, False)),                  # flat bottom down
+        ('option4_cradle_right',     cradle_r, to_bed(cradle_r, False)),                  # flat bottom down
+        ('option4_boom_lower_servo', boom_s,   to_bed(boom_s.rotate([-90, 0, 0]), False)),# flat side down, horn pocket UP
+        ('option4_boom_link',        boom_l,   to_bed(boom_l.rotate([-90, 0, 0]), False)),# flat side down
+        ('option4_jaw_left',         jaw_l,    to_bed(jaw_l, False)),                     # flat bottom down
+        ('option4_jaw_right',        jaw_r,    to_bed(jaw_r, False)),                     # flat bottom down
     ]
     for name, raw, bed in stls:
         g = raw.volume() * 0.00124 * 0.35

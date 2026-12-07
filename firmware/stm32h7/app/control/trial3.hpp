@@ -197,10 +197,28 @@ private:
 
     // on a line: steer onto it (QTR offset) and snap to crossing lines at junctions
     void on_line(motion::Controller &C, const Op &o, float ax, float ay) {
-        if (!o.line || !C.line_seen()) return;
+        if (!o.line || !C.line_seen()) { e0_valid_ = false; return; }
         const bool fwd = o.kind != Back;
         const bool crossing = C.junction();
         float e = C.line_now_mm();                             // + = line left of the sensor centre
+        // HEADING from the line: angled to it, the line drifts sideways under the sensor as the robot drives:
+        // d(offset) / d(distance) = sin(angle). The maze can hand over a heading 10 deg off (the robot then drove
+        // diagonally into Section 3's wall); the line is the truth here.
+        if (fwd && !crossing && std::fabs(e) < 20.0f) {
+            const float s = C.distance_mm();
+            if (!e0_valid_) { e0_ = e; s0_ = s; e0_valid_ = true; }
+            else if (s - s0_ > 40.0f) {
+                const float phi = std::atan2(e - e0_, s - s0_);   // + : the robot points right of the line
+                if (std::fabs(phi) < 0.35f) {
+                    // the robot's real heading is the line's axis minus phi; pull the belief halfway there
+                    float dh = leg_h_ - phi - h;
+                    while (dh > 3.14159265f) dh -= 6.2831853f;
+                    while (dh < -3.14159265f) dh += 6.2831853f;
+                    h += 0.5f * dh;
+                }
+                e0_ = e; s0_ = s;
+            }
+        } else e0_valid_ = false;
         if (fwd && !crossing) {                                // over a crossing the line sensor sees both lines
             const float es = e > 15.0f ? 15.0f : (e < -15.0f ? -15.0f : e);
             // steer toward the line and keep the leg's axis (the crossing lines must not turn the robot)
@@ -267,6 +285,8 @@ private:
     bool blue_ = true, measured_ = false;
     uint8_t target_ = 7;
     float x = 0, y = 0, h = 0, h_ref = 0, d_ref = 0, t = 0, t_state = 0, leg_h_ = 0, last_snap_ = -1.0f;
+    float e0_ = 0, s0_ = 0;          // line offset / distance at the last heading-from-line sample
+    bool e0_valid_ = false;
 };
 
 }  // namespace trial3
