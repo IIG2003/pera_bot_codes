@@ -102,11 +102,31 @@ How: photo set (tiles, pieces at 10–60 cm, line, junctions, corridors, ruler) 
 
 | Channel | Part | Degrees | Pulse µs | Slew °/s | Status | Measured |
 |---|---|---|---|---|---|---|
-| Lift | MG90S (RB0057) | −48 … 62 | 550 … 2350 | 180 | G | |
-| Grip (12T → 20T) | MG90S | 10 … 60 (jaws 21.6 … 57.6 mm) | 900 … 2100 | 240 | G / C | |
-| Tilt | SG90 (RB0007) | 0 … 75 | 700 … 2100 | 260 | G | |
+| Lift | MG90S (RB0057) | −48 … 62 | 919 … 2081 | 180 | D / G | |
+| Grip (12T → 20T) | MG90S | 10 … 60 (jaws 21.6 … 57.6 mm) | 1060 … 1940 | 240 | D / G / C | |
+| Tilt | SG90 (RB0007) | 0 … 75 | 1104 … 1896 | 260 | G | |
 | Pan | SG90 | −90 … 90 | 550 … 2450 | 360 | G | |
-Defined in `servo.cppm:42-57` (`kDefaultCal`, boot 62 / 10 / 34 / 0); the simulator copies them (`phys_mujoco.cpp:63`) and its joints move almost instantly (stiff springs).
+Defined in `servo.cppm` (`kDefaultCal`, boot 62 / 10 / 34 / 0); the simulator copies them (`phys_mujoco.cpp` `kServoCal`).
+Every channel uses 10.56 µs per servo degree, centred on 1500 µs at the middle of its range. **Fit each horn while
+the servo holds 1500 µs** with the joint at mid-range: lift +7°, jaws 35°, tilt 37.5°, pan 0°. (Until 8 Dec lift, grip
+and tilt used 14–19 µs/°, which would over-swing a real servo; the lift alone would have gone ~170° instead of 110°.)
+
+**MG90S, Tronic RB0057 "Servo Motor Metal Wheel MG90 Full Set"** (Tronic page + components101 MG90S datasheet):
+
+| Spec | Tronic | Datasheet | CAD (`make_claw.py`) | Fit |
+|---|---|---|---|---|
+| Body L × W | 21.5 × 11.8 mm | 22.5 × 12 mm | 22.8 × 12.2 (pocket +0.5) | fits, ≥ 0.3 mm slack |
+| Body height | 22.7 mm | — | `SV_H` 22.7 | matches |
+| Over the tabs | — | 32.5 mm | holes 27.8 apart | matches the usual 27.5–28 |
+| Height with horn | — | 35.5 mm | — | — |
+| Speed | 0.1 s/60° at 4.8 V | 0.1 s/60° (4.8 V), 0.08 (6 V) | slew 180 / 240 °/s | no-load 600 °/s; ours is slower on purpose (load, current spikes) |
+| Torque | 2.2 kgf·cm | 1.8 (4.8 V), 2.2 (6 V) kgf·cm | — | lift needs ~0.4 kgf·cm (65 g at 60 mm): 4× margin |
+| Pulse | — | 1–2 ms = ±90° (min.) | 10.56 µs/° | bench check |
+| Wires | orange signal, red +, brown − | same | — | — |
+
+The pedestal is printable as is: the servo height and footprint match the CAD, so the caliper check is no longer
+needed. The tab-to-spline height is the one value no doc gives exactly; check that the horn seats fully on the
+spline when you assemble.
 How: protractor sweep per servo, timing of a 90° move, settle; safe stand (arm −48, jaws 60) floor clearance ≥ 10 mm; grab cube and cylinder.
 
 ## Body and power

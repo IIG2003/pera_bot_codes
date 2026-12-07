@@ -60,7 +60,7 @@ double yaw_of(const mjtNum *q);
 
 // ---- the arm, jaws and camera mast follow the servo pulses (joints are stiff springs: their targets move)
 // pulse -> angle: the firmware's servo calibration (drivers/servo.cppm kDefaultCal: deg_min, deg_max, us_min, us_max)
-constexpr double kServoCal[4][4] = {{-48, 62, 550, 2350}, {10, 60, 900, 2100}, {0, 75, 700, 2100}, {-90, 90, 550, 2450}};
+constexpr double kServoCal[4][4] = {{-48, 62, 919, 2081}, {10, 60, 1060, 1940}, {0, 75, 1104, 1896}, {-90, 90, 550, 2450}};   // = servo.cppm kDefaultCal
 double servo_deg_[4] = {62, 10, 34, 0};            // boot pose (the exported model's pose)
 int jnt_arm[9] = {-1, -1, -1, -1, -1, -1, -1, -1, -1};   // arm_lift, arm_lift2, hand_x, hand_z, jaw_l_x/y, jaw_r_x/y, -
 int jnt_pan = -1, jnt_tilt = -1;

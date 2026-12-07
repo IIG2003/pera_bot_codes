@@ -38,23 +38,28 @@ struct Cal {
     bool     invert;
 };
 
-// Default mechanical calibration for Design 3: Ultra-Slim 124 mm Mars Rover (fine-tune on bench once assembled)
+// Default calibration for KATI (Design 4). Fine-tune on the bench once assembled (plans/parts_and_parameters.md).
+// Slope: 10.56 us per servo degree for every channel (MG90S RB0057 / SG90 clones sweep ~180 deg over ~550-2450 us;
+// the MG90S datasheet's 1-2 ms = +-90 is the conservative minimum). Each joint's range is centred on 1500 us:
+// fit the horn while the servo holds 1500 us with the joint at the middle of its range (lift +7, jaws 35, tilt 37.5,
+// pan 0), so the defaults hold for any servo with the standard slope. The old values (lift 550-2350 for 110 deg,
+// 16 us/deg) would have swung a real MG90S ~170 deg, past the floor-grab pose into the robot.
 inline constexpr Cal kDefaultCal[4] = {
-    // Lift: -48 (floor grab, 12.4 mm clear) .. +62 (tight inward stow, 0 mm3 ds_f cone hit), MG90S
-    {-48.0f,  62.0f,  550U, 2350U, 180.0f, false},
-    // Grip: 10 (closed 21.6 mm) .. 60 (open 57.6 mm), 12T->20T (1.67x) -> ~83 deg servo sweep
-    { 10.0f,  60.0f,  900U, 2100U, 240.0f, false},
-    // CamTilt: 0 (ahead) .. 75 (floor), SG90
-    {  0.0f,  75.0f,  700U, 2100U, 260.0f, false},
+    // Lift: -48 (floor grab, 12.4 mm clear) .. +62 (stow), MG90S: 110 deg x 10.56 = 1162 us around 1500
+    {-48.0f,  62.0f,  919U, 2081U, 180.0f, false},
+    // Grip: jaws 10 (closed 21.6 mm) .. 60 (open 57.6 mm); 12T->20T (1.67x) -> 83.3 deg of servo = 880 us around 1500
+    { 10.0f,  60.0f, 1060U, 1940U, 240.0f, false},
+    // CamTilt: 0 (ahead) .. 75 (floor), SG90: 75 deg x 10.56 = 792 us around 1500
+    {  0.0f,  75.0f, 1104U, 1896U, 260.0f, false},
     // CamPan: -90 (right) .. +90 (left), SG90 (clamped +-90 deg to protect camera cable!)
     {-90.0f,  90.0f,  550U, 2450U, 360.0f, false},
 };
 
 struct State {
-    // Boot in Design 3 Stowed (+62 deg) + Closed (10 deg): 184.5 mm compact length, 0 mm3 ds_f cone hit!
+    // Boot stowed (+62 deg) + closed (10 deg)
     float    target_deg[4]  = {62.0f, 10.0f, 34.0f, 0.0f};
     float    current_deg[4] = {62.0f, 10.0f, 34.0f, 0.0f};
-    uint16_t pulse_us[4]    = {2350U, 900U, 1335U, 1500U};
+    uint16_t pulse_us[4]    = {2081U, 1060U, 1463U, 1500U};
     bool     enabled        = false;
 };
 

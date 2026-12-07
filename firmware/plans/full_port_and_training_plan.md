@@ -271,7 +271,7 @@ Open, in priority order:
 | Camera | ESP32-CAM + OV3660 (1) | 160×120 RGB565 at ~25 fps; HFOV inconsistent (57°/65°/66°; vertical FOV unknown); height 158.5 mm (CAD) vs 147 mm (gap table); lens 10.5 mm ahead of the tilt axis | `vision_cv.cpp/.hpp`, `camera_app.cpp`, `make_camera.py`, `make_option2_cam.py` | **conflicting** |
 | Vision thresholds | — | Hues: red < 18 or ≥ 338, yellow 22–69, green 85–150, blue 195–250. Saturation ≥ 40 %, chroma ≥ 35. Floor black max < 52, white min > 130. Floor ROI cols 6–13 / rows 10–14, ≥ 28 % colour or ≥ 45 % black/white. Line rows 50/68/85 %, threshold 62 % of mean. Blob distance 3900 / span. Gap table `kRowDistCm` | `vision_cv.cpp:16-374` | hand-set, never checked on real images |
 | Pan/tilt | SG90 (2) | pan ±90° over 550–2450 µs at 360 °/s; tilt 0–75° over 700–2100 µs at 260 °/s | `servo.cppm kDefaultCal`, `phys_mujoco kServoCal` | guess |
-| Arm / grip | MG90S (2) | lift −48…62° over 550–2350 µs at 180 °/s; grip 10…60° over 900–2100 µs at 240 °/s; jaws 57.6 mm open | same files | guess / CAD |
+| Arm / grip | MG90S (2) | lift −48…62° over 919–2081 µs at 180 °/s; grip 10…60° over 1060–1940 µs at 240 °/s; jaws 57.6 mm open | same files | guess / CAD |
 | Body | Design 3 | 445 g, centre of gravity 26 mm behind the axle; outline rectangles; spin radius 105.6 mm | `export_design3.py`, `robot_geometry.hpp` | CAD + datasheet masses |
 | Power | 2×18650, 2S BMS, XL4015 5 V | battery sag (trainer: battery 0.90–1.04) | `motion_bench` | guess |
 | Arena | rulebook | cubes 100 mm black, tiles, 20 mm black line, 238 mm corridors, colours (rgba) | `arena_template.xml`, rulebook PDF | rulebook |
