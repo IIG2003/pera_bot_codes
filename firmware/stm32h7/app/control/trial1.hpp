@@ -110,7 +110,7 @@ inline int localize(const mission::Section1Planner &P, const sensing::TofFilter 
 
 class Runner {
 public:
-    enum State : uint8_t { Idle, Plan, Turn, Drive, Done, Failed, BackOff, PanScan, Cruise };
+    enum State : uint8_t { Idle, Plan, Turn, Drive, Done, Failed, BackOff, PanScan, Cruise, Recover };
 
     // use_layout: start with the official cube layout on the map (the ToF corrects it); false = discover everything
     void start(motion::Controller &C, mission::Section1Planner &P, bool use_layout = true, float x0 = kStartX,
@@ -134,7 +134,11 @@ public:
         t = 0; t_state = 0; replans = 0; legs = 0; stops = 0; fails_in_row = 0; localized = false;
     }
     void (*before_plan)() = nullptr;   // firmware: stop the motors (a plan can take a few hundred ms on the MCU)
-    bool enable_pan_scan = true;       // Pan-Tilt Mars Rover panoramic optical scan before moving / after stops
+    // The camera is a GUIDE in Trial 1, not a range sensor: the 8 ToF + odometry + the known layout drive. No
+    // stop-and-look pan scans (0.5 s at every stop) and no camera "hits" in the obstacle map (the real ESP32-CAM
+    // can't range a ray; the simulator's stand-in left phantoms that sealed the lane to Red B).
+    bool enable_pan_scan = false;     // Pan-Tilt Mars Rover panoramic optical scan before moving / after stops
+    bool use_camera_map = false;      // camera rays / gaps written into the obstacle map
     State state() const { return st; }
     float pos_x() const { return x; }
     float pos_y() const { return y; }
@@ -148,13 +152,13 @@ public:
 
     // Feed a panned camera optical ray (from ESP32-CAM virtual LiDAR or MuJoCo cam_scan_ray) into the fine map
     void on_camera_ray(mission::Section1Planner &P, float actual_pan_deg, float ray_rel_deg, float dist_mm, bool hit) {
-        if (st == Idle || st == Done || st == Failed) return;
+        if (st == Idle || st == Done || st == Failed || !use_camera_map) return;
         P.integrate_camera_ray(x, y, h, actual_pan_deg, ray_rel_deg, dist_mm, hit);
     }
 
     // Feed ESP32-CAM free-space gap estimate (adjusted by current horizontal pan angle!)
     void on_camera_gap(mission::Section1Planner &P, float actual_pan_deg, float gap_deg, float gap_cm) {
-        if (st == Idle || st == Done || st == Failed || gap_cm < 12.0f) return;
+        if (st == Idle || st == Done || st == Failed || gap_cm < 12.0f || !use_camera_map) return;
         P.integrate_camera_gap(x, y, h + actual_pan_deg * 0.0174533f, gap_deg, gap_cm);
     }
 
@@ -251,6 +255,21 @@ public:
     void step(motion::Controller &C, mission::Section1Planner &P) {
         t += motion::kDt;
         odometry(C);
+        // STALL (PeraBots_UC back_off_and_scan): wheels driven but not turning while moving = touching something.
+        // Back away (reverse if the rear is clear, else forward), look left and right (the ToF map the area),
+        // face the old heading again, forget what was learned close by, then plan again.
+        if ((st == Cruise || st == Drive || st == Turn) && C.stall.stuck) {
+            ++stalls_;
+#ifdef PB_T1_TRACE
+            std::fprintf(stderr, "[t1] t %.2f STALL at (%.0f,%.0f) hd %.0f in state %d: back off and scan\n", t, x, y, h * 57.3f, static_cast<int>(st));
+#endif
+            C.stall.t = 0.0f; C.stall.stuck = false;
+            rec_phase_ = 0; rec_h_ = C.heading_rad();
+            const bool back_free = !tof_ok_b || tof_b > 120.0f;
+            C.move(back_free ? -50.0f : 35.0f);
+            st = Recover; t_state = t;
+            return;
+        }
         switch (st) {
             case Idle: case Done: case Failed: return;
             case PanScan: {
@@ -373,6 +392,22 @@ public:
                     else { st = Plan; localized = false; t_state = t; }
                 }
                 else if (t - t_state > 8.0f) { C.stop(); st = Plan; localized = false; t_state = t; }   // leg timeout (UC: 8 s)
+                return;
+            }
+            case Recover: {
+                // 0 back away -> 1 look +25 deg -> 2 look -25 deg -> 3 back to the old heading -> plan
+                if (!C.done() && t - t_state < 3.0f) return;
+                const float now = C.heading_rad();
+                if (rec_phase_ == 0) { C.turn(25.0f); }
+                else if (rec_phase_ == 1) { C.turn(-50.0f); }
+                else if (rec_phase_ == 2) { C.turn((rec_h_ - now) * 57.2958f); }
+                else {
+                    const float ax = x + kAxle * std::cos(h), ay = y + kAxle * std::sin(h);
+                    P.forget_near(ax, ay, 150.0f);
+                    st = Plan; localized = false; t_state = t;
+                    return;
+                }
+                ++rec_phase_; t_state = t;
                 return;
             }
             case BackOff:
@@ -597,6 +632,8 @@ private:
     float fail_x_ = -1e6f, fail_y_ = -1e6f;
     uint32_t plan_ver_ = 0;   // map version the current route was planned on
     int guard_id_ = -1;       // the sensor that last tripped the guard (trace)
+    int stalls_ = 0, rec_phase_ = 0;   // stall recoveries; Recover step
+    float rec_h_ = 0.0f;              // heading before the recovery
     bool tof_ok_b = false, tof_ok_f = false, localized = false, use_localize = false;
     sensing::TofFilter last_tf{};
     float tof_b = 2000.0f, tof_f = 2000.0f, base_vmax_ = 150.0f;

@@ -536,51 +536,87 @@ def run_firmware(letter, scene, video=None, seconds=180.0):
         raise SystemExit('build it first: xmake build -P sim stm32_sim')
     run_dir = Path(tempfile.mkdtemp(prefix='pb_fw_'))
     trace = run_dir / 'trace.txt'
-    port = 47600
-    env = dict(os.environ, SIM_PHYS='1', SIM_PHYS_MODEL=str(XML_PATH), SIM_PHYS_SCENE=scene, SIM_PHYS_TRACE=str(trace),
+    # Pick a guaranteed-free UDP port trio so stale runs never block communication!
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+    # SIM_NO_CATCHUP: the simulated STM32's clock never jumps to catch up with wall time, so a busy computer only
+    # slows the preview down (it used to make the watchdog fire: "IWDG1 timeout" right after the start)
+    # SIM_AUTO_MOT: the simulator starts the mission itself at 3.0 s of STM32 time, after the gyro calibration
+    # (a wall-clock wait started it at 0.9 s on a busy computer: uncalibrated gyro, the robot lost its way)
+    env = dict(os.environ, SIM_NO_CATCHUP='1', SIM_AUTO_MOT=letter, SIM_AUTO_MOT_MS='3000', SIM_PHYS='1', SIM_PHYS_MODEL=str(XML_PATH), SIM_PHYS_SCENE=scene, SIM_PHYS_TRACE=str(trace),
                SIM_CTRL_PORT=str(port), SIM_UART_PORT=str(port + 1), SIM_UART_PEER=str(port + 2))
-    proc = subprocess.Popen([str(sim_bin)], cwd=run_dir, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    err_path = run_dir / 'stm32.log'
+    err_fh = open(err_path, 'w')
+    proc = subprocess.Popen([str(sim_bin)], cwd=run_dir, env=env, stdout=subprocess.DEVNULL, stderr=err_fh)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.settimeout(0.05)
-    print(f'Firmware: {MISSIONS.get(letter, letter)} from scene "{scene}" (sim/bin/stm32_sim, the code that gets flashed)')
+    sock.setblocking(False)
+    print(f'Firmware: {MISSIONS.get(letter, letter)} from scene "{scene}" (sim/bin/stm32_sim, the code that gets flashed)', flush=True)
+    print('  the mission starts at 3.0 s of STM32 time (after the gyro calibration)...', flush=True)
 
-    sent = [False]
-    def status():
-        try:
-            sock.sendto(b'hello', ('127.0.0.1', port))
-            while True:
-                pkt, _ = sock.recvfrom(4000)
-                if pkt.startswith(b'{'):
-                    return json.loads(pkt)
-        except (socket.timeout, ConnectionRefusedError, OSError, ValueError):
-            return None
+    last_hello = [0.0]
+    last_mot = [0.0]
+    last_mis = [None]
+    started = [False]
+    STATE_NAMES = {0: 'Idle', 1: 'Plan', 2: 'Turn', 3: 'Drive', 4: 'Done', 5: 'Failed', 6: 'BackOff', 7: 'PanScan', 8: 'Cruise', 9: 'Recover'}
     fh = [None]
-    def frames():   # new trace lines -> qpos rows
+    buf = ['']
+    def frames():   # new complete trace lines -> qpos rows (never drops partial lines!)
         if fh[0] is None:
             if not trace.exists():
                 return []
             fh[0] = open(trace)
+        chunk = fh[0].read()
+        if not chunk:
+            return []
+        buf[0] += chunk
+        lines = buf[0].split('\n')
+        buf[0] = lines.pop()   # keep any partial trailing line until newline arrives
         out = []
-        for line in fh[0].readlines():
-            if line.startswith('#'):
+        for line in lines:
+            if not line or line.startswith('#'):
                 continue
             v = line.split()
             if len(v) == model.nq + 1:
                 out.append([float(x) for x in v])
         return out
     t_start = time.time()
-    last_print = [0.0]
     def tick():
+        if proc.poll() is not None:
+            err_fh.flush()
+            err = err_path.read_text(errors='ignore') if err_path.exists() else ''
+            print(f'  [error] stm32_sim exited early (code {proc.returncode}): {err[-400:]}', flush=True)
+            return seconds + 1.0
         el = time.time() - t_start
-        if not sent[0] and el > 3.0:
-            sock.sendto(f'mot {letter}'.encode(), ('127.0.0.1', port))
-            sent[0] = True
-        if el - last_print[0] > 1.0:
-            last_print[0] = el
-            st = status()
-            if st and 'mis' in st:
+        # Keep UDP peer registered (non-blocking) so we never miss 1 Hz status packets
+        if el - last_hello[0] > 0.5:
+            last_hello[0] = el
+            try:
+                sock.sendto(b'hello', ('127.0.0.1', port))
+            except OSError:
+                pass
+        # Send mission command after 1.5 s gyro cal, and retry every 1.6 s until state != 0!
+        # (the mission command is sent by the simulator itself: SIM_AUTO_MOT; re-sending it restarted a running mission)
+        # Non-blocking drain of all status packets from stm32_sim
+        while True:
+            try:
+                pkt, _ = sock.recvfrom(4096)
+            except (BlockingIOError, ConnectionRefusedError, OSError):
+                break
+            if not pkt.startswith(b'{'):
+                continue
+            try:
+                st = json.loads(pkt)
+            except ValueError:
+                continue
+            if 'mis' in st:
                 m = st['mis']
-                print(f'  t {el:5.1f} s  state {m[0]}  legs {m[4]}  plans/visited {m[3]}  firmware pose ({m[7]}, {m[8]})', flush=True)
+                if m[0] != 0:
+                    started[0] = True
+                if m != last_mis[0]:
+                    last_mis[0] = list(m)
+                    sname = STATE_NAMES.get(m[0], str(m[0])) if letter in ('O', 'o') else str(m[0])
+                    print(f'  t {el:5.1f} s  state {m[0]} ({sname})  legs {m[4]}  plans/visited {m[3]}  pose ({m[7]}, {m[8]})', flush=True)
         return el
 
     try:

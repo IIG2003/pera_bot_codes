@@ -13,6 +13,7 @@
 
 #ifdef PB_MUJOCO
 #include <mujoco/mujoco.h>
+#include <random>
 #endif
 
 namespace phys {
@@ -234,6 +235,27 @@ bool init() {
     const std::string dir = model.substr(0, model.find_last_of('/') == std::string::npos ? 0 : model.find_last_of('/'));
     scene_pose(dir.empty() ? "." : dir, scene_name, sx, sy, shd);
     if (const char *ps = std::getenv("SIM_PHYS_POSE")) { std::sscanf(ps, "%lf,%lf,%lf", &sx, &sy, &shd); scene_name = "pose"; }
+    // SIM_PHYS_SEED=<n>: a different, repeatable world per run (regress.py, training): every Trial 1 cube moved
+    // +-10 mm and turned +-3 deg, the start pose placed +-10 mm / +-3 deg off, its own ToF noise
+    if (const char *se = std::getenv("SIM_PHYS_SEED")) {
+        std::mt19937 rng(static_cast<uint32_t>(std::strtoul(se, nullptr, 10)) * 2654435761U + 12345U);
+        std::uniform_real_distribution<double> u(-1.0, 1.0);
+        int moved = 0;
+        for (int g = 0; g < m->ngeom; ++g) {
+            const char *gn = mj_id2name(m, mjOBJ_GEOM, g);
+            if (!gn || std::strncmp(gn, "obstacle_", 9) != 0) continue;
+            m->geom_pos[3 * g + 0] += 0.010 * u(rng);
+            m->geom_pos[3 * g + 1] += 0.010 * u(rng);
+            const double a = 3.0 * kPi / 180.0 * u(rng);
+            mjtNum dq[4] = {std::cos(a / 2), 0, 0, std::sin(a / 2)}, q[4];
+            mju_mulQuat(q, dq, m->geom_quat + 4 * g);
+            mju_copy4(m->geom_quat + 4 * g, q);
+            ++moved;
+        }
+        sx += 0.010 * u(rng); sy += 0.010 * u(rng); shd += 3.0 * u(rng);
+        noise_state ^= static_cast<uint64_t>(rng()) << 32 | rng();
+        std::fprintf(stderr, "[phys] seed %s: %d cubes jittered, start (%.4f, %.4f) %.1f deg\n", se, moved, sx, sy, shd);
+    }
     x0 = start_x = sx; y0 = start_y = sy; psi0 = shd * kPi / 180.0;
     place_robot();
     // DC motor model tuned so a straight run reproduces the kinematic model: wheel speed u * omega0 with a

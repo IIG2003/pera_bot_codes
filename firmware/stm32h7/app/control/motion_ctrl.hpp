@@ -14,6 +14,7 @@
 //
 // Units: mm, mm/s, rad, rad/s, duty -1..1 (+ = forward). Line offset y: + = line is LEFT of the robot.
 #pragma once
+#include "sensing.hpp"
 #include <cmath>
 #include <cstdint>
 
@@ -345,10 +346,16 @@ public:
             duty[0] = c - dif; duty[1] = c + dif;
             for (int w = 0; w < 2; ++w) duty[w] = duty[w] > 1.0f ? 1.0f : (duty[w] < -1.0f ? -1.0f : duty[w]);
         }
+        last_duty[0] = duty[0]; last_duty[1] = duty[1];
+        // stuck: a wheel driven hard but not turning (pushing a cube / caught on something), for 0.6 s
+        stall.update(last_duty, v_est, kDt, 0.30f, 15.0f, 0.6f);
+        if (mode == Mode::Hold) stall.t = 0.0f, stall.stuck = false;   // holding still against nothing is not a stall
     }
 
     Params P;
     float v_est[2] = {0, 0};
+    float last_duty[2] = {0, 0};                // the duty sent last step
+    sensing::Stall stall;                       // wheels driven but not turning (sensing.hpp)
     float Kw[2] = {0, 0};                       // wheel LQR gain (speed error, integral)
     static constexpr int kSched = 9;            // line LQG gain table over speed
     float sched_v[kSched]{}, Kl[kSched][2]{}, Ll[kSched][3]{};

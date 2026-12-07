@@ -371,46 +371,59 @@ public:
         if (dil_ver_ != map_ver_ || dil_m_ != margin_cells || dil_new_ != new_only) dilate();
         return (dil_[b >> 3] >> (b & 7)) & 1U;
     }
-    void dilate() const {   // dil_ = (fine_ [minus prior_ if new_only]) grown by margin_cells: rows, then columns
+    // How far a real cube may sit from the official layout: placement (+-10 mm) and a small turn (+-3 deg moves a
+    // 100 mm cube's corner ~3 mm more). The layout's surfaces get this much extra margin (2 fine cells = 12 mm):
+    // planned 18 mm from where the rulebook says a cube is, a cube 13 mm off left 5 mm (regress.py: 1 run in 4
+    // touched a cube with jittered layouts). Seen surfaces (ToF) are where they are: no extra.
+    int prior_extra_cells = 2;
+    void dilate() const {   // dil_ = fine_ grown by margin_cells, the layout's surfaces by margin_cells + extra
         const int m = margin_cells;
-        auto src = [&](int b) { return ((fine_[b >> 3] >> (b & 7)) & 1U) && !(new_only && ((prior_[b >> 3] >> (b & 7)) & 1U)); };
-        for (auto &v : tmp_) v = 0U;
-        for (int y = 0; y < kFH; ++y) {
-            int run = -1000;                                  // last surface x in this row
-            for (int x = 0; x < kFW + m; ++x) {               // forward: mark cells within m after a surface
-                if (x < kFW && src(y * kFW + x)) run = x;
-                const int tx = x - m;                         // ...and within m before it (delayed by m)
-                (void)tx;
-                if (x < kFW && x - run <= m) tmp_[(y * kFW + x) >> 3] |= static_cast<uint8_t>(1U << ((y * kFW + x) & 7));
-            }
-            run = 100000;
-            for (int x = kFW - 1; x >= 0; --x) {              // backward
-                if (src(y * kFW + x)) run = x;
-                if (run - x <= m) tmp_[(y * kFW + x) >> 3] |= static_cast<uint8_t>(1U << ((y * kFW + x) & 7));
-            }
-        }
-        for (auto &v : dil_) v = 0U;
-        for (int x = 0; x < kFW; ++x) {
-            int run = -1000;
+        auto bit = [](const uint8_t *a, int b) { return ((a[b >> 3] >> (b & 7)) & 1U) != 0U; };
+        auto set = [](uint8_t *a, int b) { a[b >> 3] |= static_cast<uint8_t>(1U << (b & 7)); };
+        // separable square dilation of the cells src() marks by r, OR-ed into dil_
+        auto grow = [&](auto src, int r) {
+            for (auto &v : tmp_) v = 0U;
             for (int y = 0; y < kFH; ++y) {
-                const int b = y * kFW + x;
-                if ((tmp_[b >> 3] >> (b & 7)) & 1U) run = y;
-                if (y - run <= m) dil_[b >> 3] |= static_cast<uint8_t>(1U << (b & 7));
+                if (tick && (y & 31) == 0) tick();
+                int run = -1000;                              // last surface x in this row (forward)
+                for (int x = 0; x < kFW; ++x) {
+                    if (src(y * kFW + x)) run = x;
+                    if (x - run <= r) set(tmp_, y * kFW + x);
+                }
+                run = 100000;                                 // backward
+                for (int x = kFW - 1; x >= 0; --x) {
+                    if (src(y * kFW + x)) run = x;
+                    if (run - x <= r) set(tmp_, y * kFW + x);
+                }
             }
-            run = 100000;
-            for (int y = kFH - 1; y >= 0; --y) {
-                const int b = y * kFW + x;
-                if ((tmp_[b >> 3] >> (b & 7)) & 1U) run = y;
-                if (run - y <= m) dil_[b >> 3] |= static_cast<uint8_t>(1U << (b & 7));
+            for (int x = 0; x < kFW; ++x) {
+                if (tick && (x & 31) == 0) tick();
+                int run = -1000;
+                for (int y = 0; y < kFH; ++y) {
+                    const int b = y * kFW + x;
+                    if (bit(tmp_, b)) run = y;
+                    if (y - run <= r) set(dil_, b);
+                }
+                run = 100000;
+                for (int y = kFH - 1; y >= 0; --y) {
+                    const int b = y * kFW + x;
+                    if (bit(tmp_, b)) run = y;
+                    if (run - y <= r) set(dil_, b);
+                }
             }
-        }
+        };
+        for (auto &v : dil_) v = 0U;
+        grow([&](int b) { return bit(fine_, b) && !(new_only && bit(prior_, b)); }, m);
+        // the layout's extra (not for new_only checks, and only one cell at the smallest margin: tight spots)
+        const int e = m <= 1 ? (prior_extra_cells > 0 ? 1 : 0) : prior_extra_cells;
+        if (!new_only && have_prior_ && e > 0) grow([&](int b) { return bit(prior_, b); }, m + e);
         dil_ver_ = map_ver_; dil_m_ = m; dil_new_ = new_only;
     }
     // the outline at (cx, cy) heading a touches a surface?
     bool outline_hits(float cx, float cy, float a) const {
         // open space: nothing within the spin circle (+ margin) of the axle -> nothing can touch (planning only,
         // when the clearance map is fresh)
-        if (prefilter_ && clear_at(cx, cy) > robot::kSpinRadiusMm + margin_cells * kFineMm + 12.0f) return false;
+        if (prefilter_ && clear_at(cx, cy) > robot::kSpinRadiusMm + (margin_cells + prior_extra_cells) * kFineMm + 12.0f) return false;
         const Pt *o = outline();
         const float ca = std::cos(a), sa = std::sin(a);
         for (int i = 0; i < kOutline; ++i)
@@ -474,6 +487,7 @@ public:
         // never ran, so the robot stood there re-planning "no route" for the rest of the run
         static constexpr int kBudget[4] = {0, 12, 8, 8};
         for (int mc = 3; mc >= 1; --mc) {   // 18 mm, then 12 mm, then 6 mm; never 0!
+            if (tick) tick();
             budget_ = kBudget[mc];
             margin_cells = mc;
             const int r = plan_route_margin(sx, sy, heading, gx, gy, out, allow_tight);
@@ -484,6 +498,7 @@ public:
     }
     int plan_route_margin(float sx, float sy, float heading, float gx, float gy, Pt out[kMaxRoute], bool allow_tight) {
         for (int pass = 0; pass < (allow_tight ? 2 : 1); ++pass) {
+            if (tick) tick();
             const bool tight = pass == 1;
             const int r = route_core(sx, sy, heading, gx, gy, out, tight);
             if (r > 0) return r;
@@ -492,7 +507,8 @@ public:
             // (in a corridor narrower than the 246 mm the jaws sweep, the robot can't turn at all: it has to drive
             //  along it to where it opens up; backwards counts too)
             bool blocked[2] = {false, false};
-            for (float d = 25.0f; d <= 1500.0f; d += 25.0f)
+            for (float d = 25.0f; d <= 1500.0f; d += 25.0f) {
+                if (tick) tick();
                 for (int sgn = 1; sgn >= -1; sgn -= 2) {
                     if (budget_ <= 0) return 0;
                     if (blocked[sgn > 0 ? 0 : 1]) continue;
@@ -508,6 +524,7 @@ public:
                         return k + 1;
                     }
                 }
+            }
         }
         return 0;
     }
@@ -657,7 +674,9 @@ public:
         constexpr float kMmPerUnit = kCellMm / 3.0f;
 
         bool found = false;
+        int pops = 0;
         while (heap_sz > 0) {
+            if (tick && (++pops & 255) == 0) tick();
             const int cur = pop_heap(heap_sz);
             if (closed_[cur]) continue;
             closed_[cur] = 1U;

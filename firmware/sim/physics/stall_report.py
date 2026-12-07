@@ -35,7 +35,7 @@ STALL_RADIUS_MM, STALL_MIN_S = 60.0, 4.0
 def run_firmware(mission, scene, seconds, workdir, sim_bin):
     trace, log = workdir / 'trace.txt', workdir / 'firmware.log'
     port = 47700
-    env = dict(os.environ, SIM_PHYS='1', SIM_PHYS_MODEL=str(MODEL), SIM_PHYS_SCENE=scene, SIM_PHYS_TRACE=str(trace),
+    env = dict(os.environ, SIM_NO_CATCHUP='1', SIM_PHYS='1', SIM_PHYS_MODEL=str(MODEL), SIM_PHYS_SCENE=scene, SIM_PHYS_TRACE=str(trace),
                SIM_PHYS_CONTACTS='1', SIM_CTRL_PORT=str(port), SIM_UART_PORT=str(port + 1), SIM_UART_PEER=str(port + 2))
     with open(log, 'w') as lf:
         proc = subprocess.Popen([str(sim_bin)], cwd=workdir, env=env, stdout=lf, stderr=lf)

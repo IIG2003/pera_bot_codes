@@ -90,8 +90,24 @@ uint64_t wall_us() { return static_cast<uint64_t>(std::chrono::duration_cast<std
 std::atomic<uint64_t> g_vt{0};
 uint64_t g_lag_in_loop = 0, g_lag_total = 0;
 uint64_t now_us() { return g_vt.load(std::memory_order_relaxed); }
+// SIM_NO_CATCHUP=1: never jump the clock to catch up with wall time (a busy host then only slows the run down;
+//   results don't depend on what else the computer is doing). For runs with physics and no real-time peers.
+// SIM_FAST=1: also don't wait for wall time: as fast as the host can (batch runs, training). Implies NO_CATCHUP.
+const bool g_fast = std::getenv("SIM_FAST") && std::getenv("SIM_FAST")[0] == '1';
+const bool g_no_catchup = g_fast || (std::getenv("SIM_NO_CATCHUP") && std::getenv("SIM_NO_CATCHUP")[0] == '1');
+std::atomic<uint64_t> g_last_shim_wall{0};   // wall time of the firmware's last register / HAL call
 void vt_pace() {
+    if (g_no_catchup) g_last_shim_wall.store(wall_us(), std::memory_order_relaxed);
+    if (g_fast) return;
     const uint64_t v = g_vt.load(), w = wall_us();
+    if (g_no_catchup) {
+        if (v > w + 300) {
+            const auto until = t_start + std::chrono::microseconds(v - 300);
+            if (v - w > 3000) std::this_thread::sleep_until(until - std::chrono::microseconds(1500));
+            while (clk::now() < until) std::this_thread::yield();
+        }
+        return;
+    }
     if (v > w + 300) {                 // Ahead of real time: wait (spin short, sleep long)
         const auto until = t_start + std::chrono::microseconds(v - 300);
         if (v - w > 3000) std::this_thread::sleep_until(until - std::chrono::microseconds(1500));
@@ -990,6 +1006,13 @@ void tim6_poll() {   // 1 kHz update interrupt on the virtual clock
 }
 
 void poll() {
+    // batch runs without a controlling script: SIM_AUTO_MOT=<letter> starts that mission at SIM_AUTO_MOT_MS (MCU time,
+    // default 3000); SIM_STOP_MS ends the run (exit 0) at that MCU time
+    static const char *auto_mot = std::getenv("SIM_AUTO_MOT");
+    static const uint64_t auto_ms = static_cast<uint64_t>(env_d("SIM_AUTO_MOT_MS", 3000.0)), stop_ms = static_cast<uint64_t>(env_d("SIM_STOP_MS", 0.0));
+    static bool auto_sent = false;
+    if (auto_mot && *auto_mot && !auto_sent && now_us() >= auto_ms * 1000ULL) { g_mot_cmd = static_cast<uint8_t>(auto_mot[0]); auto_sent = true; }
+    if (stop_ms && now_us() >= stop_ms * 1000ULL && on_main()) { log("STOP: SIM_STOP_MS reached"); std::fflush(stderr); _exit(0); }
     // ISER write-1-to-set: a plain store of one IRQ's bit must not disable the others
     for (int i = 0; i < 8; ++i) nvic_iser[i] |= pbsim_NVIC.ISER[i];
     tim6_poll();
@@ -1022,7 +1045,12 @@ void wdt_thread() {
     for (;;) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         const uint64_t v = g_vt.load(), w = wall_us();
-        if (w > v + 500000) g_vt.store(w - 500000);
+        if (g_no_catchup) {
+            // only when the firmware really spins without touching the shim for 2 s of wall time (a host stall
+            // also stops the firmware's thread, so it isn't one): push the clock so the watchdog can fire
+            const uint64_t last = g_last_shim_wall.load(std::memory_order_relaxed);
+            if (last != 0 && w > last + 2000000) { g_vt.fetch_add(100000); g_last_shim_wall.store(w - 1900000); }
+        } else if (w > v + 500000) g_vt.store(w - 500000);
         iwdg_check();
     }
 }

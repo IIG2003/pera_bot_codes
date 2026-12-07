@@ -13,6 +13,10 @@
 #pragma once
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#ifdef PB_T1_TRACE
+#include <cstdio>
+#endif
 
 #include "motion_ctrl.hpp"
 #include "sensing.hpp"
@@ -51,11 +55,27 @@ struct Map {
         const int r2 = r + kDr[d], c2 = c + kDc[d];
         if (inside(r2, c2) && edge[r2][c2][(d + 2) & 3] == Unknown) edge[r2][c2][(d + 2) & 3] = e;
     }
+    // Rulebook: tiles lie only in dead ends (3 walls). A cell known to have 2+ open sides can't hold one, so what
+    // the camera filed there (a mis-filed glimpse of a neighbour) doesn't count.
+    int open_sides(int r, int c) const { int n = 0; for (int d = 0; d < 4; ++d) n += edge[r][c][d] == Open; return n; }
+    int wall_sides(int r, int c) const { int n = 0; for (int d = 0; d < 4; ++d) n += edge[r][c][d] == Wall; return n; }
+    bool may_be_dead_end(int r, int c) const { return open_sides(r, c) <= 1 && !(r == 0 && c == 0) && !(r == kExitR && c == kExitC); }
     Color tile(int r, int c) const {
+        if (!may_be_dead_end(r, c)) return None;
         const auto &s = seen[r][c];
         if (s[1] + s[2] < 3) return None;
         return s[1] >= s[2] ? Blue : Green;
     }
+    // dead ends whose tile could still change the count: not yet visited, or visited but not clearly seen
+    int open_questions() const {
+        int n = 0;
+        for (int r = 0; r < kRows; ++r)
+            for (int c = 0; c < kCols; ++c)
+                if (may_be_dead_end(r, c) && (!visited[r][c] || (tile(r, c) == None && seen[r][c][0] < 20))) ++n;
+        return n;
+    }
+    // PeraBots_UC majority_is_decided: the lead can't be overturned by the dead ends still open
+    bool majority_decided() const { const int b = count(Blue), g = count(Green); return b != g && std::abs(b - g) > open_questions(); }
     int count(Color k) const {
         int n = 0;
         for (int r = 0; r < kRows; ++r) for (int c = 0; c < kCols; ++c) n += tile(r, c) == k;
@@ -70,7 +90,7 @@ struct Map {
 
 // Shortest route (in legs, + 0.5 per turn) over known-open edges from (r, c) facing h to the nearest cell that
 // is unvisited (or to the exit cell when goal_exit). Returns the first direction to drive, or -1 if none.
-inline int plan(const Map &m, int r0, int c0, int h0, bool goal_exit, int &tr, int &tc) {
+inline int plan(const Map &m, int r0, int c0, int h0, bool goal_exit, int &tr, int &tc, int *run = nullptr) {
     constexpr int kN = kRows * kCols * 4;
     float cost[kN];
     int16_t prev[kN];
@@ -107,12 +127,24 @@ inline int plan(const Map &m, int r0, int c0, int h0, bool goal_exit, int &tr, i
     }
     if (best < 0) return -1;
     tr = (best >> 2) / kCols; tc = (best >> 2) % kCols;
-    int v = best;
-    while (prev[v] >= 0 && prev[v] != id(r0, c0, h0)) v = prev[v];
-    if (prev[v] < 0) return -1;                      // already there
-    const int r2 = (v >> 2) / kCols, c2 = (v >> 2) % kCols;
-    for (int d = 0; d < 4; ++d) if (r0 + kDr[d] == r2 && c0 + kDc[d] == c2) return d;
-    return -1;
+    // the route's cells from the start (walk back from the goal)
+    int path[kN], n = 0;
+    for (int v = best; v >= 0 && n < kN; v = prev[v]) { path[n++] = v; if (v == id(r0, c0, h0)) break; }
+    if (n < 2 || path[n - 1] != id(r0, c0, h0)) return -1;     // already there
+    const int v1 = path[n - 2];
+    const int r2 = (v1 >> 2) / kCols, c2 = (v1 >> 2) % kCols;
+    int d0 = -1;
+    for (int d = 0; d < 4; ++d) if (r0 + kDr[d] == r2 && c0 + kDc[d] == c2) d0 = d;
+    if (run) {   // how many cells in a row the route goes the same way, through cells already visited (no stop needed)
+        *run = 1;
+        int pr = r2, pc = c2;
+        for (int k = n - 3; k >= 0; --k) {
+            const int rk = (path[k] >> 2) / kCols, ck = (path[k] >> 2) % kCols;
+            if (rk != pr + kDr[d0] || ck != pc + kDc[d0] || !m.visited[pr][pc]) break;
+            ++*run; pr = rk; pc = ck;
+        }
+    }
+    return d0;
 }
 
 // Rulebook 3.2: the number of right and left turns along the SHORTEST path through the maze. A turn = a 90 deg
@@ -174,6 +206,7 @@ public:
 
     void start(motion::Controller &C) {
         m.init();
+        decided_logged_ = false; aborts_ = 0; leg_cells_ = 1;
         // gentler turns in the maze: the trained limits (3.3 rad/s) touched a wall in 3 of 400 safe turns in the
         // simulator; 2 rad/s / 15 rad/s^2 keeps the spin circle where plan_spin expects it
         if (C.P.w_max > 2.0f) C.P.w_max = 2.0f;
@@ -251,8 +284,25 @@ public:
                 // (Design 3's front reaches 91 mm ahead of the axle: it can stop with the axle at the cell centre)
                 if (!reverse && in.walls.front && in.walls.front_mm < kHalf + 2.0f + brake_mm(C)) C.stop();
                 if (reverse && in.tof->ok[sensing::B] && in.tof->mm[sensing::B] + 70.1f < 92.0f + brake_mm(C)) C.stop();
-                if (C.done()) { ++legs; r = tr_; c = tc_; arrive(); }
-                if (t - t_state > 6.0f) { st = Failed; C.stop(); }   // a leg takes ~1.5 s
+                if (C.done()) { ++legs; r = tr_; c = tc_; arrive(); return; }
+                // stuck (wheels driven, not turning) or far too long: back to the cell it left, call that way blocked
+                // and plan again (PeraBots_UC recover_from_aborted_leg + loop guard; it used to give up: Failed)
+                if (C.stall.stuck || t - t_state > 4.0f + 2.0f * static_cast<float>(leg_cells_)) {
+                    const bool was_stall = C.stall.stuck;
+                    C.stall.t = 0.0f; C.stall.stuck = false;
+                    (void)was_stall;
+                    if (++aborts_ > 6) { st = Failed; C.stop(); return; }
+#ifdef PB_T1_TRACE
+                    std::fprintf(stderr, "[maze] t %.2f leg (%d,%d)->(%d,%d) aborted (%s): back to the cell, way marked blocked\n",
+                                 t, r, c, tr_, tc_, was_stall ? "stall" : "timeout");
+#endif
+                    m.edge[r][c][leg_dir_] = Wall;
+                    const int r2 = r + kDr[leg_dir_], c2 = c + kDc[leg_dir_];
+                    if (Map::inside(r2, c2)) m.edge[r2][c2][(leg_dir_ + 2) & 3] = Wall;
+                    const float ux = std::cos(grid_th()), uy = std::sin(grid_th());
+                    C.move(-((x - c * kPitch) * ux + (y - r * kPitch) * uy));   // back to where the leg started
+                    st = Align; t_state = t;                                       // (Align: wait, then Settle)
+                }
                 return;
             case Exit:
                 cam_pan_ = 0.0f; cam_tilt_ = 44.0f;
@@ -341,6 +391,24 @@ private:
         m.set(r, c, (h + 1) & 3, edge_of(w.right.dist));
         m.set(r, c, (h + 3) & 3, edge_of(w.left.dist));
         m.set(r, c, (h + 2) & 3, edge_of(back));
+        // the cell ahead shows a coloured tile and its far wall is where it should be: tiles lie only in dead ends
+        // (rulebook), so it IS one - closed on its other three sides. File it without driving in (PeraBots_UC
+        // peek_at_dead_end_ahead; there the 30 deg ToF proved the walls, here the tile does).
+        {
+            const int ra = r + kDr[h], ca = c + kDc[h];
+            if (Map::inside(ra, ca) && !m.visited[ra][ca] && m.edge[r][c][h] == Open && fwd > kHalf + kPitch - 35.0f &&
+                fwd < kHalf + kPitch + 45.0f) {
+                const auto &sa = m.seen[ra][ca];
+                if (sa[1] + sa[2] >= 4) {
+                    m.set(ra, ca, h, Wall); m.set(ra, ca, (h + 1) & 3, Wall); m.set(ra, ca, (h + 3) & 3, Wall);
+                    m.visited[ra][ca] = true;
+#ifdef PB_T1_TRACE
+                    std::fprintf(stderr, "[maze] t %.2f dead end (%d,%d) seen from (%d,%d): %s tile, not entered\n", t, ra, ca, r, c,
+                                 sa[1] >= sa[2] ? "blue" : "green");
+#endif
+                }
+            }
+        }
         // position fixes (axle vs the cell centre), along the heading and across it
         const float cx = c * kPitch, cy = r * kPitch;
         const float ux = std::cos(grid_th()), uy = std::sin(grid_th());
@@ -355,9 +423,19 @@ private:
 
     void decide(motion::Controller &C, const Inputs &in) {
         (void)in;
-        const bool explored = m.visited_count() == kRows * kCols;
-        int d = plan(m, r, c, h, explored, tr_, tc_);
-        if (d < 0 && !explored) d = plan(m, r, c, h, true, tr_, tc_);   // nothing reachable left: go home
+        // done exploring: every cell seen, or (PeraBots_UC) the majority can no longer change
+        const bool decided = m.majority_decided();
+        if (decided && !decided_logged_) {
+            decided_logged_ = true;
+#ifdef PB_T1_TRACE
+            std::fprintf(stderr, "[maze] t %.2f majority decided early: blue %d green %d, %d dead ends open, %d cells visited\n",
+                         t, m.count(Blue), m.count(Green), m.open_questions(), m.visited_count());
+#endif
+        }
+        const bool explored = m.visited_count() == kRows * kCols || decided;
+        int run = 1;
+        int d = plan(m, r, c, h, explored, tr_, tc_, &run);
+        if (d < 0 && !explored) d = plan(m, r, c, h, true, tr_, tc_, &run);   // nothing reachable left: go home
         if (d < 0) {
             if (r == kExitR && c == kExitC) {          // leave north (turn first if needed)
                 if (h == E || h == W) { C.turn(h == E ? 90.0f : -90.0f); h = N; st = Turn; t_state = t; return; }
@@ -378,10 +456,13 @@ private:
         turned = false;
         reverse = rel == 2;
         // the leg: from where the axle is to the next cell centre along the heading
-        tr_ = r + kDr[d]; tc_ = c + kDc[d];
+        // through cells already visited the leg goes on without stopping (one move over several cells)
+        if (run < 1) run = 1;
+        tr_ = r + kDr[d] * run; tc_ = c + kDc[d] * run;
+        leg_cells_ = run; leg_dir_ = d;
         const float ux = std::cos(grid_th()), uy = std::sin(grid_th());
         const float along_now = (x - c * kPitch) * ux + (y - r * kPitch) * uy;
-        const float dist = (reverse ? -kPitch : kPitch) - along_now;
+        const float dist = (reverse ? -kPitch : kPitch) * static_cast<float>(run) - along_now;
         C.move(dist);
         st = Leg; t_state = t;
     }
@@ -405,7 +486,8 @@ private:
     State st = Idle;
     int r = 0, c = 0, tr_ = 0, tc_ = 0, legs = 0, right_ = 0, left_ = 0, path_len_ = -1;
     Dir h = N;
-    bool reverse = false, turned = false;
+    bool reverse = false, turned = false, decided_logged_ = false;
+    int leg_cells_ = 1, leg_dir_ = 0, aborts_ = 0;
     uint8_t peek_mask_ = 0;
     float cam_pan_ = 0.0f, cam_tilt_ = 40.0f;
     float x = 0, y = 0, th = kPi2, h_ref = 0, d_ref = 0, t = 0, t_state = 0;

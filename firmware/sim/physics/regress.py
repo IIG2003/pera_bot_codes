@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Regression / batch runner: OUR firmware (sim/bin/stm32_sim) on many seeded worlds, in parallel, no video.
+
+Every run is a different but repeatable world (SIM_PHYS_SEED: Trial 1 cubes moved +-10 mm / +-3 deg, start pose
++-10 mm / +-3 deg, its own ToF noise). The simulator runs on its own MCU clock (SIM_FAST: as fast as the host can,
+never catching up with wall time), so a busy computer can't change the result and runs can go in parallel.
+
+  uv run --with mujoco python sim/physics/regress.py --mission O --runs 10 --label now
+  uv run --with mujoco python sim/physics/regress.py --mission O --runs 10 --label now --baseline before
+
+Writes sim/out/regress/<label>.json (per run + summary). With --baseline it compares the summary with that file's
+and exits 1 if anything got worse (success rate down, contacts / stalls / resets up, mean time > 10 % slower).
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import mujoco
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import stall_report as sr   # noqa: E402  (parse, find_stalls)
+
+ROOT = HERE.parent.parent
+OUT = ROOT / 'sim' / 'out' / 'regress'
+GOALS = {'O': (220.0, 1275.0), 'o': (220.0, 1275.0)}   # axle target per mission (mm)
+DONE_STATE = {'O': 4, 'o': 4, 'M': 7}                   # the runner's Done state per mission
+
+
+def one_run(mission, scene, seed, limit_s, sim_bin, workdir, port):
+    workdir.mkdir(parents=True, exist_ok=True)
+    trace, log = workdir / 'trace.txt', workdir / 'firmware.log'
+    env = dict(os.environ, SIM_PHYS='1', SIM_PHYS_MODEL=str(sr.MODEL), SIM_PHYS_SCENE=scene, SIM_PHYS_TRACE=str(trace),
+               SIM_PHYS_CONTACTS='1', SIM_PHYS_SEED=str(seed), SIM_FAST='1', SIM_AUTO_MOT=mission, SIM_AUTO_MOT_MS='3000',
+               SIM_STOP_MS=str(int((3.0 + limit_s) * 1000)), SIM_CTRL_PORT=str(port), SIM_UART_PORT=str(port + 1),
+               SIM_UART_PEER=str(port + 2))
+    t0 = time.time()
+    with open(log, 'w') as lf:
+        proc = subprocess.Popen([str(sim_bin)], cwd=workdir, env=env, stdout=lf, stderr=lf)
+    # stop as soon as the mission reports its end (the firmware prints "[mission] X end state N")
+    while proc.poll() is None:
+        time.sleep(0.2)
+        try:
+            if '[mission] ' in log.read_text(errors='replace') and re.search(r'\[mission\] \S end state', log.read_text(errors='replace')):
+                time.sleep(0.3)
+                break
+        except OSError:
+            pass
+        if time.time() - t0 > 20 * (limit_s + 10):
+            break
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    return trace, log, time.time() - t0
+
+
+def evaluate(mission, seed, trace, log, wall_s, model, rq):
+    text = log.read_text(errors='replace')
+    T, Q, start, events, plans = sr.parse(trace, log, model.nq)
+    r = {'seed': seed, 'wall_s': round(wall_s, 1), 'contacts': text.count('[contact]'), 'resets': text.count('RESET:'),
+         'slow_loops': text.count('SLOW LOOP'), 'plans': len(plans), 'guards': text.count('guard at')}
+    m = re.search(r'\[mission\] \S end state (\d+) at (\d+) ms', text)
+    r['end_state'] = int(m.group(1)) if m else None
+    r['time_s'] = round(int(m.group(2)) / 1000.0 - start, 2) if m else None
+    if len(T):
+        P = Q[:, rq:rq + 2] * 1000.0
+        qw, qz = Q[-1, rq + 3], Q[-1, rq + 6]
+        hd = 2.0 * np.arctan2(qz, qw)
+        ax, ay = P[-1, 0] + 8.0 * np.cos(hd), P[-1, 1] + 8.0 * np.sin(hd)
+        r['final_axle'] = [round(float(ax), 1), round(float(ay), 1)]
+        st = sr.find_stalls(T, P, start, T[-1])
+        r['stalls'] = len(st)
+        r['stall_s'] = round(sum(b - a for a, b, _ in st), 1)
+        if mission in GOALS:
+            gx, gy = GOALS[mission]
+            r['goal_err_mm'] = round(float(np.hypot(ax - gx, ay - gy)), 1)
+    else:
+        r['stalls'], r['stall_s'] = 0, 0.0
+    ok = r['end_state'] == DONE_STATE.get(mission) and r['resets'] == 0
+    if 'goal_err_mm' in r:
+        ok = ok and r['goal_err_mm'] < 60.0
+    r['success'] = bool(ok)
+    return r
+
+
+def summarize(runs):
+    ok = [r for r in runs if r['success']]
+    times = [r['time_s'] for r in ok if r['time_s'] is not None]
+    return {'runs': len(runs), 'success_rate': round(len(ok) / max(1, len(runs)), 3),
+            'mean_time_s': round(float(np.mean(times)), 2) if times else None,
+            'max_time_s': round(float(np.max(times)), 2) if times else None,
+            'contacts': sum(r['contacts'] for r in runs), 'stalls': sum(r['stalls'] for r in runs),
+            'resets': sum(r['resets'] for r in runs), 'guards': sum(r['guards'] for r in runs),
+            'mean_goal_err_mm': round(float(np.mean([r['goal_err_mm'] for r in ok if 'goal_err_mm' in r])), 1)
+            if any('goal_err_mm' in r for r in ok) else None,
+            'failed_seeds': [r['seed'] for r in runs if not r['success']]}
+
+
+def compare(now, base):
+    worse = []
+    if now['success_rate'] < base['success_rate']: worse.append(f"success {now['success_rate']} < {base['success_rate']}")
+    for k in ('contacts', 'stalls', 'resets'):
+        if now[k] > base[k]: worse.append(f'{k} {now[k]} > {base[k]}')
+    if now['mean_time_s'] and base['mean_time_s'] and now['mean_time_s'] > 1.10 * base['mean_time_s']:
+        worse.append(f"mean time {now['mean_time_s']} s > 1.1 x {base['mean_time_s']} s")
+    return worse
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--mission', default='O')
+    ap.add_argument('--scene', default=None, help='default: start (O), redb (M)')
+    ap.add_argument('--runs', type=int, default=10)
+    ap.add_argument('--seed0', type=int, default=1)
+    # 2: this Mac has 4 fast + 4 slow cores; a run on a slow core makes the simulated STM32 look slower (its CPU time
+    # is measured) and its plans stall the loop. Runs with host-caused slow loops are re-run alone anyway.
+    ap.add_argument('--jobs', type=int, default=2)
+    ap.add_argument('--limit', type=float, default=120.0, help='mission time limit (s, MCU time)')
+    ap.add_argument('--label', default='latest')
+    ap.add_argument('--baseline', default=None)
+    ap.add_argument('--bin', default=str(ROOT / 'sim' / 'bin' / 'stm32_sim'))
+    a = ap.parse_args()
+    scene = a.scene or ('redb' if a.mission == 'M' else 'start')
+    model = mujoco.MjModel.from_xml_path(str(sr.MODEL))
+    rq = int(model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, 'robot_free')])
+    base_dir = OUT / a.label
+    seeds = list(range(a.seed0, a.seed0 + a.runs))
+    print(f'{a.runs} runs of mission {a.mission} from "{scene}", {a.jobs} in parallel ...')
+
+    def job(i_seed):
+        i, seed = i_seed
+        wd = base_dir / f'seed{seed}'
+        trace, log, wall = one_run(a.mission, scene, seed, a.limit, Path(a.bin), wd, 48000 + 10 * i)
+        r = evaluate(a.mission, seed, trace, log, wall, model, rq)
+        print(f"  seed {seed:3d}: {'ok ' if r['success'] else 'FAIL'} t {r['time_s']} s  plans {r['plans']}  contacts {r['contacts']}"
+              f"  stalls {r['stalls']}  resets {r['resets']}  err {r.get('goal_err_mm')} mm  ({r['wall_s']} s wall)")
+        return r
+
+    with ThreadPoolExecutor(max_workers=a.jobs) as ex:
+        runs = list(ex.map(job, list(enumerate(seeds))))
+    # a run whose firmware loop stalled > 3 times was most likely slowed by the host (slow core): run it again alone
+    redo = [i for i, r in enumerate(runs) if r['slow_loops'] > 3]
+    if redo and a.jobs > 1:
+        print(f'  re-running {len(redo)} run(s) alone (host-slowed: seeds {[runs[i]["seed"] for i in redo]})')
+        for i in redo:
+            runs[i] = job((i, runs[i]['seed']))
+            runs[i]['rerun_alone'] = True
+    summ = summarize(runs)
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / f'{a.label}.json').write_text(json.dumps({'mission': a.mission, 'scene': scene, 'summary': summ, 'runs': runs}, indent=1))
+    print('summary:', json.dumps(summ))
+    if a.baseline:
+        base = json.loads((OUT / f'{a.baseline}.json').read_text())['summary']
+        worse = compare(summ, base)
+        print('vs', a.baseline + ':', 'no regression' if not worse else 'WORSE: ' + '; '.join(worse))
+        sys.exit(1 if worse else 0)
+
+
+if __name__ == '__main__':
+    main()

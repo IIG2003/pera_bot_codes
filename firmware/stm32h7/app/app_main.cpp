@@ -131,6 +131,7 @@ static bool     g_gyro_was_ok   = false;
 
 // ---- Motion controller (control/motion_ctrl.hpp), 200 Hz from the main loop -----------------------------
 // Commands: 'T' test drive (500 mm, turn 90, back 300 mm, turn -90)  'F' follow the line  'R' safe 180 turn
+//           'C' calibration drive (open-loop duty steps + coasts + spins, logged for tools/calib)
 // (reverses out of a dead end first)  'w' 's' 'a' 'd' 'x' = manual again. Logs #MOT rows to the SD at 100 Hz.
 static motion::Controller g_mc;
 static bool     g_mc_on = false;
@@ -190,6 +191,9 @@ static motion::Sensors mc_sensors() {
 }
 
 static void mc_start(char task) {
+    const char norm = (task == 'o') ? 'O' : task;
+    // Ignore duplicate start commands while the exact same mission is already running!
+    if (g_mc_on && g_mc_task == norm) return;
     static bool configured = false;
     if (!configured) {
 #ifdef PB_MOTION_TUNED
@@ -215,6 +219,7 @@ static void mc_start(char task) {
     std::fprintf(stderr, "[mission] %c start at %lu ms\n", task, static_cast<unsigned long>(HAL_GetTick()));   // stall_report.py
 #endif
     if (task == 'T') g_mc.move(500.0f);
+    else if (task == 'C') { servo::pose_travel(); g_mc_phase = 0; }   // calibration drive: see calib_duty()
     else if (task == 'F') { servo::pose_ready_grab(); servo::tilt_line(); servo::pan_center(); g_mc.follow_line(); }
     else if (task == 'M') { servo::pose_travel(); g_tf = sensing::TofFilter{}; g_mis_led = 0U; g_maze.start(g_mc); }
     else if (task == 'O' || task == 'o') {
@@ -223,8 +228,10 @@ static void mc_start(char task) {
         // planning can take a while: keep the watchdog fed and keep draining the gyro FIFO (it holds ~2.5 s of
         // samples; an overflow during a long plan loses that rotation and the heading drifts)
         g_planner.tick = [] { IWDG1->KR = 0xAAAAU; mpu6050::service(HAL_GetTick(), true); };   // stopped while planning
-        g_t1.before_plan = [] { motor::set_raw(0, 0); };
+        g_t1.before_plan = [] { motor::set_raw(0, 0); IWDG1->KR = 0xAAAAU; };
+        IWDG1->KR = 0xAAAAU;
         g_t1.start(g_mc, g_planner, task == 'O');
+        IWDG1->KR = 0xAAAAU;
         g_mc_task = 'O';
     }
     sdlog::event("motion start %c", task);
@@ -236,6 +243,10 @@ static void mc_off() {
     motor::set_raw(0, 0);
     motor::stop();
     sdlog::event("motion off");
+#ifdef PB_SIM
+    std::fprintf(stderr, "[mission] %c end state %u at %lu ms\n", g_mc_task ? g_mc_task : '?', static_cast<unsigned>(g_mis_state),
+                 static_cast<unsigned long>(HAL_GetTick()));   // sim/physics/regress.py
+#endif
 }
 
 static float tof_or_far(int i) { return ((g_tof.online_mask >> i) & 1U) && g_tof.mm[i] > 0 ? static_cast<float>(g_tof.mm[i]) : 2000.0f; }
@@ -331,6 +342,42 @@ static void mc_task_step() {
     }
 }
 
+// ---- 'C': calibration drive (needs ~70 cm free in front, ~40 cm each side). Open-loop duty steps, each followed by
+// a coast, logged as #MOT at 100 Hz: tools/calib/fit_drive.py fits the motor model (speed per duty, time constants,
+// dead zone, left/right gain), the coast-down, the wheel track (spins vs the gyro) and the gyro scale from it.
+// Forward and backward steps match, so the robot ends about where it started.
+struct CalibSeg { float s, l, r; };
+static constexpr CalibSeg kCalib[] = {
+    {1.0f, 0.0f, 0.0f},                                                  // still: gyro bias
+    {1.0f, 0.20f, 0.20f}, {0.8f, 0, 0}, {1.0f, 0.35f, 0.35f}, {0.8f, 0, 0}, {0.8f, 0.50f, 0.50f}, {0.8f, 0, 0},
+    {0.8f, -0.50f, -0.50f}, {0.8f, 0, 0}, {1.0f, -0.35f, -0.35f}, {0.8f, 0, 0}, {1.0f, -0.20f, -0.20f}, {0.8f, 0, 0},
+    {1.5f, -0.40f, 0.40f}, {0.8f, 0, 0}, {1.5f, 0.40f, -0.40f}, {0.8f, 0, 0},    // spins: track + gyro scale
+    {1.0f, -0.65f, 0.65f}, {0.8f, 0, 0}, {1.0f, 0.65f, -0.65f}, {0.8f, 0, 0},
+    {1.0f, 0.40f, 0.0f}, {0.8f, 0, 0}, {1.0f, 0.0f, 0.40f}, {0.8f, 0, 0},       // one wheel at a time: per-wheel gain
+    {1.0f, -0.40f, 0.0f}, {0.8f, 0, 0}, {1.0f, 0.0f, -0.40f}, {0.8f, 0, 0},
+    {3.0f, -1.0f, -1.0f},                                                 // marker: ramp 0 -> 0.3 (dead zone)
+    {1.0f, 0, 0}, {3.0f, -2.0f, -2.0f}, {1.0f, 0, 0},                     // marker: ramp 0 -> -0.3
+};
+static void calib_duty(float (&duty)[2]) {
+    static uint32_t t0 = 0U;
+    const uint32_t now = HAL_GetTick();
+    if (g_mc_phase == 0) { t0 = now; g_mc_phase = 1; sdlog::event("calib start"); }
+    float t = static_cast<float>(now - t0) * 0.001f;
+    for (const auto &sg : kCalib) {
+        if (t < sg.s) {
+            float l = sg.l, r = sg.r;
+            if (l == -1.0f) l = r = 0.3f * t / sg.s;                    // slow ramps
+            else if (l == -2.0f) l = r = -0.3f * t / sg.s;
+            duty[0] = l; duty[1] = r;
+            return;
+        }
+        t -= sg.s;
+    }
+    duty[0] = duty[1] = 0.0f;
+    sdlog::event("calib done");
+    mc_off();
+}
+
 static void mc_service(uint32_t now) {
     if (!g_mc_on) return;
     if (now - g_mc_last > 50U) { g_mc_last = now - 5U; g_mc_paused = true; }   // fell far behind (planning, SD stall)
@@ -340,11 +387,17 @@ static void mc_service(uint32_t now) {
         if (g_tof_seq != g_tof_seen) {
             g_tof_seen = g_tof_seq;
             g_tf.update(g_tof.mm.data(), g_tof.online_mask);
+            // raw sensors at the ToF rate during every motion task: what tools/calib fits the sensor models to
+            sdlog::line("#SEN,%lu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u", static_cast<unsigned long>(now),
+                        g_tof.mm[0], g_tof.mm[1], g_tof.mm[2], g_tof.mm[3], g_tof.mm[4], g_tof.mm[5], g_tof.mm[6], g_tof.mm[7],
+                        static_cast<unsigned>(g_tof.online_mask), g_ir.norm[0], g_ir.norm[1], g_ir.norm[2], g_ir.norm[3],
+                        g_ir.norm[4], g_ir.norm[5], g_ir.norm[6], g_ir.norm[7], static_cast<unsigned>(g_pkt.floor_color));
             if (g_mc_task == 'O') g_t1.on_tof(g_mc, g_planner, g_tf);
         }
         float duty[2];
         const motion::Sensors s = mc_sensors();
         g_mc.step(s, duty);
+        if (g_mc_task == 'C') calib_duty(duty);   // open-loop calibration drive replaces the controller's duty
         if (!g_mc_on) return;
         motor::set_raw(static_cast<int>(std::lround(duty[0] * 255.0f)), static_cast<int>(std::lround(duty[1] * 255.0f)));
         mc_task_step();
@@ -360,7 +413,7 @@ static void mc_service(uint32_t now) {
 
 static void motor_command(char c) {
     switch (c) {
-        case 'T': case 'F': case 'R': case 'M': case 'O': case 'o': mc_start(c); break;
+        case 'T': case 'F': case 'R': case 'M': case 'O': case 'o': case 'C': mc_start(c); break;
         case 'w': case 's': case 'a': case 'd': case 'x': mc_off(); motor::drive(c); break;
         case 'k': motor::keepalive(); break;
         case 'r': motor::reset_encoders(); g_odo_reset_at = HAL_GetTick() + 5U; break; // + pose reset
