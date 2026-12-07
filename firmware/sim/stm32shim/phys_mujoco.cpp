@@ -64,8 +64,51 @@ constexpr double kServoCal[4][4] = {{-48, 62, 550, 2350}, {10, 60, 900, 2100}, {
 double servo_deg_[4] = {62, 10, 34, 0};            // boot pose (the exported model's pose)
 int jnt_arm[9] = {-1, -1, -1, -1, -1, -1, -1, -1, -1};   // arm_lift, arm_lift2, hand_x, hand_z, jaw_l_x/y, jaw_r_x/y, -
 int jnt_pan = -1, jnt_tilt = -1;
+// Grasp assist: a two-finger pinch on a round piece is not something MuJoCo's point contacts hold reliably (the
+// piece squeezed out forward or twisted). When the jaws close (grip < 47 deg) with a piece centred between them,
+// the piece is welded to the hand where it is; opening (> 50 deg) releases it. Approach, placing, release and all
+// collisions stay physical; whether the REAL gripper holds is a bench test (plans: H4).
+int eq_grasp[2] = {-1, -1}, body_piece[2] = {-1, -1}, body_hand = -1, body_jaw[2] = {-1, -1};
+bool seat_d4 = false;   // Design 4 model (jaw seat 60 mm instead of 67)
+void grasp_assist() {
+    if (body_hand < 0 || eq_grasp[0] < 0 || d->time < 1.0) return;   // body positions valid, physics settled
+    const bool closed = servo_deg_[1] < 47.0, open = servo_deg_[1] > 50.0;
+    const bool holding = d->eq_active[eq_grasp[0]] || (eq_grasp[1] >= 0 && d->eq_active[eq_grasp[1]]);
+    for (int k = 0; k < 2; ++k) {
+        if (eq_grasp[k] < 0 || body_piece[k] < 0) continue;
+        if (open && d->eq_active[eq_grasp[k]]) { d->eq_active[eq_grasp[k]] = 0; std::fprintf(stderr, "[phys] grasp: piece %d released\n", k); }
+        if (!closed || d->eq_active[eq_grasp[k]] || holding) continue;   // one piece at a time
+        // between the jaws: the jaws' midpoint vs the piece centre
+        // the fingers' collision shapes (their centres are where the fingers are; the jaw BODY origins sit at the
+        // robot's origin, the finger meshes are posed in the robot frame)
+        const mjtNum *a = d->geom_xpos + 3 * body_jaw[0], *b = d->geom_xpos + 3 * body_jaw[1], *p = d->xpos + 3 * body_piece[k];
+        const double mx = 0.5 * (a[0] + b[0]), my = 0.5 * (a[1] + b[1]);
+        const double gap = std::hypot(a[0] - b[0], a[1] - b[1]);
+        if (std::hypot(p[0] - mx, p[1] - my) > 0.025 || gap > 0.075) continue;
+        // closing jaws centre the piece between the pads: weld it at the jaw seat (CAD: piece centre 60 mm ahead of the
+        // axle on Design 4, 67 mm on Design 3, arm -48 deg), at the height it has now. (The jaw parts' convex hulls
+        // include their linkage and pushed the piece ~40 mm ahead during the approach: not what the real fingers do.)
+        const mjtNum *R = d->xmat + 9 * robot_body, *o = d->xpos + 3 * robot_body;
+        const double seat = seat_d4 ? 0.060 : 0.067;
+        const double sx = o[0] + R[0] * (0.008 + seat), sy = o[1] + R[3] * (0.008 + seat);
+        const mjtNum *ph = d->xpos + 3 * body_hand, *qh = d->xquat + 4 * body_hand, *qp = d->xquat + 4 * body_piece[k];
+        mjtNum dp[3] = {sx - ph[0], sy - ph[1], p[2] - ph[2]}, rel[3], qinv[4], rq[4];
+        mju_negQuat(qinv, qh);
+        mju_rotVecQuat(rel, dp, qinv);
+        mju_mulQuat(rq, qinv, qp);
+        mjtNum *ed = m->eq_data + mjNEQDATA * eq_grasp[k];
+        ed[0] = ed[1] = ed[2] = 0;                       // anchor on the piece's centre
+        ed[3] = rel[0]; ed[4] = rel[1]; ed[5] = rel[2];
+        ed[6] = rq[0]; ed[7] = rq[1]; ed[8] = rq[2]; ed[9] = rq[3];
+        ed[10] = 1;                                      // torquescale
+        d->eq_active[eq_grasp[k]] = 1;
+        std::fprintf(stderr, "[phys] grasp: piece %d held (%.0f mm from the jaws' middle)\n", k, 1000 * std::hypot(p[0] - mx, p[1] - my));
+    }
+}
+
 void apply_servos() {
     if (jnt_arm[0] < 0) return;                        // a model without moving parts
+    grasp_assist();
     // Design 3 4-bar (cad/chassis_optimized/make_option3_slim.py bar_pos3, make_optimus_gripper.py jaws), mm
     const double th = servo_deg_[0] * kPi / 180.0, al = servo_deg_[1] * kPi / 180.0;
     const double bx = 20.5 + 29.0 * std::cos(th) + 6.5, bz = 82.0 + 29.0 * std::sin(th) - 36.0;
@@ -223,6 +266,12 @@ bool init() {
         for (int i = 0; i < 8; ++i) { jnt_arm[i] = mj_name2id(m, mjOBJ_JOINT, arm[i]); all = all && jnt_arm[i] >= 0; }
         jnt_pan = mj_name2id(m, mjOBJ_JOINT, "cam_pan"); jnt_tilt = mj_name2id(m, mjOBJ_JOINT, "cam_tilt");
         if (!all || jnt_pan < 0 || jnt_tilt < 0) jnt_arm[0] = -1;   // older model: fixed arm
+        eq_grasp[0] = mj_name2id(m, mjOBJ_EQUALITY, "grasp_piece_blue"); eq_grasp[1] = mj_name2id(m, mjOBJ_EQUALITY, "grasp_piece_green");
+        body_piece[0] = mj_name2id(m, mjOBJ_BODY, "piece_blue"); body_piece[1] = mj_name2id(m, mjOBJ_BODY, "piece_green");
+        body_hand = mj_name2id(m, mjOBJ_BODY, "hand");
+        seat_d4 = model.find("_d4") != std::string::npos;
+        body_jaw[0] = mj_name2id(m, mjOBJ_GEOM, "col_jaw_l"); body_jaw[1] = mj_name2id(m, mjOBJ_GEOM, "col_jaw_r");   // geom ids
+        if (body_jaw[0] < 0 || body_jaw[1] < 0) eq_grasp[0] = eq_grasp[1] = -1;
     }
     char nm[16];
     for (int i = 0; i < 8; ++i) {

@@ -7,6 +7,44 @@ namespace motion {
 
 inline Params tuned_pid() {
     Params p;
+#if PB_DESIGN == 4
+    // Design 4 "Pocket" (89 mm track, 29.3 mm line sensor) — CMA-ES trained on perabots_d4_flat.xml (best 86.2)
+    p.wheel_mm = 43.8f;
+    p.track_mm = 89.0f;
+    p.ticks_per_rev = 1400.0f;
+    p.sensor_ahead_mm = 29.3f;
+    p.ff_vmax_l = 279.0f;
+    p.ff_vmax_r = 268.0f;
+    p.ff_static = 0.0608471f;
+    p.ff_accel = 1.4132f;
+    p.v_max = 250.532f;
+    p.a_acc = 1500.0f;
+    p.a_dec = 1500.0f;
+    p.w_max = 3.3f;
+    p.alpha_max = 34.8698f;
+    p.v_filter_hz = 15.5067f;
+    p.wheel_mode = 0.0f;
+    p.w_kp = 0.03f;
+    p.w_ki = 0.00795333f;
+    p.wq_i = 300.0f;
+    p.wr = 30000.0f;
+    p.motor_tau = 0.08f;
+    p.h_kp = 30.0f;
+    p.h_ki = 3.43076f;
+    p.p_kp = 4.71097f;
+    p.line_mode = 0.0f;
+    p.l_kp = 0.232157f;
+    p.l_kd = 0.0f;
+    p.l_sched = 0.955026f;
+    p.lq_e = 1.0f;
+    p.lq_psi = 200.0f;
+    p.lq_r = 50.0f;
+    p.kf_q = 1.0f;
+    p.kf_qd = 0.01f;
+    p.kf_r = 4.0f;
+    p.slow_k = 0.0314386f;
+    p.a_lat = 1500.0f;
+#else
     p.wheel_mm = 43.8f;
     p.track_mm = 105.0f;
     p.ticks_per_rev = 1400.0f;
@@ -42,6 +80,7 @@ inline Params tuned_pid() {
     p.kf_r = 4.0f;
     p.slow_k = 0.027478f;
     p.a_lat = 1500.0f;
+#endif
     return p;
 }
 

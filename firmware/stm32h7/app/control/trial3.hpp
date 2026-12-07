@@ -165,6 +165,10 @@ private:
         if (o.kind == Finish) { st = Done; return; }
         const float ax = x + robot::kAxleX * std::cos(h), ay = y + robot::kAxleX * std::sin(h);
         float want = std::atan2(o.y - ay, o.x - ax);
+        // on a line (all of them run north-south or east-west): face along the line's axis, not at the point - a few
+        // cm of position error made the robot leave the line diagonally (it missed the piece by 13 deg)
+        if (o.line && o.kind != Approach) want = axis_of(want);
+        if (o.kind == Approach) want = axis_of(want);
         if (o.kind == Back) want += 3.14159265f;
         float dh = want - h;
         while (dh > 3.14159265f) dh -= 6.2831853f;
@@ -175,9 +179,14 @@ private:
     }
 
     void start_move(motion::Controller &C, Op &o, float ax, float ay, const sensing::TofFilter &) {
-        const float d = std::hypot(o.x - ax, o.y - ay);
+        float d = std::hypot(o.x - ax, o.y - ay);
         measured_ = false;
         leg_h_ = std::atan2(o.y - ay, o.x - ax) + (o.kind == Back ? 3.14159265f : 0.0f);
+        if (o.line || o.kind == Approach) {   // the distance along the line's axis
+            const float a = axis_of(std::atan2(o.y - ay, o.x - ax));
+            d = std::fabs((o.x - ax) * std::cos(a) + (o.y - ay) * std::sin(a));
+            leg_h_ = a + (o.kind == Back ? 3.14159265f : 0.0f);
+        }
         C.move(o.kind == Back ? -d : d);
 #ifdef PB_T1_TRACE
         std::fprintf(stderr, "[t3] t %.2f step %d %s to (%.0f,%.0f): %.0f mm from (%.0f,%.0f) hd %.0f\n", t, k_,
@@ -189,10 +198,25 @@ private:
     void on_line(motion::Controller &C, const Op &o, float ax, float ay) {
         if (!o.line || !C.line_seen()) return;
         const bool fwd = o.kind != Back;
-        if (fwd) {
-            float e = C.line_now_mm();                         // + = line left of the sensor centre
-            e = e > 15.0f ? 15.0f : (e < -15.0f ? -15.0f : e);
-            C.steer(C.heading_rad() - C.move_heading() + 0.012f * e);
+        const bool crossing = C.junction();
+        float e = C.line_now_mm();                             // + = line left of the sensor centre
+        if (fwd && !crossing) {                                // over a crossing the line sensor sees both lines
+            const float es = e > 15.0f ? 15.0f : (e < -15.0f ? -15.0f : e);
+            // steer toward the line and keep the leg's axis (the crossing lines must not turn the robot)
+            float dh = leg_h_ - h;
+            while (dh > 3.14159265f) dh -= 6.2831853f;
+            while (dh < -3.14159265f) dh += 6.2831853f;
+            C.steer(C.heading_rad() - C.move_heading() + 0.5f * dh + 0.012f * es);
+        }
+        if (!crossing && std::fabs(e) < 12.0f) {
+            // across the line: its coordinate is known (vertical line: x, horizontal: y) - pull the belief onto it
+            const float qx = ax + robot::kLineAheadMm * std::cos(h), qy = ay + robot::kLineAheadMm * std::sin(h);
+            const float lx = qx - e * std::sin(h), ly = qy + e * std::cos(h);    // where the line is, by the belief
+            const bool vertical = std::fabs(std::cos(leg_h_)) < 0.7f;
+            if (vertical) { float best = 1e9f, sx = lx; for (float vx : kSnapX) if (std::fabs(vx - lx) < best) { best = std::fabs(vx - lx); sx = vx; }
+                            if (best < 40.0f) x += 0.2f * (sx - lx); }
+            else { float best = 1e9f, sy = ly; for (float hy : kSnapY) if (std::fabs(hy - ly) < best) { best = std::fabs(hy - ly); sy = hy; }
+                   if (best < 40.0f) y += 0.2f * (sy - ly); }
         }
         if (C.junction() && t - last_snap_ > 0.4f) {
             // which crossing line is under the QTR (it sits kLineAheadMm ahead of the axle)? snap along the leg
@@ -211,6 +235,10 @@ private:
         }
     }
 
+    static float axis_of(float a) {   // the nearest of 0, 90, 180, 270 deg
+        const float q = std::round(a / 1.5707963f);
+        return q * 1.5707963f;
+    }
     void next(motion::Controller &C) {
         ++k_;
         if (k_ >= n_) { st = Done; return; }

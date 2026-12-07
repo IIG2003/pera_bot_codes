@@ -45,7 +45,13 @@ MODES = {'pid': {'wheel_mode': 0, 'line_mode': 0}, 'lqr': {'wheel_mode': 1, 'lin
 
 
 PHYS = ROOT / 'sim' / 'physics'
-ROBOT_MODEL = PHYS / 'perabots_d3_flat.xml'   # the robot (Design 3) on a plain floor (motion_bench's default model)
+DESIGN = int(os.environ.get('PB_DESIGN', '4'))
+OUT = OUT_BASE / f'd{DESIGN}' if DESIGN != 3 else OUT_BASE
+ROBOT_MODEL = PHYS / f'perabots_d{DESIGN}_flat.xml'   # Design 4 (89 mm track) or Design 3 (105 mm track) on plain floor
+DESIGN_GEOM = {
+    3: {'track_mm': 105.0, 'wheel_mm': 43.8, 'sensor_ahead_mm': 25.3},
+    4: {'track_mm': 89.0,  'wheel_mm': 43.8, 'sensor_ahead_mm': 29.3},
+}
 
 
 def bench_env(dt):
@@ -53,16 +59,17 @@ def bench_env(dt):
 
 
 def make_robot_model():
-    """The robot (Option 2) on a plain floor + maze test cells, rebuilt from perabots_visual.xml every run."""
+    """Rebuild the flat floor XML from perabots_d{DESIGN}.xml every run."""
     sys.path.insert(0, str(PHYS))
     import flat_model
-    flat_model.write_flat(PHYS / 'perabots_d3.xml', ROBOT_MODEL)
+    flat_model.write_flat(PHYS / f'perabots_d{DESIGN}.xml', ROBOT_MODEL)
 
 
 def defaults():
     out = subprocess.run([str(BENCH), 'names'], cwd=ROOT, capture_output=True, text=True, check=True).stdout
-
-    return {k: float(v) for k, v in (line.split() for line in out.splitlines())}
+    d = {k: float(v) for k, v in (line.split() for line in out.splitlines())}
+    d.update(DESIGN_GEOM.get(DESIGN, {}))
+    return d
 
 
 def to_unit(name, val, space):
@@ -118,10 +125,18 @@ def tune(variant, gens=45, pop=14, n=96):
     space = SPACES[variant]
     base = defaults()
     base.update(MODES[variant])
+    # Warm-start Design 4 from the converged Design 3 solution (keeping Design 4's own geometry!) for fast convergence
+    warm = OUT_BASE / f'{variant}_params.txt'
+    sigma0 = 0.22
+    if DESIGN != 3 and warm.exists():
+        for k, v in read_params(warm).items():
+            if k in space:
+                base[k] = v
+        sigma0 = 0.12
     names = list(space)
     x0 = [to_unit(k, base[k], space) for k in names]
-    es = cma.CMAEvolutionStrategy(x0, 0.22, {'bounds': [0, 1], 'popsize': pop, 'maxiter': gens, 'seed': 7,
-                                             'verbose': -9})
+    es = cma.CMAEvolutionStrategy(x0, sigma0, {'bounds': [0, 1], 'popsize': pop, 'maxiter': gens, 'seed': 7,
+                                               'verbose': -9})
     bench = Bench('0.001')
     hist = []
     t0 = time.time()

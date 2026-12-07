@@ -121,13 +121,13 @@ def main():
         ('hand', 'robot', (0.0, 0.0, 0.0), [('hand_x', 'slide', '1 0 0', bx / 1000, 3000.0, 15.0),
                                             ('hand_z', 'slide', '0 0 1', bz / 1000, 3000.0, 15.0)],
          [('d3_wrist', wrist, '0.84 0.21 0.22 1'), ('d3_grip_servo', grip_sv, '0.10 0.10 0.12 1')],
-         [('col_wrist', wrist, None), ('mass_grip_servo', grip_sv, 0.0134)]),
-        ('jaw_l', 'hand', (0.0, 0.0, 0.0), [('jaw_l_x', 'slide', '1 0 0', dx / 1000, 3000.0, 15.0),
-                                            ('jaw_l_y', 'slide', '0 1 0', dy / 1000, 3000.0, 15.0)],
-         [('d3_jaw_l', jaw_l, '0.88 0.11 0.28 1')], [('col_jaw_l', jaw_l, None)]),
-        ('jaw_r', 'hand', (0.0, 0.0, 0.0), [('jaw_r_x', 'slide', '1 0 0', dx / 1000, 3000.0, 15.0),
-                                            ('jaw_r_y', 'slide', '0 1 0', -dy / 1000, 3000.0, 15.0)],
-         [('d3_jaw_r', jaw_r, '0.88 0.11 0.28 1')], [('col_jaw_r', jaw_r, None)]),
+         [('mass_wrist', wrist, None), ('mass_grip_servo', grip_sv, 0.0134)]),   # mass only: its box filled the jaws' gap
+        ('jaw_l', 'hand', (0.0, 0.0, 0.0), [('jaw_l_x', 'slide', '1 0 0', dx / 1000, 1500.0, 8.0),
+                                            ('jaw_l_y', 'slide', '0 1 0', dy / 1000, 1500.0, 8.0)],
+         [('d3_jaw_l', jaw_l, '0.88 0.11 0.28 1')], [('mass_jaw_l', jaw_l, None)]),
+        ('jaw_r', 'hand', (0.0, 0.0, 0.0), [('jaw_r_x', 'slide', '1 0 0', dx / 1000, 1500.0, 8.0),
+                                            ('jaw_r_y', 'slide', '0 1 0', -dy / 1000, 1500.0, 8.0)],
+         [('d3_jaw_r', jaw_r, '0.88 0.11 0.28 1')], [('mass_jaw_r', jaw_r, None)]),
         ('cam_pan', 'robot', PAN, [('cam_pan', 'hinge', '0 0 1', 0.0, 2.0, 0.02)],
          [('d3_arch', arch, '1.0 0.48 0.0 1')], [('col_arch', arch, None)]),
         ('cam_tilt', 'cam_pan', (d3.AX3, 0.0, d3.AZ3), [('cam_tilt', 'hinge', '0 1 0', math.radians(TILT), 2.0, 0.02)],
@@ -207,10 +207,25 @@ def main():
             mm = m.translate([-pos[0], -pos[1], -pos[2]])
             g = mm.volume() * PLA / 1000.0 if kg is None else kg
             nonlocal_total[0] += g * 1000
-            out.append(ind + solid(nm, mm, g, collide=kg is None).strip())
+            out.append(ind + solid(nm, mm, g, collide=(kg is None and not nm.startswith('mass_'))).strip())
         for nm, _, rgba in meshes:   # the camera head is group 2: the camera's own rays start inside it
             grp = 2 if nm == 'd3_cam' else 1
             out.append(f'{ind}  <geom group="{grp}" contype="0" conaffinity="0" type="mesh" mesh="{nm}" rgba="{rgba}" mass="0"/>')
+            if nm in ('d3_jaw_l', 'd3_jaw_r'):
+                # only the finger PAD collides: a thin box around the inner face over the finger's lowest 40 mm. The whole
+                # part's convex hull includes its linkage, which wrapped around the piece (pushed it ahead on the
+                # approach, dragged it away after release)
+                mm_ = next(mm for n_, mm, _ in meshes if n_ == nm).translate([-pos[0], -pos[1], -pos[2]]).to_mesh()
+                V = np.asarray(mm_.vert_properties)[:, :3]
+                left = nm.endswith('_l')
+                zlo = V[:, 2].min()
+                low = V[V[:, 2] < zlo + 40.0]
+                yin = low[:, 1].min() if left else low[:, 1].max()          # the inner face
+                band = low[(low[:, 1] < yin + 6.0)] if left else low[(low[:, 1] > yin - 6.0)]
+                lo, hi = band.min(axis=0), band.max(axis=0)
+                c, sz = (lo + hi) / 2000.0, np.maximum((hi - lo) / 2000.0, 0.0015)
+                out.append(f'{ind}  <geom class="robot" group="3" name="col_{nm[3:]}" type="box" pos="{f(c)}" size="{f(sz)}" mass="0" '
+                           f'condim="4" friction="1.2 0.05 0.0001"/>')
         for c in [x[0] for x in moving if x[1] == b]:
             out += body_xml(c, ind + '  ')
         out.append(f'{ind}</body>')
@@ -232,6 +247,9 @@ def main():
     xml = re.sub(r'    <body name="robot" pos="0 0 0">.*?\n    </body>\n', '\n'.join(L) + '\n', xml, count=1, flags=re.S)
     xml = xml.replace('<mujoco model="perabots">', f'<mujoco model="perabots_{NAME}">', 1)
     xml = xml.replace('</mujoco>', '  <contact>\n' + '\n'.join(excl) + '\n  </contact>\n</mujoco>', 1)
+    # grasp assist for stm32_sim (phys_mujoco.cpp): the piece is welded to the hand while the jaws are closed on it
+    xml = xml.replace('</mujoco>', '  <equality>\n    <weld name="grasp_piece_blue" body1="hand" body2="piece_blue" active="false"/>\n'
+                      '    <weld name="grasp_piece_green" body1="hand" body2="piece_green" active="false"/>\n  </equality>\n</mujoco>', 1)
     out = HERE / f'perabots_{NAME}.xml'
     out.write_text(xml, encoding='utf-8')
     flat_model.write_flat(out, HERE / f'perabots_{NAME}_flat.xml')

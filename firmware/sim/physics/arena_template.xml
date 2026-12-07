@@ -25,7 +25,7 @@
     <geom class="arena" name="chamber_wall_left" type="box" size="0.006 0.049 0.05" pos="0.095 1.275 0.05" rgba="1 1 1 1"/>
     <geom class="arena" name="chamber_wall_right" type="box" size="0.006 0.049 0.05" pos="0.345 1.275 0.05" rgba="1 1 1 1"/>
     <geom class="arena" name="start_marker" type="box" size="0.125 0.125 0.0005" pos="2.315 0.125 0.001" rgba="1 0 0 1"/>
-    <geom class="arena" name="chamber_transition_tile" type="box" size="0.125 0.061 0.0005" pos="0.22 1.275 0.001" rgba="1 0 0 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="chamber_transition_tile" type="box" size="0.125 0.061 0.0005" pos="0.22 1.275 0.001" rgba="1 0 0 1"/>
     <geom class="arena" name="s2_wall_bottom" type="box" size="1.001 0.006 0.05" pos="1.34 1.33 0.05" rgba="1 1 1 1"/>
     <geom class="arena" name="s2_wall_left" type="box" size="0.006 0.506 0.05" pos="0.095 1.83 0.05" rgba="1 1 1 1"/>
     <geom class="arena" name="s2_wall_right" type="box" size="0.006 0.506 0.05" pos="2.335 1.83 0.05" rgba="1 1 1 1"/>
@@ -34,7 +34,7 @@
     <geom class="arena" name="exit_wall_right" type="box" size="0.006 0.049 0.05" pos="2.345 2.385 0.05" rgba="1 1 1 1"/>
     <geom class="arena" name="s2_s3_wall_left" type="box" size="1.0535 0.006 0.05" pos="1.0475 2.44 0.05" rgba="0.02 0.02 0.02 1"/>
     <geom class="arena" name="s2_s3_wall_right" type="box" size="0.0535 0.006 0.05" pos="2.3925 2.44 0.05" rgba="0.02 0.02 0.02 1"/>
-    <geom class="arena" name="exit_transition_tile" type="box" size="0.125 0.055 0.0005" pos="2.22 2.385 0.001" rgba="1 0 0 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="exit_transition_tile" type="box" size="0.125 0.055 0.0005" pos="2.22 2.385 0.001" rgba="1 0 0 1"/>
     <geom class="arena" name="maze_wall_E_r1c1" type="box" size="0.006 0.131 0.05" pos="0.345 1.455 0.05" rgba="1 1 1 1"/>
     <geom class="arena" name="maze_wall_E_r1c4" type="box" size="0.006 0.131 0.05" pos="1.095 1.455 0.05" rgba="1 1 1 1"/>
     <geom class="arena" name="maze_wall_E_r2c2" type="box" size="0.006 0.131 0.05" pos="0.595 1.705 0.05" rgba="1 1 1 1"/>
@@ -58,26 +58,26 @@
     <geom class="arena" name="maze_wall_N_r3c5" type="box" size="0.131 0.006 0.05" pos="1.22 2.08 0.05" rgba="1 1 1 1"/>
     <geom class="arena" name="maze_wall_N_r3c7" type="box" size="0.131 0.006 0.05" pos="1.72 2.08 0.05" rgba="1 1 1 1"/>
     <geom class="arena" name="maze_wall_N_r3c9" type="box" size="0.131 0.006 0.05" pos="2.22 2.08 0.05" rgba="1 1 1 1"/>
-    <geom class="arena" name="maze_tile_blue_r4c7" type="box" size="0.125 0.125 0.0005" pos="1.72 2.205 0.001" rgba="0 0 0.5 1"/>
-    <geom class="arena" name="maze_tile_blue_r3c2" type="box" size="0.125 0.125 0.0005" pos="0.47 1.955 0.001" rgba="0 0 0.5 1"/>
-    <geom class="arena" name="maze_tile_blue_r1c4" type="box" size="0.125 0.125 0.0005" pos="0.97 1.455 0.001" rgba="0 0 0.5 1"/>
-    <geom class="arena" name="maze_tile_green_r3c5" type="box" size="0.125 0.125 0.0005" pos="1.22 1.955 0.001" rgba="0 0.6 0 1"/>
-    <geom class="arena" name="maze_tile_green_r1c9" type="box" size="0.125 0.125 0.0005" pos="2.22 1.455 0.001" rgba="0 0.6 0 1"/>
-    <geom class="arena" name="s3_line_0" type="box" size="0.01 0.31 0.0005" pos="2.22 2.75 0.0005" rgba="0.02 0.02 0.02 1"/>
-    <geom class="arena" name="s3_line_1" type="box" size="0.27 0.01 0.0005" pos="1.96 3.05 0.0005" rgba="0.02 0.02 0.02 1"/>
-    <geom class="arena" name="s3_line_2" type="box" size="0.01 0.3 0.0005" pos="2 3.05 0.0005" rgba="0.02 0.02 0.02 1"/>
-    <geom class="arena" name="s3_line_3" type="box" size="0.13 0.01 0.0005" pos="0.38 3.05 0.0005" rgba="0.02 0.02 0.02 1"/>
-    <geom class="arena" name="s3_line_4" type="box" size="0.01 0.46 0.0005" pos="1.7 3.05 0.0005" rgba="0.02 0.02 0.02 1"/>
-    <geom class="arena" name="s3_line_5" type="box" size="0.01 0.46 0.0005" pos="1.3 3.05 0.0005" rgba="0.02 0.02 0.02 1"/>
-    <geom class="arena" name="s3_line_6" type="box" size="0.01 0.46 0.0005" pos="0.9 3.05 0.0005" rgba="0.02 0.02 0.02 1"/>
-    <geom class="arena" name="s3_line_7" type="box" size="0.01 0.46 0.0005" pos="0.5 3.05 0.0005" rgba="0.02 0.02 0.02 1"/>
-    <geom class="arena" name="s3_line_8" type="box" size="0.61 0.01 0.0005" pos="1.1 2.6 0.0005" rgba="0.02 0.02 0.02 1"/>
-    <geom class="arena" name="s3_line_9" type="box" size="0.61 0.01 0.0005" pos="1.1 2.9 0.0005" rgba="0.02 0.02 0.02 1"/>
-    <geom class="arena" name="s3_line_10" type="box" size="0.61 0.01 0.0005" pos="1.1 3.2 0.0005" rgba="0.02 0.02 0.02 1"/>
-    <geom class="arena" name="s3_line_11" type="box" size="0.61 0.01 0.0005" pos="1.1 3.5 0.0005" rgba="0.02 0.02 0.02 1"/>
-    <geom class="arena" name="collect_green" type="box" size="0.05 0.05 0.0003" pos="2 2.7 0.0008" rgba="0.1 0.75 0.2 1"/>
-    <geom class="arena" name="collect_blue" type="box" size="0.05 0.05 0.0003" pos="2 3.4 0.0008" rgba="0.05 0.1 0.6 1"/>
-    <geom class="arena" name="end_marker" type="box" size="0.125 0.125 0.0005" pos="0.125 3.05 0.001" rgba="1 0 0 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="maze_tile_blue_r4c7" type="box" size="0.125 0.125 0.0005" pos="1.72 2.205 0.001" rgba="0 0 0.5 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="maze_tile_blue_r3c2" type="box" size="0.125 0.125 0.0005" pos="0.47 1.955 0.001" rgba="0 0 0.5 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="maze_tile_blue_r1c4" type="box" size="0.125 0.125 0.0005" pos="0.97 1.455 0.001" rgba="0 0 0.5 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="maze_tile_green_r3c5" type="box" size="0.125 0.125 0.0005" pos="1.22 1.955 0.001" rgba="0 0.6 0 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="maze_tile_green_r1c9" type="box" size="0.125 0.125 0.0005" pos="2.22 1.455 0.001" rgba="0 0.6 0 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="s3_line_0" type="box" size="0.01 0.31 0.0005" pos="2.22 2.75 0.0005" rgba="0.02 0.02 0.02 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="s3_line_1" type="box" size="0.27 0.01 0.0005" pos="1.96 3.05 0.0005" rgba="0.02 0.02 0.02 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="s3_line_2" type="box" size="0.01 0.3 0.0005" pos="2 3.05 0.0005" rgba="0.02 0.02 0.02 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="s3_line_3" type="box" size="0.13 0.01 0.0005" pos="0.38 3.05 0.0005" rgba="0.02 0.02 0.02 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="s3_line_4" type="box" size="0.01 0.46 0.0005" pos="1.7 3.05 0.0005" rgba="0.02 0.02 0.02 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="s3_line_5" type="box" size="0.01 0.46 0.0005" pos="1.3 3.05 0.0005" rgba="0.02 0.02 0.02 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="s3_line_6" type="box" size="0.01 0.46 0.0005" pos="0.9 3.05 0.0005" rgba="0.02 0.02 0.02 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="s3_line_7" type="box" size="0.01 0.46 0.0005" pos="0.5 3.05 0.0005" rgba="0.02 0.02 0.02 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="s3_line_8" type="box" size="0.61 0.01 0.0005" pos="1.1 2.6 0.0005" rgba="0.02 0.02 0.02 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="s3_line_9" type="box" size="0.61 0.01 0.0005" pos="1.1 2.9 0.0005" rgba="0.02 0.02 0.02 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="s3_line_10" type="box" size="0.61 0.01 0.0005" pos="1.1 3.2 0.0005" rgba="0.02 0.02 0.02 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="s3_line_11" type="box" size="0.61 0.01 0.0005" pos="1.1 3.5 0.0005" rgba="0.02 0.02 0.02 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="collect_green" type="box" size="0.05 0.05 0.0003" pos="2 2.7 0.0008" rgba="0.1 0.75 0.2 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="collect_blue" type="box" size="0.05 0.05 0.0003" pos="2 3.4 0.0008" rgba="0.05 0.1 0.6 1"/>
+    <geom contype="0" conaffinity="0" class="arena" name="end_marker" type="box" size="0.125 0.125 0.0005" pos="0.125 3.05 0.001" rgba="1 0 0 1"/>
     <geom class="arena" name="obstacle_1" type="box" size="0.05 0.05 0.05" pos="0.038 1.16 0.05" rgba="0.02 0.02 0.02 1"/>
     <geom class="arena" name="obstacle_2" type="box" size="0.05 0.05 0.05" pos="0.045 0.049 0.05" rgba="0.02 0.02 0.02 1"/>
     <geom class="arena" name="obstacle_3" type="box" size="0.05 0.05 0.05" pos="0.045 0.152 0.05" rgba="0.02 0.02 0.02 1"/>

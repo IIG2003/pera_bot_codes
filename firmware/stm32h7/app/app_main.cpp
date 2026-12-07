@@ -327,9 +327,11 @@ static void mc_task_step() {
         g_t3.step(g_mc, g_tf);
         switch (g_t3.arm()) {
             case trial3::Arm::Ready:   servo::lift_floor(); servo::grip_open();  break;
-            case trial3::Arm::Grip:    servo::lift_floor(); servo::grip_block(); break;
-            case trial3::Arm::Carry:   servo::lift_carry(); servo::grip_block(); break;
-            case trial3::Arm::Lower:   servo::lift_floor(); servo::grip_block(); break;
+            // grip 38 deg: ~2 mm INSIDE the 50 mm piece per side, so the servo keeps pushing (stall torque) and the
+            // piece is held; at 44 deg ("block width") the jaws only touched it and it slid out at the first turn
+            case trial3::Arm::Grip:    servo::lift_floor(); servo::set_target(servo::Channel::Grip, 38.0f); break;
+            case trial3::Arm::Carry:   servo::set_target(servo::Channel::Lift, 0.0f); servo::set_target(servo::Channel::Grip, 38.0f); break;   // high: ~40 mm above the floor
+            case trial3::Arm::Lower:   servo::lift_floor(); servo::set_target(servo::Channel::Grip, 38.0f); break;
             case trial3::Arm::Release: servo::lift_floor(); servo::grip_open();  break;
         }
         servo::set_target(servo::Channel::CamPan, 0.0f);
