@@ -71,6 +71,10 @@ int jnt_pan = -1, jnt_tilt = -1;
 int eq_grasp[2] = {-1, -1}, body_piece[2] = {-1, -1}, body_hand = -1, body_jaw[2] = {-1, -1};
 bool seat_d4 = false;   // Design 4 model (jaw seat 60 mm instead of 67)
 void grasp_assist() {
+    // Off by default since 8 Dec: the jaws + friction alone held and placed both pieces (cube and cylinder, 8/8 runs,
+    // placed 13-25 mm from the board point). SIM_GRASP_ASSIST=1 turns the weld back on.
+    static const bool on = [] { const char *e = std::getenv("SIM_GRASP_ASSIST"); return e && e[0] == '1'; }();
+    if (!on) return;
     if (body_hand < 0 || eq_grasp[0] < 0 || d->time < 1.0) return;   // body positions valid, physics settled
     const bool closed = servo_deg_[1] < 47.0, open = servo_deg_[1] > 50.0;
     const bool holding = d->eq_active[eq_grasp[0]] || (eq_grasp[1] >= 0 && d->eq_active[eq_grasp[1]]);

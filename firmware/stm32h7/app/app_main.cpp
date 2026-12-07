@@ -216,12 +216,19 @@ static motion::Sensors mc_sensors() {
 
 // Trial 3 from the maze's result: our side, the winning position (rulebook: B, G, R, L -> the board)
 static void t3_begin(float x0, float y0, float h0) {
-    const auto mv = mission::solve_from_maze_clues(g_clue_b, g_clue_g, g_clue_r, g_clue_l);
+    bool blue = g_clue_b > g_clue_g;
+#ifdef PB_SIM
+    // SIM_T3_SIDE=GREEN|BLUE (simulator, mission P): play the other piece (cube / cylinder) on the same board
+    if (const char *side = std::getenv("SIM_T3_SIDE")) blue = side[0] == 'B';
+#endif
+    mission::PieceType board[3][3]{};
+    mission::build_board_from_maze_clues(g_clue_b, g_clue_g, g_clue_r, g_clue_l, board);
+    const auto mv = mission::solve_loshu(board, blue ? mission::PieceType::Blue : mission::PieceType::Green);
     const uint8_t target = mv.found ? mission::kLoShuGrid[mv.row][mv.col] : 1U;
     servo::pose_travel();
-    g_t3.start(g_mc, g_clue_b > g_clue_g, target, x0, y0, h0);
+    g_t3.start(g_mc, blue, target, x0, y0, h0);
     g_mc_task = 'P';
-    sdlog::event("trial 3: %s, B=%u G=%u R=%u L=%u -> position %u", g_clue_b > g_clue_g ? "BLUE" : "GREEN", g_clue_b, g_clue_g,
+    sdlog::event("trial 3: %s, B=%u G=%u R=%u L=%u -> position %u", blue ? "BLUE" : "GREEN", g_clue_b, g_clue_g,
                  g_clue_r, g_clue_l, target);
 }
 

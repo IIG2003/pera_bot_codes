@@ -121,9 +121,9 @@ CARRIER4_Z0  =  31.0
 # 2. Sideways on-edge 2x18650 battery right behind wheel wells:
 #    x = -38.0..-18.0, y = -38.5..+38.5, z = 29.5..70.5
 BAT4_POS     = (-38.0, -38.5, DECK_Z1)
-# 3. Vertical XL4015 5A buck bolted above battery (facing forward +X):
-#    x = -34.5..-22.3, y = -26.0..+26.0, z = 73.5..100.0
-XL4_POS      = (-34.5, -26.0, 73.5)
+# 3. Vertical XL4015 5A buck bolted to drop-in deck spine above battery (facing +X, 1.6 mm nut gap to dot-board!):
+#    x = -33.0..-20.8, y = -26.0..+26.0, z = 73.5..100.0
+XL4_POS      = (-33.0, -26.0, 73.5)
 # 4. Vertical 2S BMS right in front of battery, above N20 rear (z = 36.5..56.5, leads clear floor & deck!):
 #    x = -16.0..-10.6, y = -24.0..+24.0, z = 36.5..56.5
 BMS4_POS     = (-16.0, -24.0, 36.5)
@@ -383,11 +383,13 @@ def make_compact_base():
     ])
 
     # Precision 3D-printed internal mounts:
-    # 1. Vertical 70x90 carrier bottom rest & side U-guides (x = -40.5..-38.9 PCB plane, y = +-35.0)
+    # 1. Vertical 70x90 carrier bottom rest & TRUE U-channel card-slot grooves (locks PCB x=-43.1..-41.5 in X, Y & Z!)
     car_guides = union([
-        box(CARRIER4_X0 - 3.0, CARRIER4_X0 + 1.5, -39.0, -35.3, DECK_Z1, WALL_TOP),
-        box(CARRIER4_X0 - 3.0, CARRIER4_X0 + 1.5,  35.3,  39.0, DECK_Z1, WALL_TOP),
-        box(CARRIER4_X0 - 2.0, CARRIER4_X0 + 0.2, -35.0,  35.0, DECK_Z1, CARRIER4_Z0 - 0.1),
+        box(CARRIER4_X0 - 3.7, CARRIER4_X0 + 2.1, -39.0, -32.8, DECK_Z1, WALL_TOP)
+        - box(CARRIER4_X0 - 1.9, CARRIER4_X0 + 0.3, -35.35, -32.0, CARRIER4_Z0 - 0.1, WALL_TOP + 1.0),
+        box(CARRIER4_X0 - 3.7, CARRIER4_X0 + 2.1,  32.8,  39.0, DECK_Z1, WALL_TOP)
+        - box(CARRIER4_X0 - 1.9, CARRIER4_X0 + 0.3,  32.0,  35.35, CARRIER4_Z0 - 0.1, WALL_TOP + 1.0),
+        box(CARRIER4_X0 - 2.3, CARRIER4_X0 + 0.7, -35.0,  35.0, DECK_Z1, CARRIER4_Z0 - 0.1),
     ])
     # 2. Sideways battery divider & positive retention lip (x = -38.0..-18.0, 0.35 mm/side print clearance!)
     bat_guides = union([
@@ -450,9 +452,12 @@ def make_compact_base():
         cuts.append(cyl(LINE4_HX, s * LINE_HOLE_Y, DECK_Z0 - 1.0, DECK_Z1 + 1.0, M3 / 2.0, 20))
     # Shallow 1.4 mm nut-clearance pocket on inside of front wall for front-right pedestal M3 nut (x=22.6, y=-16.5)
     cuts.append(cyl(PED4_DECK_HOLES[3][0], PED4_DECK_HOLES[3][1], WALL_TOP - 4.0, WALL_TOP + 1.0, 3.6, 24))
-    # Rear power switch (Ø6.5) & DC charging jack (Ø8.0)
+    # Rear power switch (Ø6.5) & flush 2S USB-C charging port slot (9.8 x 4.0 mm rounded pill at y=+22, z=48!)
     cuts.append(cyl_axis([BX4_R - 1.0, -22.0, 48.0], [1, 0, 0], 3.25, 6.0, 24))
-    cuts.append(cyl_axis([BX4_R - 1.0,  22.0, 48.0], [1, 0, 0], 4.00, 6.0, 24))
+    cuts.append(M.batch_hull([
+        cyl_axis([BX4_R - 1.0, 22.0 - 2.9, 48.0], [1, 0, 0], 2.0, 6.0, 20),
+        cyl_axis([BX4_R - 1.0, 22.0 + 2.9, 48.0], [1, 0, 0], 2.0, 6.0, 20),
+    ]))
     # Personal team engravings on the blue base (0.6 mm deep, 100% print-ready & zero hole overlap!):
     # 1. Underside (reads left-to-right, upright with nose up when flipped over): "K.A.T.I" + "UOC PD" (Physics Dept)
     kati_cut = _engrave_text('K.A.T.I', -19.0, 0.0, DECK_Z0 - 0.2, DECK_Z0 + 0.65,
@@ -486,6 +491,20 @@ def make_compact_deck():
             DECK4_Z0, CANOPY4_SIDE_Z + 4.0)
         for sx in CANOPY4_SIDE_X for s in (1, -1)
     ])
+    # 2 drop-in vertical spine sockets on the deck (holds XL4015 + upper dot-board rock-solid even with canopy OFF!)
+    xl_x0 = XL4_POS[0]
+    spine_sockets = union([
+        box(xl_x0 - 4.4, xl_x0 + 1.6,
+            (38.9 if s > 0 else -42.65), (42.65 if s > 0 else -38.9),
+            DECK4_Z0, DECK4_Z1 + 5.0)
+        for s in (1, -1)
+    ])
+    spine_slots = union([
+        box(xl_x0 - 2.85, xl_x0 + 0.05,
+            (39.0 if s > 0 else -42.65), (42.65 if s > 0 else -39.0),
+            DECK4_Z0 + 0.8, DECK4_Z1 + 6.0)
+        for s in (1, -1)
+    ])
     # Recessed front boom clearance bay (clears lowered boom & wrist at -48 deg!)
     boom_bay = box(16.0, BX4_F + 4.0, -10.5, 10.5, DECK4_Z0 - 1.0, DECK4_Z1 + 1.0)
     servo_tab_notch = box(
@@ -500,7 +519,32 @@ def make_compact_deck():
         cyl_axis([sx, s * (BODY4_Y - 6.0), CANOPY4_SIDE_Z], [0, s, 0], 1.25, 8.0, 18)   # Ø2.5 mm M3 self-tap pilot
         for sx in CANOPY4_SIDE_X for s in (1, -1)
     ])
-    return (plate - rear_bay + side_tabs) - union([boom_bay, servo_tab_notch, holes, front_cbs, side_holes])
+    return (plate - rear_bay + side_tabs + spine_sockets) - union([boom_bay, servo_tab_notch, holes, front_cbs, side_holes, spine_slots])
+
+
+@functools.lru_cache(maxsize=None)
+def make_compact_spine():
+    """Flat-printing drop-in vertical bulkhead spine (locks into blue deck sockets — ZERO supports!):
+    Holds the vertical XL4015 buck (with 1.6 mm nut clearance to dot-board) AND grips both edges of the
+    vertical 70x90 STM32H7 dot-board so nothing floats or dangles when the grey canopy is removed!
+    """
+    xl_x0, xl_y0, xl_z0 = XL4_POS
+    x_back, x_front = xl_x0 - 2.6, xl_x0 - 0.2              # -35.6 .. -33.2 mm (2.4 mm thick plate)
+    # Upper XL4015 bulkhead wall above sideways battery (z = 72..101 mm) + two legs dropping into deck sockets
+    wall = box(x_back, x_front, -42.4, 42.4, xl_z0 - 1.5, xl_z0 + 27.5)
+    legs = union([
+        box(x_back, x_front, (39.2 if s > 0 else -42.4), (42.4 if s > 0 else -39.2), DECK4_Z0 + 1.0, xl_z0 - 1.0)
+        for s in (1, -1)
+    ])
+    # Upper dot-board TRUE U-channel card-slot rails (2.2 mm groove centered on PCB x=-43.1..-41.5, locks X/Y wobble!)
+    car_arms = union([
+        (box(CARRIER4_X0 - 3.7, x_front, (32.8 if s > 0 else -42.4), (42.4 if s > 0 else -32.8), xl_z0 - 1.5, xl_z0 + 27.5)
+         - box(CARRIER4_X0 - 1.9, CARRIER4_X0 + 0.3, (32.0 if s > 0 else -35.35), (35.35 if s > 0 else -32.0), xl_z0 - 2.5, xl_z0 + 28.5))
+        for s in (1, -1)
+    ])
+    # Clearance notch for dot-board vertical edges (PCB x = -41.5..-39.9, |y| <= 35.0) & 4x M3 XL4015 holes
+    cuts = [cyl_axis([xl_x0 - 3.5, xl_y0 + hx, xl_z0 + hz], [1, 0, 0], M3 / 2.0, 6.0, 18) for hx, hz in lay.XL_HOLES]
+    return union([wall, legs, car_arms]) - union(cuts)
 
 
 @functools.lru_cache(maxsize=None)
@@ -512,9 +556,6 @@ def make_compact_canopy():
     inner = box(x0 + t, x1 - t, -(BODY4_Y - t), BODY4_Y - t, DECK4_Z1 - 1.0, COVER4_Z1 - t)
     shell = outer - inner
 
-    # Internal vertical XL4015 mounting bridge spanning between side walls above the battery!
-    xl_x0, xl_y0, xl_z0 = XL4_POS
-    xl_bridge = box(xl_x0 - 2.6, xl_x0 - 0.2, -(BODY4_Y - t), BODY4_Y - t, xl_z0 - 1.5, xl_z0 + 27.5)
     # Internal flat IMU shelf inside the canopy (100% enclosed, dead-center Y=0, 45-deg cheeks print support-free roof-down!)
     imu_shelf_plate = box(-26.0, x1 - t + 0.2, -16.0, 16.0, 101.0, 103.0)
     imu_cheeks = union([
@@ -524,11 +565,6 @@ def make_compact_canopy():
         for s in (-1, 1)
     ])
     imu_shelf = union([imu_shelf_plate, imu_cheeks])
-    # Upper vertical 70x90 dot-board retention rails inside the canopy (locks top of PCB rock-solid!)
-    car_top_guides = union([
-        box(CARRIER4_X0 - 3.0, CARRIER4_X0 + 1.5, -(BODY4_Y - t), -35.3, DECK4_Z1 + 6.0, 120.5),
-        box(CARRIER4_X0 - 3.0, CARRIER4_X0 + 1.5,  35.3,  (BODY4_Y - t), DECK4_Z1 + 6.0, 120.5),
-    ])
 
     oled_holes = [(OLED4_X0 + hx, OLED4_Y0 + hy) for hx, hy in lay.OLED_HOLES]
     # Joystick rotated +90 deg CCW: (u, v) -> (JOY4_X0 + 26.0 - v, JOY4_Y0 + u)
@@ -546,9 +582,6 @@ def make_compact_canopy():
     for sx in CANOPY4_SIDE_X:
         for s in (1, -1):
             cuts.append(cyl_axis([sx, s * (BODY4_Y - t - 1.0), CANOPY4_SIDE_Z], [0, s, 0], M3 / 2.0, t + 3.0, 18))
-    # 4x M3 through-holes in XL4015 vertical bridge
-    for hx, hz in lay.XL_HOLES:
-        cuts.append(cyl_axis([xl_x0 - 3.5, xl_y0 + hx, xl_z0 + hz], [1, 0, 0], M3 / 2.0, 6.0, 18))
     # 2-step OLED bezel: lower glass pocket from inside + clean upper viewing aperture (leaves 360-deg wall around M2 CBs!)
     cuts.append(box(OLED4_X0 - 0.1, OLED4_X0 + 27.1, OLED4_Y0 + 3.8, OLED4_Y0 + 23.2, UI4_OLED_Z0 + 1.15, COVER4_Z1 - 1.6))
     cuts.append(box(OLED4_X0 + 1.6, OLED4_X0 + 25.4, OLED4_Y0 + 5.2, OLED4_Y0 + 21.6, COVER4_Z1 - t - 1.0, COVER4_Z1 + 1.0))
@@ -599,7 +632,7 @@ def make_compact_canopy():
     dv_r = _diamond_cuts('x', x0, -33.0, 33.0, DECK4_Z1 + 10.0, COVER4_Z1 - 10.0, d_half=3.0, step=8.6)
     if dv_r is not None:
         cuts.append(dv_r)
-    return union([shell, xl_bridge, imu_shelf, car_top_guides] + ui_bosses) - union(cuts)
+    return union([shell, imu_shelf] + ui_bosses) - union(cuts)
 
 
 def make_compact_caster():
@@ -757,10 +790,12 @@ def audit_and_export(export_stls: bool = True):
 
     cradle_l = compact_cradle(1)
     cradle_r = compact_cradle(-1)
+    spine    = make_compact_spine()
 
     stls = [
         ('option4_base_compact',     base,     to_bed(base, False)),                      # flat floor down
         ('option4_deck_compact',     deck,     to_bed(deck, False)),                      # flat plate down
+        ('option4_spine_compact',    spine,    to_bed(spine.rotate([0, 90, 0]), False)),  # flat front plate down (~2500 mm2), arms UP!
         ('option4_canopy_compact',   canopy,   to_bed(canopy, True)),                     # roof down
         ('option4_caster_compact',   caster,   to_bed(caster, True)),                     # wide flange down
         ('option4_pedestal_compact', compact_pedestal(), to_bed(compact_pedestal(), False)),  # foot ears down
@@ -809,6 +844,7 @@ def audit_and_export(export_stls: bool = True):
     solids = [
         ('base', base),
         ('deck', deck),
+        ('spine', spine),
         ('canopy', canopy),
         ('caster', caster),
         ('pedestal', compact_pedestal()),

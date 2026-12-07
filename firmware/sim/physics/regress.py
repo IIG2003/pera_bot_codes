@@ -138,7 +138,7 @@ def trial3_truth():
     """The winning position for the arena's board and maze (independent of the firmware): our side from the tiles,
     win first, else block, else centre / corners (rulebook / mission_brain.hpp solve_loshu order)."""
     t = maze_truth()
-    blue = t['majority'] == 'BLUE'
+    blue = os.environ.get('SIM_T3_SIDE', t['majority'])[0] == 'B'   # SIM_T3_SIDE: mission P with the other piece
     s = Path(sr.MODEL).read_text()
     board = [[None] * 3 for _ in range(3)]
     for px, py, kind in re.findall(r'<body name="board_\d+" pos="([\d.]+) ([\d.]+) [\d.]+"><freejoint/><geom class="arena" type="(\w+)"', s):
