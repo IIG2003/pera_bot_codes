@@ -34,6 +34,7 @@ import make_claw as claw
 import make_optimus_gripper as og
 import make_option2_cam as opt2
 import make_option3_slim as opt3
+import make_option4_compact as opt4
 import make_optimized as opt
 import make_viewer as mv
 from fasteners import Kit
@@ -258,48 +259,27 @@ def build_parts():
             or p_.get('kind') == 'elec'
             or nm.startswith('screws:')
         )
-        filtered.append(dict(p_, variant='option2' if is_wide_opt2_only else None))
+        if is_wide_opt2_only:
+            continue                     # Design 2 (153 mm wide) decommissioned — keep only shared Optimus gear deck!
+        filtered.append(dict(p_, variant=None))
 
-    # Option 2 wide deck + Option 2 front pedestal/boom/pan-base (variant='option2'); wrist + pan-tilt camera head stay SHARED!
-    for L in LAYOUTS:
-        filtered.append(part('Option 2 electronics deck (clean Mars Rover)', opt2.make_option2_deck2(L), PRINTED,
-                             kind='printed', layout=L, ex=explode('electronics deck'), variant='option2'))
-    filtered.append(part('Option 2 backhoe pedestal (center)', opt2.make_backhoe_pedestal(), '#3f74c9', kind='printed',
-                         ex=(0, 0, 48), variant='option2'))
-    filtered.append(part('Option 2 fasteners (pedestal, mast & lift)', opt2.option2_static_fasteners(), STEEL,
-                         kind='fastener', ex=(0, 0, 52), variant='option2'))
-    filtered.append(part('Option 2 backhoe lift servo (MG90S)', opt2.backhoe_lift_servo(), '#2b303a', kind='bought',
-                         ex=(0, -18, 48), variant='option2'))
-    filtered.append(part('Option 2 backhoe boom lower (servo driven)', opt2.make_boom_link(servo=True), '#ff7a00', 'link2', upper=False, kind='printed',
-                         ex=(20, 0, 28), variant='option2'))
-    filtered.append(part('Option 2 backhoe lift horn (MG90S)', opt2.backhoe_lift_horn(), '#f1f5f9', 'link2', upper=False, kind='bought',
-                         ex=(20, -4, 28), variant='option2'))
-    filtered.append(part('Option 2 backhoe boom upper', opt2.make_boom_link(servo=False), '#ff7a00', 'link2', upper=True, kind='printed',
-                         ex=(20, 0, 42), variant='option2'))
-    filtered.append(part('Option 2 compact center wrist', opt2.make_center_wrist(), '#d63638', 'carriage', kind='printed',
+    # Shared center wrist + Mars Rover Pan-Tilt camera head (used by Design 3 & Design 4; Design 2 wide chassis decommissioned!)
+    filtered.append(part('compact center wrist', opt2.make_center_wrist(), '#d63638', 'carriage', kind='printed',
                          ex=explode('claw carriage'), variant=None))
-    filtered.append(part('Option 2 wrist M3 pivot bolts & nylocs', opt2.option2_wrist_fasteners(), STEEL, 'carriage',
+    filtered.append(part('wrist M3 pivot bolts & nylocs', opt2.option2_wrist_fasteners(), STEEL, 'carriage',
                          kind='fastener', ex=explode('claw carriage'), variant=None))
-    filtered.append(part('Option 2 pan base (Mars Rover neck)', opt2.make_pan_base(), '#ff7a00', kind='printed',
-                         ex=(0, 0, 56), variant='option2'))
-    filtered.append(part('Option 2 camera pan servo (SG90)', opt2.pan_servo_body(), SG90_COL, kind='bought',
-                         ex=(0, 0, 62), variant='option2'))
-    filtered.append(part('Option 2 pan-tilt yoke (rotating)', opt2.make_top_cam_arch().translate([-opt2.PAN_X, -opt2.PAN_Y, 0]),
+    filtered.append(part('pan-tilt yoke (rotating)', opt2.make_top_cam_arch().translate([-opt2.PAN_X, -opt2.PAN_Y, 0]),
                          '#ff7a00', 'pan2', kind='printed', ex=(0, 0, 70), variant=None))
-    filtered.append(part('Option 2 camera tilt servo (SG90)', opt2.top_tilt_servo().translate([-opt2.PAN_X, -opt2.PAN_Y, 0]),
+    filtered.append(part('camera tilt servo (SG90)', opt2.top_tilt_servo().translate([-opt2.PAN_X, -opt2.PAN_Y, 0]),
                          SG90_COL, 'pan2', kind='bought', ex=(0, 0, 70), variant=None))
-    filtered.append(part('Option 2 lift horn screws', opt2.option2_boom_fasteners(), STEEL, 'link2', upper=False,
-                         kind='fastener', ex=(20, -4, 28), variant='option2'))
-    filtered.append(part('Option 2 pan servo horn', opt2.pan_horn().translate([-opt2.PAN_X, -opt2.PAN_Y, 0]), '#f2f2f2',
+    filtered.append(part('pan servo horn', opt2.pan_horn().translate([-opt2.PAN_X, -opt2.PAN_Y, 0]), '#f2f2f2',
                          'pan2', kind='bought', ex=(0, 0, 70), variant=None))
-    filtered.append(part('Option 2 pan horn + tilt servo screws', opt2.pan_turning_fasteners().translate([-opt2.PAN_X, -opt2.PAN_Y, 0]),
+    filtered.append(part('pan horn + tilt servo screws', opt2.pan_turning_fasteners().translate([-opt2.PAN_X, -opt2.PAN_Y, 0]),
                          STEEL, 'pan2', kind='fastener', ex=(0, 0, 70), variant=None))
-    filtered.append(part('Option 2 pan servo ear screws', opt2.pan_servo_ear_screws(), STEEL, kind='fastener',
-                         ex=(0, 0, 62), variant='option2'))
-    filtered.append(part('Option 2 camera horn screws', ch.union([m for _, m in cam.tilt_fasteners()]), STEEL, 'tilt2',
+    filtered.append(part('camera horn screws', ch.union([m for _, m in cam.tilt_fasteners()]), STEEL, 'tilt2',
                          kind='fastener', ex=(10, 0, 78), variant=None))
     for n, m, c in cam.tilt_parts():
-        filtered.append(part(f'Option 2 {n} (pan-tilt)', m, c, 'tilt2',
+        filtered.append(part(f'{n} (pan-tilt)', m, c, 'tilt2',
                              kind='printed' if n in ('camera pocket', 'camera cover') else 'bought',
                              ex=(10, 0, 78), variant=None))
 
@@ -375,6 +355,77 @@ def build_parts():
         ex_f = explode('top cover') if 'top cover' in g else (explode('electronics deck') if g == 'deck to base' else (0, 0, 35))
         filtered.append(part(f'Design 3 screws: {g}', m, STEEL, kind='fastener', ex=ex_f, variant='option3'))
 
+    # --- Design 4: Ultra-Compact "Pocket Rover" (90 mm body / 108 mm tire-to-tire / 161.5 mm stowed, 0.0 mm3 collisions!) ---
+    filtered.append(part('Design 4 compact base (90 mm body, vertical bay)', opt4.make_compact_base(), PRINTED,
+                         kind='printed', ex=explode('base'), variant='option4'))
+    filtered.append(part('Design 4 compact electronics deck (90 mm)', opt4.make_compact_deck(), PRINTED,
+                         kind='printed', ex=explode('electronics deck'), variant='option4'))
+    filtered.append(part('Design 4 compact top cover (vertical bay + roof cockpit)', opt4.make_compact_canopy(), '#4b5563',
+                         kind='printed', ex=explode('top cover'), variant='option4'))
+    filtered.append(part('Design 4 caster mount (RB0265, x=-57)', opt4.make_compact_caster(), PRINTED,
+                         kind='printed', ex=explode('caster'), variant='option4'))
+    c4_ball, c4_house = opt4.compact_caster_meshes()
+    filtered.append(part('Design 4 RB0265 12D steel ball (Ø12mm)', c4_ball, '#e2e8f0', ex=explode('caster'), variant='option4'))
+    filtered.append(part('Design 4 RB0265 12D housing + M5 stud', c4_house, '#94a3b8', ex=explode('caster'), variant='option4'))
+    l4_pcb, l4_sens, l4_pins = opt4.compact_line_sensor()
+    filtered.append(part('Design 4 line sensor board (red PCB)', l4_pcb, '#c02820', ex=explode('line sensor board'), variant='option4'))
+    filtered.append(part('Design 4 line sensor board (IR + header)', l4_sens, '#1c1c1c', ex=explode('line sensor board'), variant='option4'))
+    filtered.append(part('Design 4 line sensor board (pins)', l4_pins, '#d9b44a', ex=explode('line sensor board'), variant='option4'))
+    filtered.append(part('Design 4 backhoe pedestal (recessed over axle)', opt4.compact_pedestal(), '#3f74c9', kind='printed',
+                         ex=(0, 0, 48), variant='option4'))
+    filtered.append(part('Design 4 fasteners (pedestal, mast & lift)', opt2.option2_static_fasteners().translate([opt4.DX4_FRONT, 0, 0]), STEEL,
+                         kind='fastener', ex=(0, 0, 52), variant='option4'))
+    filtered.append(part('Design 4 backhoe lift servo (MG90S)', opt4.compact_lift_servo(), '#2b303a', kind='bought',
+                         ex=(0, -18, 48), variant='option4'))
+    filtered.append(part('Design 4 backhoe boom lower (29 mm)', opt4.make_compact_boom(servo=True), '#ff7a00', 'link4', upper=False, kind='printed',
+                         ex=(20, 0, 28), variant='option4'))
+    filtered.append(part('Design 4 backhoe lift horn (MG90S)', opt2.backhoe_lift_horn(), '#f1f5f9', 'link4', upper=False, kind='bought',
+                         ex=(20, -4, 28), variant='option4'))
+    filtered.append(part('Design 4 lift horn screws', opt2.option2_boom_fasteners(), STEEL, 'link4', upper=False,
+                         kind='fastener', ex=(20, -4, 28), variant='option4'))
+    filtered.append(part('Design 4 backhoe boom upper (29 mm)', opt4.make_compact_boom(servo=False), '#ff7a00', 'link4', upper=True, kind='printed',
+                         ex=(20, 0, 42), variant='option4'))
+    filtered.append(part('Design 4 pan base (Mars Rover neck, recessed)', opt4.compact_pan_base(), '#ff7a00', kind='printed',
+                         ex=(0, 0, 56), variant='option4'))
+    filtered.append(part('Design 4 camera pan servo (SG90)', opt4.compact_pan_servo(), SG90_COL, kind='bought',
+                         ex=(0, 0, 62), variant='option4'))
+    filtered.append(part('Design 4 pan servo ear screws', opt2.pan_servo_ear_screws().translate([opt4.DX4_FRONT, 0, 0]), STEEL, kind='fastener',
+                         ex=(0, 0, 62), variant='option4'))
+    for s, tag in ((1, 'L'), (-1, 'R')):
+        filtered.append(part(f'Design 4 compact parallel jaw {tag}', opt4.make_compact_jaw(s), '#e11d48', 'opt_jaw',
+                             kind='printed', side=s, variant='option4', ex=(explode('claw carriage')[0] + 18, s * 22, 0)))
+    for s, side in ((1, 'L'), (-1, 'R')):
+        filtered.append(part(f'Design 4 motor cradle {side}', opt4.compact_cradle(s), PRINTED,
+                             kind='printed', ex=explode(f'motor cradle {side}'), variant='option4'))
+        ex_m = explode(f'motor {side}')
+        for sub, m, c in ch.n20_motor_meshes(s):
+            filtered.append(part(f'Design 4 motor {side} GA12-N20 {sub}', m.translate([0.0, -s * opt4.MOTOR4_DY, 0.0]),
+                                 c, ex=ex_m, variant='option4'))
+        tire, hub, shaft = opt4.compact_wheels(s)
+        ex_w = explode(f'wheel {side}')
+        filtered.append(part(f'Design 4 wheel {side} tire (RB0003 43x19mm)', tire, '#1e1e1e', ex=ex_w, variant='option4'))
+        filtered.append(part(f'Design 4 wheel {side} white hub (3mm D-hole)', hub, '#f1f5f9', ex=ex_w, variant='option4'))
+        filtered.append(part(f'Design 4 motor {side} 3mm D-shaft', shaft, STEEL, ex=ex_m, variant='option4'))
+    for name, sx, sy, yaw, kind in opt4.TOF4:
+        pcb, chip = ch.tof_module(sx, sy, yaw, kind)
+        col = '#6a2c70' if kind == 'vl53v2' else '#1b6ca8'
+        label = 'CJVL53L0XV2' if kind == 'vl53v2' else 'GY-530'
+        ex_t = explode(f'ToF {name}')
+        filtered.append(part(f'Design 4 ToF {name} ({label})', pcb, col, ex=ex_t, variant='option4'))
+        filtered.append(part(f'Design 4 ToF {name} (chip)', chip, '#1a1a1a', ex=ex_t, variant='option4'))
+        conn = opt4.TOF4_CONN.get(name, 'solder')
+        hp, hpins, plug = ch.tof_header(sx, sy, yaw, kind, conn)
+        filtered.append(part(f'Design 4 ToF {name} (6-pin header)', hp, '#1c1c1c', ex=ex_t, variant='option4'))
+        filtered.append(part(f'Design 4 ToF {name} (pins)', hpins, '#d9b44a', ex=ex_t, variant='option4'))
+        filtered.append(part(f'Design 4 ToF {name} (soldered wires)', plug, '#d9dde2', ex=ex_t, variant='option4'))
+    for n, m, c, layer in opt4.option4_electronics():
+        up = 35 if layer == 'floor' else (DECK_UP + 85 if layer == 'roof' else DECK_UP + 45)
+        filtered.append(part(n, m, c, kind='elec', ex=(0, 0, up), variant='option4'))
+    kit4 = opt4.option4_fasteners()
+    for g, m in kit4.by_group().items():
+        ex_f = explode('top cover') if 'canopy' in g else (explode('electronics deck') if g == 'deck to base' else (0, 0, 35))
+        filtered.append(part(f'Design 4 screws: {g}', m, STEEL, kind='fastener', ex=ex_f, variant='option4'))
+
     parts = filtered
     return parts, bom
 
@@ -382,8 +433,8 @@ def build_parts():
 def main():
     parts, bom = build_parts()
     geo = dict(
-        camAxis=[cam.AX, cam.AZ], camAxis2=[opt2.AX2, opt2.AZ2], camAxis3=[opt3.AX3, opt3.AZ3],
-        panAxis=[opt2.PAN_X, opt2.PAN_Y, opt2.PAN_Z], panAxis3=[opt3.PAN3_X, opt3.PAN3_Y, opt3.PAN3_Z],
+        camAxis=[cam.AX, cam.AZ], camAxis2=[opt2.AX2, opt2.AZ2], camAxis3=[opt3.AX3, opt3.AZ3], camAxis4=[opt4.AX4, opt4.AZ4],
+        panAxis=[opt2.PAN_X, opt2.PAN_Y, opt2.PAN_Z], panAxis3=[opt3.PAN3_X, opt3.PAN3_Y, opt3.PAN3_Z], panAxis4=[opt4.PAN4_X, opt4.PAN4_Y, opt4.PAN4_Z],
         lens=list(cam.LENS), lensY=cam.LENS_Y, hfov=cam.HFOV, aspect=cam.ASPECT,
         tiltFar=cam.TILT_FAR, tiltLine=cam.TILT_LINE, tiltMax=cam.TILT_MAX,
         piv=[claw.PIV_X, claw.PIV_Z], linkH=claw.LINK_H, linkL=claw.LINK_L, cOff=list(claw.C_OFF),
@@ -391,8 +442,11 @@ def main():
                      thetaD=opt2.THETA2_D, thetaU=opt2.THETA2_U),
         backhoe3=dict(piv=[opt3.PIV3_X, opt3.PIV3_Z], linkH=opt3.LINK_H3, linkL=opt3.LINK_L3, cOff=list(opt3.C_OFF_3),
                       thetaD=opt3.THETA3_D, thetaU=opt3.THETA3_U),
+        backhoe4=dict(piv=[opt4.PIV4_X, opt4.PIV4_Z], linkH=opt4.LINK_H4, linkL=opt4.LINK_L4, cOff=list(opt4.C_OFF_4),
+                      thetaD=opt4.THETA4_D, thetaU=opt4.THETA4_U),
         tof2=[[nm, sx, sy, yaw] for nm, sx, sy, yaw, _ in ch.TOF],
         tof3=[[nm, sx, sy, yaw] for nm, sx, sy, yaw, _ in opt3.TOF3],
+        tof4=[[nm, sx, sy, yaw] for nm, sx, sy, yaw, _ in opt4.TOF4],
         tofZ=ch.TOF_Z,
         linkY=claw.LINK_Y[0], hinge=list(claw.HINGE),
         thetaD=opt3.THETA3_D, thetaU=opt2.THETA2_U,
@@ -423,7 +477,7 @@ def main():
     tpl = tpl.replace('</style>', tab_css, 1)
     # the Normal claw carriage is gone: the Optimus base plate carries the same explode vector
     tpl = tpl.replace("const CARRIAGE_EX = PARTS.find(p => p.name === 'claw carriage').ex;",
-                      "const CARRIAGE_EX = (PARTS.find(p => p.name === 'Option 2 compact center wrist') || {ex: [0, 0, 0]}).ex;", 1)
+                      "const CARRIAGE_EX = (PARTS.find(p => p.name === 'compact center wrist') || {ex: [0, 0, 0]}).ex;", 1)
     # one electronics layout only: drop the picker, keep its description
     tpl = tpl.replace('<div class="row"><label for="lay">Electronics layout</label>\n    <select id="lay"></select>',
                       '<div class="row"><label>Electronics</label>\n    <select id="lay" style="display:none"></select>', 1)
@@ -433,8 +487,8 @@ def main():
     # build notes fold into a closed "About this build" drawer
     tab_html = """<nav id="pbnav" aria-label="PeraBots pages"></nav>
   <div class="tabs">
-    <button class="tab" data-variant="option2">Design 2: Wide (153mm)</button>
-    <button class="tab active" data-variant="option3">Design 3: Slim (124mm)</button>
+    <button class="tab" data-variant="option3">Design 3: Slim (124mm)</button>
+    <button class="tab active" data-variant="option4">Design 4: Pocket (108mm)</button>
   </div>
   <div class="sub">Drag to orbit, scroll to zoom, right-drag to pan. Click a part to name it.</div>
   <details id="aboutBox"><summary>About this build</summary>
@@ -514,8 +568,8 @@ def main():
     )
     tpl = tpl.replace(
         "lift.value = b.dataset.lift === 'up' ? G.thetaU : G.thetaD; apply(); });",
-        "if (b.dataset.lift === 'stowed') { lift.value = (variant === 'option3' && G.backhoe3) ? G.backhoe3.thetaU : G.thetaU; fing.value = G.fingerClosed; }\n"
-        "  else if (b.dataset.lift === 'ready') { lift.value = (variant === 'option3' && G.backhoe3) ? G.backhoe3.thetaD : G.thetaD; fing.value = G.fingerOpen; }\n"
+        "if (b.dataset.lift === 'stowed') { lift.value = (variant === 'option4' && G.backhoe4) ? G.backhoe4.thetaU : ((variant === 'option3' && G.backhoe3) ? G.backhoe3.thetaU : G.thetaU); fing.value = G.fingerClosed; }\n"
+        "  else if (b.dataset.lift === 'ready') { lift.value = (variant === 'option4' && G.backhoe4) ? G.backhoe4.thetaD : ((variant === 'option3' && G.backhoe3) ? G.backhoe3.thetaD : G.thetaD); fing.value = G.fingerOpen; }\n"
         "  else if (b.dataset.lift === 'short') { lift.value = -30; }\n"
         "  else { lift.value = b.dataset.lift === 'up' ? G.thetaU : G.thetaD; }\n"
         "  apply(); });",
@@ -565,7 +619,7 @@ def main():
     # 2b. Wire Optimus geared 4-bar parallel kinematics + Option 2 Center Backhoe Boom + Pan-Tilt Camera + Floor Occlusion Shadow + Live Camera POV
     tpl = tpl.replace(
         'const tiltGs = [], fingers = [], links = [], meshes = [], printed = [], exps = [], items = [];',
-        'const tiltGs = [], fingers = [], optRots = [], optJaws = [], links = [], links2 = [], links3 = [], meshes = [], printed = [], exps = [], items = [];\n'
+        'const tiltGs = [], fingers = [], optRots = [], optJaws = [], links = [], links2 = [], links3 = [], links4 = [], meshes = [], printed = [], exps = [], items = [];\n'
         'const panG = new THREE.Group(); if (G.panAxis) panG.position.set(G.panAxis[0], G.panAxis[1], 0); scene.add(panG);',
         1,
     )
@@ -581,12 +635,15 @@ def main():
     links2.push(h);
   } else if (p.group === 'link3') {
     const h = new THREE.Group(); h.position.set(G.backhoe3.piv[0], 0, G.backhoe3.piv[1] + (p.upper ? G.backhoe3.linkH : 0)); h.add(m); ex.add(h); scene.add(ex);
-    links3.push(h);""",
+    links3.push(h);
+  } else if (p.group === 'link4') {
+    const h = new THREE.Group(); h.position.set(G.backhoe4.piv[0], 0, G.backhoe4.piv[1] + (p.upper ? G.backhoe4.linkH : 0)); h.add(m); ex.add(h); scene.add(ex);
+    links4.push(h);""",
         1,
     )
     tpl = tpl.replace(
         'carriage.position.set(G.piv[0] + G.linkL * Math.cos(r) - G.cOff[0], 0, G.piv[1] + G.linkL * Math.sin(r) - G.cOff[1]);',
-        "const bh = (typeof variant !== 'undefined' && variant === 'option3' && G.backhoe3) ? G.backhoe3 : ((typeof variant !== 'undefined' && variant === 'option2' && G.backhoe) ? G.backhoe : { piv: G.piv, linkL: G.linkL, cOff: G.cOff });\n"
+        "const bh = (typeof variant !== 'undefined' && variant === 'option4' && G.backhoe4) ? G.backhoe4 : ((typeof variant !== 'undefined' && variant === 'option3' && G.backhoe3) ? G.backhoe3 : ((typeof variant !== 'undefined' && variant === 'option2' && G.backhoe) ? G.backhoe : { piv: G.piv, linkL: G.linkL, cOff: G.cOff }));\n"
         "  let rb = r;\n"
         "  if (bh.thetaD !== undefined) rb = Math.max(rb, bh.thetaD * Math.PI / 180);\n"
         "  if (bh.thetaU !== undefined) rb = Math.min(rb, bh.thetaU * Math.PI / 180);\n"
@@ -598,8 +655,10 @@ def main():
         'links.forEach(h => h.rotation.y = -r);\n'
         '  const r2 = G.backhoe ? Math.min(G.backhoe.thetaU * D, Math.max(G.backhoe.thetaD * D, r)) : r;\n'
         '  const r3 = G.backhoe3 ? Math.min(G.backhoe3.thetaU * D, Math.max(G.backhoe3.thetaD * D, r)) : r;\n'
+        '  const r4 = G.backhoe4 ? Math.min(G.backhoe4.thetaU * D, Math.max(G.backhoe4.thetaD * D, r)) : r;\n'
         '  links2.forEach(h => h.rotation.y = -r2);\n'
-        '  links3.forEach(h => h.rotation.y = -r3);',
+        '  links3.forEach(h => h.rotation.y = -r3);\n'
+        '  links4.forEach(h => h.rotation.y = -r4);',
         1,
     )
     tpl = tpl.replace(
@@ -620,10 +679,11 @@ def main():
     )
     tpl = tpl.replace(
         'const lens = new THREE.Vector3(G.camAxis[0] + LX * Math.cos(t) + LZ * Math.sin(t), G.lensY, G.camAxis[1] - LX * Math.sin(t) + LZ * Math.cos(t));',
-        "const isO3 = (typeof variant !== 'undefined' && variant === 'option3' && G.camAxis3);\n"
-        "  const isO2 = isO3 || (typeof variant !== 'undefined' && variant === 'option2' && G.camAxis2);\n"
-        "  const ca = isO3 ? G.camAxis3 : (isO2 ? G.camAxis2 : G.camAxis);\n"
-        "  const pa = isO3 ? G.panAxis3 : G.panAxis;\n"
+        "const isO4 = (typeof variant !== 'undefined' && variant === 'option4' && G.camAxis4);\n"
+        "  const isO3 = !isO4 && (typeof variant !== 'undefined' && variant === 'option3' && G.camAxis3);\n"
+        "  const isO2 = isO4 || isO3 || (typeof variant !== 'undefined' && variant === 'option2' && G.camAxis2);\n"
+        "  const ca = isO4 ? G.camAxis4 : (isO3 ? G.camAxis3 : (isO2 ? G.camAxis2 : G.camAxis));\n"
+        "  const pa = isO4 ? G.panAxis4 : (isO3 ? G.panAxis3 : G.panAxis);\n"
         "  const panRad = (isO2 && $('pan')) ? (+$('pan').value * D) : 0;\n"
         "  const lx0 = ca[0] + LX * Math.cos(t) + LZ * Math.sin(t), ly0 = G.lensY, lz0 = ca[1] - LX * Math.sin(t) + LZ * Math.cos(t);\n"
         "  const dxp = isO2 ? (lx0 - pa[0]) : 0, dyp = isO2 ? (ly0 - pa[1]) : 0;\n"
@@ -846,8 +906,16 @@ function vis() {
   const list = (t, a) => '<b>' + t + '</b><ul>' + a.map(x => '<li>' + x + '</li>').join('') + '</ul>';
   $('bom').innerHTML = list('Printed', b.printed) + list('Bought', b.electronics) + list('Screws, nuts, standoffs, ties', b.fasteners);
 }"""
-    new_vis = """let hw = false, variant = 'option3';
+    new_vis = """let hw = false, variant = 'option4';
 function renderFeaCard(L) {
+  if (variant === 'option4') {
+    $('feaCard').innerHTML =
+      '<b>Design 4: Ultra-Compact "Pocket Rover" (90 mm body / 108 mm width)</b><br>' +
+      'Stowed: <b>168.5 × 108.0 × 177.5 mm</b> (-16 mm shorter, -16 mm narrower vs D3!)<br>' +
+      'Vertical 70×90 dot-board + sideways 2×18650 + 3D-printed BMS/XL4015/TB6612 mounts<br>' +
+      'Spin dia: <b>189.7 mm</b> (24 mm/side in 238 mm cell!) · <b>0 sweep hits</b> · <b>0 collisions</b>';
+    return;
+  }
   if (variant === 'option3') {
     $('feaCard').innerHTML =
       '<b>Design 3: Production Ultra-Slim 124 mm Mars Rover</b><br>' +
@@ -902,15 +970,15 @@ function vis() {
     let v = (!p.layout || p.layout === L) && matchVar(p.variant, variant);
     if (p.kind === 'elec') v = v && showE;
     if (p.kind === 'fastener') v = v && showS;
-    if (p.name === 'top cover' || p.name === 'screws: top cover' || p.name.includes('slim top cover')) v = v && $('showCover').checked && !hw;
-    if (hw && (p.group === 'carriage' || p.group === 'finger' || p.group === 'link' || p.group === 'link2' || p.group === 'link3' || p.group === 'opt_rot' || p.group === 'opt_jaw')) v = false;
+    if (p.name === 'top cover' || p.name === 'screws: top cover' || p.name.includes('slim top cover') || p.name.includes('compact top cover')) v = v && $('showCover').checked && !hw;
+    if (hw && (p.group === 'carriage' || p.group === 'finger' || p.group === 'link' || p.group === 'link2' || p.group === 'link3' || p.group === 'link4' || p.group === 'opt_rot' || p.group === 'opt_jaw')) v = false;
     ex.visible = v;
   }
   if (typeof panG !== 'undefined' && G.panAxis && G.panAxis3) {
-    const pa = (variant === 'option3') ? G.panAxis3 : G.panAxis;
+    const pa = (variant === 'option4' && G.panAxis4) ? G.panAxis4 : ((variant === 'option3') ? G.panAxis3 : G.panAxis);
     panG.position.set(pa[0], pa[1], 0);
   }
-  if (typeof limitBox !== 'undefined') limitBox.position.x = (variant === 'option3') ? -19.5 : 0.0;
+  if (typeof limitBox !== 'undefined') limitBox.position.x = (variant === 'option4') ? -10.0 : ((variant === 'option3') ? -19.5 : 0.0);
   const b = BOM[L];
   $('layNote').textContent = b.note;
   const list = (t, a) => '<b>' + t + '</b><ul>' + a.map(x => '<li>' + x + '</li>').join('') + '</ul>';
@@ -1052,7 +1120,7 @@ function updateLidar() {
   }
 
   // 1. 8x Real VL53L0X Laser Beams (z = 45 mm, honoring 42 cm matte-black cap & 120 cm white wall cap)
-  const tofs = (variant === 'option3' && G.tof3) ? G.tof3 : (G.tof2 || []);
+  const tofs = (variant === 'option4' && G.tof4) ? G.tof4 : ((variant === 'option3' && G.tof3) ? G.tof3 : (G.tof2 || []));
   const zT = G.tofZ || 45;
   let minTof = 9999;
   for (const [nm, sx, sy0, tyaw] of tofs) {

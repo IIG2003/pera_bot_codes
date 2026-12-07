@@ -6,10 +6,13 @@ module;
 export module rgb_led;
 
 // =============================================================================================
-// KY-016 RGB LED module (common cathode, 150 ohm series resistors on board) = robot status light.
-//   R = PE7 (J3 pin 21), G = PB1 (J3 pin 23), B = PA7 (J3 pin 27), "-" = GND. Plain push-pull
-//   outputs: 7 colours by on/off. Note: at 3.3 V the green / blue dies (Vf ~3.0 V) are dim through
-//   150 ohm; swap those two resistors for ~22 ohm if they must be bright.
+// Alphatronic RGB SMD LED 5050 module (SKU E18 / KY-009, common cathode, silkscreen: - R G B)
+//   IMPORTANT: This 5050 SMD board has NO on-board resistors! Put external series resistors on
+//   the dot-board jumpers to protect the 3.3 V STM32H7 GPIO pins:
+//     R = PE7 (J3 pin 21) -> 100-150 ohm -> JLED J26 (R)
+//     G = PB1 (J3 pin 23) -> 22-47 ohm   -> JLED I26 (G)
+//     B = PA7 (J3 pin 27) -> 22-47 ohm   -> JLED H26 (B)
+//     - = GND             -> direct      -> JLED K26 (-)
 //
 // Status (highest first):
 //   red blinking      fault: SD card error or a ToF sensor missing

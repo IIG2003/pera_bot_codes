@@ -18,7 +18,7 @@ Complete, self-contained mechanical build for Design 3 — 0 collisions (0.0 mm3
        - Centered 2x18650 battery holder (behind N20 encoders -> rock-solid rear CoG!)
        - Vertical 90-deg MD0909 2S 20A BMS + vertical TB6612FNG motor driver (left lower bay)
        - Vertical 90-deg XL4015 5A CC/CV buck (right lower bay)
-       - Full uncut 70 x 90 mm dot-board + DevEBox STM32H743 + 2x AMS1117 + KY-016 rotated 90 deg
+       - Full uncut 70 x 90 mm dot-board + DevEBox STM32H743 + 2x AMS1117 + RGB 5050 SMD rotated 90 deg
          on 4x M3 x 10 mm brass hex standoffs!
        - Level MPU-6050 IMU on front-left deck
        - Roof-cockpit 0.96" SSD1306 OLED + MD1073 5-way joystick recessed cleanly into canopy roof!
@@ -460,7 +460,7 @@ def make_slim_canopy():
         dv = _diamond_cuts('y', sy, x0 + 9.0, 0.0, DECK3_Z1 + 12.0, COVER3_Z1 - 12.0, d_half=3.0, step=8.8)
         if dv is not None:
             cuts.append(dv)
-    # Full seamless 45-deg self-supporting diamond mesh across the rear panel (KY-016 RGB LED shines right through!)
+    # Full seamless 45-deg self-supporting diamond mesh across the rear panel (RGB 5050 SMD LED shines right through!)
     dv_r = _diamond_cuts('x', x0, -40.0, 40.0, DECK3_Z1 + 12.0, COVER3_Z1 - 8.0, d_half=3.0, step=8.6)
     if dv_r is not None:
         cuts.append(dv_r)

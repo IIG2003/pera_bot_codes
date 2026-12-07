@@ -183,9 +183,9 @@ const HDRS_DOT = [
    pins:[['A21','GND','GND'],['B21','3V3','+3V3T'],['C21','SCL','I2C1_SCL'],['D21','SDA','I2C1_SDA']]},
   {ref:'JJOY', name:'5-way joystick', side:'R', note:'Same order as the module header: COM UP DWN LFT RHT MID SET RST (top to bottom).',
    pins:[['V3','COM','GND'],['V4','UP','JOY_UP'],['V5','DWN','JOY_DWN'],['V6','LFT','JOY_LFT'],['V7','RHT','JOY_RHT'],['V8','MID','JOY_MID'],['V9','SET','JOY_SET'],['V10','RST','JOY_RST']]},
-  {ref:'JLED', name:'KY-016 RGB LED (plugs in, stands upright)', side:'B', female:true, module:'ky016',
-   note:'Female 1×4 at H26–K26: R (PE7) · G (PB1) · B (PA7) · GND. The KY-016 pins plug straight in; LED faces away from the DevEBox, clear of its micro-USB. Check your module is printed R G B - in that order.',
-   pins:[['H26','R','LED_R'],['I26','G','LED_G'],['J26','B','LED_B'],['K26','GND','GND']]},
+  {ref:'JLED', name:'RGB SMD 5050 LED (Alphatronic E18 / KY-009, stands upright)', side:'B', female:true, module:'ky016',
+   note:'Female 1×4 at H26–K26: B (PA7) · G (PB1) · R (PE7) · - (GND). Pins plug straight down; 5050 SMD LED faces away from the DevEBox (out the rear mesh). IMPORTANT: No on-board resistors — wire external series resistors inline (R: 100–150 Ω, G/B: 22–47 Ω at 3.3 V)!',
+   pins:[['H26','B','LED_B'],['I26','G','LED_G'],['J26','R','LED_R'],['K26','-','GND']]},
   {ref:'JXS', name:'ToF XSHUT 8…1', side:'R', note:'U4 = sensor 8 down to U11 = sensor 1.',
    pins:[['U4','X8','XSHUT8'],['U5','X7','XSHUT7'],['U6','X6','XSHUT6'],['U7','X5','XSHUT5'],['U8','X4','XSHUT4'],['U9','X3','XSHUT3'],['U10','X2','XSHUT2'],['U11','X1','XSHUT1']]},
   {ref:'JQTR', name:'QTR-8RC signals', side:'R', note:'D8 at U12 down to D1 at U19, LED control at U20. Power from JQP.',
@@ -214,10 +214,10 @@ const LINKS_DOT = [
   {k:'jumper', path:['T2','X2'], net:'GND', why:'J3 pin 4 (GND) to the right GND rail, over W2'},
   {k:'jumper', path:['F1','G1','G27'], net:'+5V', why:'J2 pin 2 (+5V) down column G (under the DevEBox) to the +5V bus'},
   {k:'jumper', path:['V3','X3'], net:'GND', why:'Joystick COM to GND, over W3'},
-  {k:'jumper', path:['S11','H26'], net:'LED_R', why:'J3 pin 21 (PE7) to JLED R, under the DevEBox'},
-  {k:'jumper', path:['S12','I26'], net:'LED_G', why:'J3 pin 23 (PB1) to JLED G, under the DevEBox'},
-  {k:'jumper', path:['S14','J26'], net:'LED_B', why:'J3 pin 27 (PA7) to JLED B, under the DevEBox'},
-  {k:'jumper', path:['K26','K30'], net:'GND', why:'JLED GND down to the GND bus (row 30), over the +5V and 3V3T buses'},
+  {k:'jumper', path:['S14','H26'], net:'LED_B', why:'J3 pin 27 (PA7) to JLED B via 22–47 Ω series resistor, under the DevEBox'},
+  {k:'jumper', path:['S12','I26'], net:'LED_G', why:'J3 pin 23 (PB1) to JLED G via 22–47 Ω series resistor, under the DevEBox'},
+  {k:'jumper', path:['S11','J26'], net:'LED_R', why:'J3 pin 21 (PE7) to JLED R via 100–150 Ω series resistor, under the DevEBox'},
+  {k:'jumper', path:['K26','K30'], net:'GND', why:'JLED - (GND) down to the GND bus (row 30), over the +5V and 3V3T buses'},
 ];
 // Signal links generated from the socket maps: outer pins bridge to the neighbouring header
 // column, inner pins jump over it with insulated wire.

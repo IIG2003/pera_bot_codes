@@ -205,7 +205,9 @@ static void mc_start(char task) {
         if (p.w_kp > 0.003f) p.w_kp = 0.003f;
         if (p.w_max > 2.5f) p.w_max = 2.5f;
         if (p.alpha_max > 20.0f) p.alpha_max = 20.0f;
+        p.track_mm = robot::kTrackMm; p.wheel_mm = robot::kWheelMm;   // the robot's geometry, not the trained set's
         g_mc.configure(p);
+        { auto op = odometry::params(); op.wheelbase_mm = robot::kTrackMm; op.wheel_diameter_mm = robot::kWheelMm; odometry::set_params(op); }
 #else
         g_mc.configure(motion::Params{});
 #endif
@@ -307,6 +309,11 @@ static void mc_task_step() {
             sdlog::event("maze done: %d cells, B=%d G=%d R=%d L=%d (shortest path %d cells) -> %s", mp.visited_count(),
                          mp.count(maze::Blue), mp.count(maze::Green), g_maze.right_turns(), g_maze.left_turns(),
                          g_maze.shortest_len(), g_maze.majority() == maze::Blue ? "BLUE" : "GREEN");
+#ifdef PB_SIM
+            std::fprintf(stderr, "[maze-result] cells %d blue %d green %d right %d left %d path %d majority %s\n", mp.visited_count(),
+                         mp.count(maze::Blue), mp.count(maze::Green), g_maze.right_turns(), g_maze.left_turns(), g_maze.shortest_len(),
+                         g_maze.majority() == maze::Blue ? "BLUE" : "GREEN");   // sim/physics/regress.py checks it
+#endif
             mc_off();
         } else if (g_maze.state() == maze::Runner::Failed) {
             sdlog::event("maze failed at cell (%d,%d) after %d legs", g_maze.row(), g_maze.col(), g_maze.legs_driven());

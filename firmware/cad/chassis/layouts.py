@@ -207,16 +207,20 @@ UI_STANDOFF = 6.0                  # OLED / joystick sit on 6 mm printed posts o
 UI_POST_R = {'M2': 2.6, 'M3': 3.25}  # post radius: OLED (M2 holes) / joystick (M3 holes)
 
 
-def ky016_model():         # KY-016 RGB LED module (Tronic.lk MD0596), 19 x 15 mm, 4 pins out of the short edge
-    """KY-016: black PCB, 5 mm RGB LED (common cathode), 3 x 150 ohm, 4 pins sticking out of one short edge (in plane).
-    Pins: R G B - (cable to JLED on the dot board)."""
+def ky016_model():         # Alphatronic RGB SMD LED 5050 module (SKU E18 / KY-009), 19 x 15 mm, 4 pins (- R G B)
+    """RGB SMD LED 5050 module (common cathode, NO on-board resistors): 19 x 15 x 1.6 mm black PCB,
+    2 x Ø3.0 mm mounting holes on the far corners, white 5.0 x 5.0 x 1.6 mm 5050 SMD LED with glowing lens cup,
+    and 4-pin right-angle header (- R G B) sticking out of the short edge."""
     L, W, t = 19.0, 15.0, 1.6
-    out = {'pcb_black': box(0, L, 0, W, 0, t)}
-    out['led_rgb'] = union([cyl(11.0, 6.5, t, t + 1.0, 2.9, 28), cyl(11.0, 6.5, t + 1.0, t + 6.4, 2.5, 28),
-                            M.sphere(2.5, 28).translate([11.0, 6.5, t + 6.4])])
-    out['chips'] = union([box(4.0, 6.0, y, y + 1.2, t, t + 0.6) for y in (2.0, 4.5, 7.0)])    # resistors
-    ys = [6.0 + (k - 1.5) * PITCH for k in range(4)]
-    out['headers'] = box(0.0, 2.5, ys[0] - 1.27, ys[-1] + 1.27, t, t + 2.5)                       # on top of the board
+    holes = union([cyl(16.0, 2.6, -1.0, t + 1.0, 1.55, 20), cyl(16.0, 12.4, -1.0, t + 1.0, 1.55, 20)])
+    out = {'pcb_black': box(0, L, 0, W, 0, t) - holes}
+    # White 5050 SMD body (5.0 x 5.0 x 1.6 mm) + 6 silver side leads + recessed glowing Ø3.8 mm RGB lens cup
+    out['cap'] = box(7.0, 12.0, 5.0, 10.0, t, t + 1.6) - cyl(9.5, 7.5, t + 0.5, t + 1.8, 1.9, 28)
+    out['led_rgb'] = cyl(9.5, 7.5, t + 0.5, t + 1.55, 1.85, 28)
+    out['metal'] = union([box(6.4, 7.0, y - 0.4, y + 0.4, t, t + 0.7) for y in (5.9, 7.5, 9.1)]
+                         + [box(12.0, 12.6, y - 0.4, y + 0.4, t, t + 0.7) for y in (5.9, 7.5, 9.1)])
+    ys = [7.5 + (k - 1.5) * PITCH for k in range(4)]
+    out['headers'] = box(0.0, 2.5, ys[0] - 1.27, ys[-1] + 1.27, t, t + 2.5)
     out['pins'] = union([box(-6.0, 2.5, y - PIN / 2, y + PIN / 2, t + 1.25 - PIN / 2, t + 1.25 + PIN / 2) for y in ys])
     return out, (L, W)
 
@@ -335,7 +339,7 @@ CONN.update({'J2': [str(n) for n in range(1, 45)], 'J3': [str(n) for n in range(
 
 CARRIER_CONTENTS = ['dot board 7 x 9 cm (24 x 30 holes)', 'DevEBox STM32H743 board (on J2 / J3)', '2x22 female header x 2',
                     '2x AMS1117-3.3 module (UA aux sensors, UT ToF) in 1x3 female sockets',
-                    'KY-016 RGB status LED standing in JLED (1x4 female)',
+                    'RGB SMD LED 5050 module (Alphatronic E18 / KY-009) standing in JLED (1x4 female, +3x external R/G/B resistors)',
                     'male pin headers: ' + ', '.join(h['ref'] for h in DOT['headers'] if not h.get('female')),
                     'tinned wire rails + insulated jumpers (underside)']
 
@@ -392,17 +396,22 @@ def carrier_components():
         zc = t + FEMALE_H + 2.5
         uc = (min(us) + max(us)) / 2
         face = 1.0 if vv > CARRIER_SIZE[1] / 2 else -1.0                        # parts face the nearer board edge
-        if h.get('module') == 'ky016':                       # KY-016 standing in its socket, LED away from the DevEBox
+        if h.get('module') == 'ky016':                       # Alphatronic RGB SMD LED 5050 (KY-009 / E18) standing in JLED, LED facing away from DevEBox!
             z0 = t + FEMALE_H + 0.1                          # PCB bottom edge (pins 6 mm into the socket)
             add(h['ref'], 'pins', union([box(u - PIN / 2, u + PIN / 2, vv - PIN / 2, vv + PIN / 2, t + FEMALE_H - 6.0, z0 + 2.5) for u in us]))
-            ul = lambda y: uc + (y - 6.0)                    # KY local y (across) -> u; local x (along) -> z
-            ky_hole = cyl_y(ul(12.2), vv + 3.0, z0 + 16.4, -4.0, 1.55, 20)     # M3 hole at the far end (photo)
-            add(h['ref'], 'pcb_black', box(ul(0.0), ul(15.0), vv + 0.45, vv + 2.05, z0, z0 + 19.0) - ky_hole)
+            ul = lambda y: uc + (y - 7.5)                    # 15 mm wide PCB centered on 4-pin header (- R G B)
+            ky_holes = union([cyl_y(ul(2.6), vv + 3.0, z0 + 16.0, -4.0, 1.55, 20),
+                              cyl_y(ul(12.4), vv + 3.0, z0 + 16.0, -4.0, 1.55, 20)])
+            add(h['ref'], 'pcb_black', box(ul(0.0), ul(15.0), vv + 0.45, vv + 2.05, z0, z0 + 19.0) - ky_holes)
             add(h['ref'], 'headers', box(min(us) - 1.27, max(us) + 1.27, vv - 2.05, vv + 0.45, z0, z0 + 2.5))
-            led_c = (ul(6.5), z0 + 11.0)
-            add(h['ref'], 'led_rgb', union([cyl_y(led_c[0], vv + 0.45, led_c[1], -1.0, 2.9), cyl_y(led_c[0], vv - 0.55, led_c[1], -5.4, 2.5),
-                                            M.sphere(2.5, 28).translate([led_c[0], vv - 5.95, led_c[1]])]))
-            add(h['ref'], 'chips', union([box(ul(y), ul(y + 1.2), vv - 0.15, vv + 0.45, z0 + 4.0, z0 + 6.0) for y in (2.0, 4.5, 7.0)]))
+            # White 5.0 x 5.0 x 1.6 mm 5050 SMD LED package facing -v (out the rear mesh!) + glowing Ø3.8 mm lens cup
+            led_c = (ul(7.5), z0 + 9.5)
+            smd_body = (box(led_c[0] - 2.5, led_c[0] + 2.5, vv - 1.15, vv + 0.45, led_c[1] - 2.5, led_c[1] + 2.5)
+                        - cyl_y(led_c[0], vv - 0.05, led_c[1], -1.3, 1.9, 28))
+            add(h['ref'], 'cap', smd_body)
+            add(h['ref'], 'led_rgb', cyl_y(led_c[0], vv - 0.05, led_c[1], -1.05, 1.85, 28))
+            add(h['ref'], 'metal', union([box(led_c[0] + sx, led_c[0] + sx + 0.6, vv - 0.25, vv + 0.45, led_c[1] + sz - 0.4, led_c[1] + sz + 0.4)
+                                          for sx in (-3.1, 2.5) for sz in (-1.6, 0.0, 1.6)]))
             continue
         add(h['ref'], 'pins', union([box(u - PIN / 2, u + PIN / 2, vv - PIN / 2, vv + PIN / 2, t + FEMALE_H - 6.0, zc) for u in us]))
         add(h['ref'], 'pcb_blue_mod', box(uc - 5.25, uc + 5.25, vv - 0.6, vv + 0.6, zc, zc + 11.5))

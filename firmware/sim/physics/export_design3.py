@@ -38,6 +38,7 @@ import make_option2_cam as opt2
 import make_option3_slim as d3
 from make_chassis import stl, union
 
+NAME = 'd3'                  # output names: perabots_<NAME>.xml, meshes_<NAME>/ (export_design4.py sets 'd4')
 VIS = HERE / 'meshes_d3'
 THETA = d3.THETA3_U          # travel: stowed (+62 deg)
 ALPHA = og.ALPHA_CLOSED      # jaws closed (10 deg, 37 mm outer width, 0 mm3 ds_f 25-deg cone hit!)
@@ -45,7 +46,7 @@ TILT = 34.0                  # camera tilt at boot (deg, down)
 PLA = 0.00124 * 0.35         # g per mm^3 (printed, with infill)
 WHEEL_MASS = 0.012
 WHEEL_R = 21.9               # true tyre radius (mm)
-QTR_X = 41.3 + d3.LINE3_DX   # line sensor row moved 8 mm inward on Design 3
+QTR_X = 41.3 + d3.LINE3_DX   # line sensor row moved 8 mm inward on Design 3 (export_design4.py overrides)
 QTR_Z = 5.9
 QTR_Y = [28.0 - 8.0 * i for i in range(8)]   # D1 left .. D8 right
 TOF_ORDER = ['ds_f', 'ds_fl45', 'ds_fr45', 'ds_fl70', 'ds_fr70', 'ds_l', 'ds_r', 'ds_b']
@@ -224,17 +225,17 @@ def main():
     excl = [f'    <exclude body1="{a}" body2="{b}"/>' for i, a in enumerate(rbodies) for b in rbodies[i + 1:]]
 
     xml = (HERE / 'arena_template.xml').read_text(encoding='utf-8')
-    xml = xml.replace('meshdir="meshes_visual"', 'meshdir="meshes_d3"')
+    xml = xml.replace('meshdir="meshes_visual"', f'meshdir="meshes_{NAME}"')
     mnames = [v[0] for v in vis] + ['d3_tire_l', 'd3_tire_r'] + [nm for x in moving for nm, _, _ in x[4]]
     meshes = '\n'.join(f'    <mesh name="{nm}" file="{nm}.stl" scale="0.001 0.001 0.001"/>' for nm in mnames)
     xml = xml.replace('  </asset>', meshes + '\n  </asset>', 1)
     xml = re.sub(r'    <body name="robot" pos="0 0 0">.*?\n    </body>\n', '\n'.join(L) + '\n', xml, count=1, flags=re.S)
-    xml = xml.replace('<mujoco model="perabots">', '<mujoco model="perabots_design3">', 1)
+    xml = xml.replace('<mujoco model="perabots">', f'<mujoco model="perabots_{NAME}">', 1)
     xml = xml.replace('</mujoco>', '  <contact>\n' + '\n'.join(excl) + '\n  </contact>\n</mujoco>', 1)
-    out = HERE / 'perabots_d3.xml'
+    out = HERE / f'perabots_{NAME}.xml'
     out.write_text(xml, encoding='utf-8')
-    flat_model.write_flat(out, HERE / 'perabots_d3_flat.xml')
-    print(f'Design 3: {len(mnames)} meshes, {len(moving)} moving bodies, robot ~{total + 2 * WHEEL_MASS * 1000:.0f} g -> {out.name}, perabots_d3_flat.xml')
+    flat_model.write_flat(out, HERE / f'perabots_{NAME}_flat.xml')
+    print(f'{NAME}: {len(mnames)} meshes, {len(moving)} moving bodies, robot ~{total + 2 * WHEEL_MASS * 1000:.0f} g -> {out.name}, perabots_{NAME}_flat.xml')
 
 
 if __name__ == '__main__':

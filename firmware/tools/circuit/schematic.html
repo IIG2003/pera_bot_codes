@@ -184,9 +184,9 @@ const SYMS = [
    bom:['3.3 V regulator, aux sensors', 'AMS1117-3.3 module (MD0493) in a 1x3 female socket: TB6612 logic, encoders, MPU-6050, OLED (~35 mA)']},
   {ref:'U9', val:'AMS1117-3.3 ToF (UT)', x:1420, y:1450, w:150, lab:'BL', left:[['IN','+5V','3']], right:[['OUT','+3V3T','2']], bottom:[['GND','GND','1']],
    bom:['3.3 V regulator, ToF sensors', 'AMS1117-3.3 module (MD0493) in a 1x3 female socket: 8x VL53L0X (~160 mA, peaks ~300 mA)']},
-  {ref:'D1', val:'KY-016 RGB LED', x:1840, y:1300, w:170,
+  {ref:'D1', val:'RGB SMD 5050 (E18/KY-009)', x:1840, y:1300, w:170,
    left:[['R','LED_R','R'],['G','LED_G','G'],['B','LED_B','B']], bottom:[['-','GND','-']],
-   bom:['RGB status LED module', 'KY-016, common cathode, 150 ohm resistors on board (G / B dim at 3.3 V: ~22 ohm for full brightness)']},
+   bom:['RGB status LED module', 'Alphatronic 5050 SMD RGB (SKU E18 / KY-009, - R G B), common cathode, NO on-board resistors — add external series resistors (R: 100-150 ohm, G/B: 22-47 ohm at 3.3 V)']},
   {ref:'M1', val:'Gripper servos (planned)', x:250, y:1250, w:170, lab:'R', right:[], left:[['SIG1','SERVO1','1'],['SIG2','SERVO2','2']],
    bom:['Servos (planned)','Separate 5 V servo supply']},
 ];

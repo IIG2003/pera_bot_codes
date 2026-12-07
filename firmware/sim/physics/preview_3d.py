@@ -580,7 +580,7 @@ def run_firmware(letter, scene, video=None, seconds=180.0):
     started = [False]
     STATE_NAMES = ({0: 'Idle', 1: 'Plan', 2: 'Turn', 3: 'Drive', 4: 'Done', 5: 'Failed', 6: 'BackOff', 7: 'PanScan', 8: 'Cruise', 9: 'Recover'}
                    if letter in ('O', 'o') else   # trial1.hpp Runner::State
-                   {0: 'Idle', 1: 'Enter', 2: 'Settle', 3: 'Align', 4: 'Turn', 5: 'Leg', 6: 'Exit', 7: 'Done', 8: 'Failed', 9: 'Peek'}
+                   {0: 'Idle', 1: 'Enter', 2: 'Settle', 3: 'Align', 4: 'Turn', 5: 'Leg', 6: 'Exit', 7: 'Done', 8: 'Failed', 9: 'Peek', 10: 'Center'}
                    if letter == 'M' else {})       # maze.hpp Runner::State
     fh = [None]
     buf = ['']

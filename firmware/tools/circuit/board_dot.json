@@ -950,15 +950,15 @@
   },
   {
    "ref": "JLED",
-   "name": "KY-016 RGB LED (plugs in, stands upright)",
-   "note": "Female 1×4 at H26–K26: R (PE7) · G (PB1) · B (PA7) · GND. The KY-016 pins plug straight in; LED faces away from the DevEBox, clear of its micro-USB. Check your module is printed R G B - in that order.",
+   "name": "RGB SMD 5050 LED (Alphatronic E18 / KY-009, stands upright)",
+   "note": "Female 1×4 at H26–K26: B (PA7) · G (PB1) · R (PE7) · - (GND). Pins plug straight down; 5050 SMD LED faces away from the DevEBox (out the rear mesh). IMPORTANT: No on-board resistors — wire external series resistors inline (R: 100–150 Ω, G/B: 22–47 Ω at 3.3 V)!",
    "female": true,
    "module": "ky016",
    "pins": [
     {
      "hole": "H26",
-     "label": "R",
-     "net": "LED_R"
+     "label": "B",
+     "net": "LED_B"
     },
     {
      "hole": "I26",
@@ -967,12 +967,12 @@
     },
     {
      "hole": "J26",
-     "label": "B",
-     "net": "LED_B"
+     "label": "R",
+     "net": "LED_R"
     },
     {
      "hole": "K26",
-     "label": "GND",
+     "label": "-",
      "net": "GND"
     }
    ]
@@ -1317,11 +1317,11 @@
   {
    "kind": "jumper",
    "holes": [
-    "S11",
+    "S14",
     "H26"
    ],
-   "net": "LED_R",
-   "why": "J3 pin 21 (PE7) to JLED R, under the DevEBox"
+   "net": "LED_B",
+   "why": "J3 pin 27 (PA7) to JLED B via 22–47 Ω series resistor, under the DevEBox"
   },
   {
    "kind": "jumper",
@@ -1330,16 +1330,16 @@
     "I26"
    ],
    "net": "LED_G",
-   "why": "J3 pin 23 (PB1) to JLED G, under the DevEBox"
+   "why": "J3 pin 23 (PB1) to JLED G via 22–47 Ω series resistor, under the DevEBox"
   },
   {
    "kind": "jumper",
    "holes": [
-    "S14",
+    "S11",
     "J26"
    ],
-   "net": "LED_B",
-   "why": "J3 pin 27 (PA7) to JLED B, under the DevEBox"
+   "net": "LED_R",
+   "why": "J3 pin 21 (PE7) to JLED R via 100–150 Ω series resistor, under the DevEBox"
   },
   {
    "kind": "jumper",
@@ -1348,7 +1348,7 @@
     "K30"
    ],
    "net": "GND",
-   "why": "JLED GND down to the GND bus (row 30), over the +5V and 3V3T buses"
+   "why": "JLED - (GND) down to the GND bus (row 30), over the +5V and 3V3T buses"
   },
   {
    "kind": "bridge",

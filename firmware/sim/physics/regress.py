@@ -34,10 +34,10 @@ GOALS = {'O': (220.0, 1275.0), 'o': (220.0, 1275.0)}   # axle target per mission
 DONE_STATE = {'O': 4, 'o': 4, 'M': 7}                   # the runner's Done state per mission
 
 
-def one_run(mission, scene, seed, limit_s, sim_bin, workdir, port):
+def one_run(mission, scene, seed, limit_s, sim_bin, workdir, port, model_path=None):
     workdir.mkdir(parents=True, exist_ok=True)
     trace, log = workdir / 'trace.txt', workdir / 'firmware.log'
-    env = dict(os.environ, SIM_PHYS='1', SIM_PHYS_MODEL=str(sr.MODEL), SIM_PHYS_SCENE=scene, SIM_PHYS_TRACE=str(trace),
+    env = dict(os.environ, SIM_PHYS='1', SIM_PHYS_MODEL=str(model_path or sr.MODEL), SIM_PHYS_SCENE=scene, SIM_PHYS_TRACE=str(trace),
                SIM_PHYS_CONTACTS='1', SIM_PHYS_SEED=str(seed), SIM_FAST='1', SIM_AUTO_MOT=mission, SIM_AUTO_MOT_MS='3000',
                SIM_STOP_MS=str(int((3.0 + limit_s) * 1000)), SIM_CTRL_PORT=str(port), SIM_UART_PORT=str(port + 1),
                SIM_UART_PEER=str(port + 2))
@@ -64,6 +64,74 @@ def one_run(mission, scene, seed, limit_s, sim_bin, workdir, port):
     return trace, log, time.time() - t0
 
 
+def maze_truth(xml=None):
+    """The arena's maze as the rulebook counts it: tiles (only in dead ends) and the turns along the shortest path from
+    the entrance (cell (0,0) heading north) to the exit cell (3,8), fewest turns among equally short ones."""
+    import heapq
+    s = Path(xml or sr.MODEL).read_text()
+    R, C = 4, 9
+    wall = set()   # (r, c, d) d: 0 N 1 E 2 S 3 W, maze frame (row 0 = entrance side)
+    for kind, r1, c1 in re.findall(r'name="maze_wall_([NE])_r(\d+)c(\d+)"', s):
+        r, c = int(r1) - 1, int(c1) - 1
+        if kind == 'N':
+            wall.add((r, c, 0)); wall.add((r + 1, c, 2))
+        else:
+            wall.add((r, c, 1)); wall.add((r, c + 1, 3))
+    blue = len(re.findall(r'name="maze_tile_blue_', s)); green = len(re.findall(r'name="maze_tile_green_', s))
+    dr, dc = (1, 0, -1, 0), (0, 1, 0, -1)
+    def open_(r, c, d):
+        r2, c2 = r + dr[d], c + dc[d]
+        return 0 <= r2 < R and 0 <= c2 < C and (r, c, d) not in wall
+    start = (0, 0, 0, 0, 0)   # cost, r, c, h, (unused)
+    best = {}
+    pq = [(0, 0, 0, 0, 0, 0)]   # cost, turns_r, turns_l, r, c, h
+    while pq:
+        cost, tr, tl, r, c, h = heapq.heappop(pq)
+        if (r, c, h) in best:
+            continue
+        best[(r, c, h)] = (tr, tl)
+        if (r, c) == (R - 1, C - 1):
+            return {'majority': 'BLUE' if blue > green else 'GREEN', 'blue': blue, 'green': green, 'right': tr, 'left': tl}
+        for d in range(4):
+            if (d - h) % 4 == 2 or not open_(r, c, d):
+                continue
+            rel = (d - h) % 4
+            heapq.heappush(pq, (cost + 1000 + (rel != 0), tr + (rel == 1), tl + (rel == 3), r + dr[d], c + dc[d], d))
+    return {'majority': 'BLUE' if blue > green else 'GREEN', 'blue': blue, 'green': green, 'right': -1, 'left': -1}
+
+
+def true_walls(xml=None):
+    s = Path(xml or sr.MODEL).read_text()
+    wall = set()
+    for kind, r1, c1 in re.findall(r'name="maze_wall_([NE])_r(\d+)c(\d+)"', s):
+        r, c = int(r1) - 1, int(c1) - 1
+        if kind == 'N':
+            wall.add((r, c, 0)); wall.add((r + 1, c, 2))
+        else:
+            wall.add((r, c, 1)); wall.add((r, c + 1, 3))
+    return wall
+
+
+def maze_map_errors(text, xml=None):
+    """Edges the robot filed wrongly: (r, c, side, believed, truth). 1 = open, 2 = wall, 0 = unknown."""
+    wall, R, C = true_walls(xml), 4, 9
+    errs = []
+    for r, c, v, e in re.findall(r'\[maze-map\] (\d+) (\d+) v(\d) e(\d{4})', text):
+        r, c = int(r), int(c)
+        for d in range(4):
+            b = int(e[d])
+            if b == 0:
+                continue
+            r2, c2 = r + (1, 0, -1, 0)[d], c + (0, 1, 0, -1)[d]
+            outer = not (0 <= r2 < R and 0 <= c2 < C)
+            truth = 2 if (outer or (r, c, d) in wall) else 1
+            if (r, c, d) in ((0, 0, 2), (R - 1, C - 1, 0)):
+                truth = 1          # entrance / exit doors
+            if b != truth:
+                errs.append((r, c, 'NESW'[d], 'open' if b == 1 else 'wall', 'open' if truth == 1 else 'wall'))
+    return errs
+
+
 def evaluate(mission, seed, trace, log, wall_s, model, rq):
     text = log.read_text(errors='replace')
     T, Q, start, events, plans = sr.parse(trace, log, model.nq)
@@ -86,7 +154,17 @@ def evaluate(mission, seed, trace, log, wall_s, model, rq):
             r['goal_err_mm'] = round(float(np.hypot(ax - gx, ay - gy)), 1)
     else:
         r['stalls'], r['stall_s'] = 0, 0.0
+    mr = re.search(r'\[maze-result\] cells (\d+) blue (\d+) green (\d+) right (\d+) left (\d+) path (-?\d+) majority (\w+)', text)
+    if mr:
+        r['maze'] = {'cells': int(mr.group(1)), 'blue': int(mr.group(2)), 'green': int(mr.group(3)), 'right': int(mr.group(4)),
+                     'left': int(mr.group(5)), 'path': int(mr.group(6)), 'majority': mr.group(7)}
     ok = r['end_state'] == DONE_STATE.get(mission) and r['resets'] == 0
+    if mission == 'M':
+        r['map_errors'] = maze_map_errors(text)
+        truth = maze_truth()
+        r['maze_truth'] = truth
+        ok = ok and mr is not None and r['maze']['majority'] == truth['majority'] and r['maze']['right'] == truth['right'] \
+            and r['maze']['left'] == truth['left'] and r['contacts'] == 0
     if 'goal_err_mm' in r:
         ok = ok and r['goal_err_mm'] < 60.0
     r['success'] = bool(ok)
@@ -128,10 +206,14 @@ def main():
     ap.add_argument('--limit', type=float, default=120.0, help='mission time limit (s, MCU time)')
     ap.add_argument('--label', default='latest')
     ap.add_argument('--baseline', default=None)
-    ap.add_argument('--bin', default=str(ROOT / 'sim' / 'bin' / 'stm32_sim'))
+    ap.add_argument('--bin', default=None, help='default sim/bin/stm32_sim (Design 3) or stm32_sim_d4 with --design 4')
+    ap.add_argument('--design', type=int, default=3, help='3 (Slim, default) or 4 (Pocket): picks the model and the binary')
     a = ap.parse_args()
     scene = a.scene or ('redb' if a.mission == 'M' else 'start')
-    model = mujoco.MjModel.from_xml_path(str(sr.MODEL))
+    model_path = HERE / f'perabots_d{a.design}.xml'
+    if a.bin is None:
+        a.bin = str(ROOT / 'sim' / 'bin' / ('stm32_sim' if a.design == 3 else f'stm32_sim_d{a.design}'))
+    model = mujoco.MjModel.from_xml_path(str(model_path))
     rq = int(model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, 'robot_free')])
     base_dir = OUT / a.label
     seeds = list(range(a.seed0, a.seed0 + a.runs))
@@ -140,7 +222,7 @@ def main():
     def job(i_seed):
         i, seed = i_seed
         wd = base_dir / f'seed{seed}'
-        trace, log, wall = one_run(a.mission, scene, seed, a.limit, Path(a.bin), wd, 48000 + 10 * i)
+        trace, log, wall = one_run(a.mission, scene, seed, a.limit, Path(a.bin), wd, 48000 + 10 * i, model_path)
         r = evaluate(a.mission, seed, trace, log, wall, model, rq)
         print(f"  seed {seed:3d}: {'ok ' if r['success'] else 'FAIL'} t {r['time_s']} s  plans {r['plans']}  contacts {r['contacts']}"
               f"  stalls {r['stalls']}  resets {r['resets']}  err {r.get('goal_err_mm')} mm  ({r['wall_s']} s wall)")

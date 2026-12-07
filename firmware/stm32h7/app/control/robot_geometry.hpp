@@ -7,6 +7,32 @@
 
 namespace robot {
 
+// PB_DESIGN selects the robot: 3 = Design 3 "Slim" (default), 4 = Design 4 "Pocket" (make_option4_compact.py).
+#ifndef PB_DESIGN
+#define PB_DESIGN 3
+#endif
+#if PB_DESIGN == 4
+// Design 4 "Pocket": 108 mm wide over the tyres, 90 mm body, track 89 mm, rear wall 75.5 mm behind the origin;
+// the same arm / mast moved 7 mm back (PIV4_X 13.5 vs 20.5). Values from make_option4_compact.py (TOF4 etc.).
+inline constexpr float kAxleX = 8.0f;
+inline constexpr float kTrackMm = 89.0f;
+inline constexpr float kWheelMm = 43.8f;
+inline constexpr float kLineAheadMm = 29.3f;       // QTR row at x = 41.3 + LINE4_DX(-4) = 37.3
+inline constexpr float kSpinRadiusMm = 94.9f;      // rear corners (-75.5, +-45): 190 mm circle
+
+struct TofPose { float x, y, yaw_deg; };
+inline constexpr TofPose kTof[8] = {{29.1f, 0.0f, 0.0f},     {25.2f, 29.8f, 45.0f},   {25.2f, -29.8f, -45.0f},
+                                    {-20.5f, 46.5f, 70.0f},  {-20.5f, -46.5f, -70.0f}, {-46.0f, 47.1f, 90.0f},
+                                    {-46.0f, -47.1f, -90.0f}, {-77.6f, 0.0f, 180.0f}};
+inline constexpr float kOutline[3][4] = {
+    {-83.5f, 19.0f, -45.0f, 45.0f},   // body (base 27 mm nose, rear wall -75.5, 90 mm wide)
+    {-22.0f, 22.0f, -54.0f, 54.0f},   // wheels (tyre radius 21.9, outer face 54 mm)
+    {19.0f, 84.0f, -37.0f, 47.0f},    // arm: travel (-48, open) and stowed (+62, closed), 7 mm further back than D3
+};
+inline constexpr float kHalfWidthMm = 54.0f;
+#else
+
+
 inline constexpr float kAxleX = 8.0f;
 inline constexpr float kTrackMm = 105.0f;          // wheel centres (Design 2 was 139)
 inline constexpr float kWheelMm = 43.8f;           // RB0003 tyre, true diameter
@@ -31,4 +57,5 @@ inline constexpr float kOutline[3][4] = {
 };
 inline constexpr float kHalfWidthMm = 62.0f;
 
+#endif
 }  // namespace robot

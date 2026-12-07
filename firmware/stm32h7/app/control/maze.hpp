@@ -75,6 +75,14 @@ struct Map {
         return n;
     }
     // PeraBots_UC majority_is_decided: the lead can't be overturned by the dead ends still open
+#ifdef PB_T1_TRACE
+    void dump() const {   // simulator: the map as the robot believes it (sim/physics/regress.py compares it with the truth)
+        for (int r = 0; r < kRows; ++r)
+            for (int c = 0; c < kCols; ++c)
+                std::fprintf(stderr, "[maze-map] %d %d v%d e%d%d%d%d s%u,%u,%u\n", r, c, visited[r][c] ? 1 : 0, edge[r][c][0], edge[r][c][1],
+                             edge[r][c][2], edge[r][c][3], seen[r][c][0], seen[r][c][1], seen[r][c][2]);
+    }
+#endif
     bool majority_decided() const { const int b = count(Blue), g = count(Green); return b != g && std::abs(b - g) > open_questions(); }
     int count(Color k) const {
         int n = 0;
@@ -151,7 +159,7 @@ inline int plan(const Map &m, int r0, int c0, int h0, bool goal_exit, int &tr, i
 // change of direction within a cell, counted from entering the maze (cell (0,0), heading north) to the last exit
 // cell; turns inside the exit cell (to line up with the exit door) are not counted. Unknown walls count as closed.
 // Among equally short paths, the one with the fewest turns. Returns the path length in cells, -1 if no path.
-inline int shortest_path_turns(const Map &m, int &right, int &left) {
+inline int shortest_path_turns(const Map &m, int &right, int &left, bool unknown_open = false) {
     constexpr int kN = kRows * kCols * 4;
     int cost[kN], prev[kN];
     bool done[kN] = {};
@@ -168,7 +176,7 @@ inline int shortest_path_turns(const Map &m, int &right, int &left) {
         const int h = u & 3, cell = u >> 2, r = cell / kCols, c = cell % kCols;
         if (r == kExitR && c == kExitC) { goal = u; break; }    // the exit cell: whatever turn follows is not counted
         for (int d = 0; d < 4; ++d) {
-            if (m.edge[r][c][d] != Open) continue;
+            if (m.edge[r][c][d] != Open && !(unknown_open && m.edge[r][c][d] == Unknown)) continue;
             const int r2 = r + kDr[d], c2 = c + kDc[d];
             if (!Map::inside(r2, c2)) continue;
             if (((d - h + 4) & 3) == 2) continue;                 // never straight back
@@ -202,7 +210,7 @@ struct Inputs {
 
 class Runner {
 public:
-    enum State : uint8_t { Idle, Enter, Settle, Align, Turn, Leg, Exit, Done, Failed, Peek };
+    enum State : uint8_t { Idle, Enter, Settle, Align, Turn, Leg, Exit, Done, Failed, Peek, Center };
 
     void start(motion::Controller &C) {
         m.init();
@@ -251,7 +259,9 @@ public:
                 // stand still ~0.15 s so the ToF median holds 3 fresh readings, then read the walls
                 if (t - t_state < 0.15f) return;
                 sense(in);
-                if (in.walls.heading_ok && std::fabs(in.walls.heading_err) > 0.026f) {   // > 1.5 deg off the grid
+                // square up to the walls: > 2.5 deg off, at most twice per cell (the wall angle is noisy: it looped 7x)
+                if (in.walls.heading_ok && std::fabs(in.walls.heading_err) > 0.044f && std::fabs(in.walls.heading_err) < 0.14f && aligns_ < 2) {
+                    ++aligns_;
                     C.turn(-in.walls.heading_err * 57.2958f);
                     st = Align; t_state = t;
                     return;
@@ -274,17 +284,67 @@ public:
                 return;
             case Turn:
                 cam_pan_ = 0.0f; cam_tilt_ = 40.0f;
-                if (C.done()) { st = Settle; t_state = t - 0.1f; turned = true; }
+                if (C.done()) {
+                    if (turn_backing_) { turn_backing_ = false; C.turn(turn_rest_deg_); t_state = t; return; }
+                    // did it really turn? (a spin that hits a wall stops part-way and the controller still calls it
+                    // done after its time is up: the next leg then went off at 40-50 deg)
+                    float e = th - grid_th();
+                    while (e > 3.14159265f) e -= 6.2831853f;
+                    while (e < -3.14159265f) e += 6.2831853f;
+                    if (std::fabs(e) > 0.21f && turn_retries_ < 2) {
+                        ++turn_retries_;
+#ifdef PB_T1_TRACE
+                        std::fprintf(stderr, "[maze] t %.2f turn short by %.0f deg at (%d,%d): back off 30 mm, turn the rest\n", t, e * 57.3f, r, c);
+#endif
+                        C.move(-30.0f); turn_backing_ = true; turn_rest_deg_ = -e * 57.2958f; t_state = t;
+                        return;
+                    }
+                    turn_retries_ = 0;
+                    st = Settle; t_state = t - 0.1f; turned = true; aligns_ = 0;
+                }
                 return;
+            case Center: {
+                // dog-leg back to the corridor centre before a spin: turn toward it, drive, turn back, reverse
+                if (!C.done()) return;
+                if (center_phase_ == 0) { C.move(center_d_); }
+                else if (center_phase_ == 1) { C.turn(-center_phi_); }
+                else if (center_phase_ == 2) { C.move(-center_d_ * std::cos(center_phi_ * 0.0174533f)); }
+                else { st = Settle; t_state = t - 0.1f; return; }
+                ++center_phase_;
+                return;
+            }
             case Leg:
                 cam_pan_ = 0.0f;
                 cam_tilt_ = (!reverse && in.walls.front && in.walls.front_mm < 220.0f) ? 54.0f : 40.0f;
                 steer_leg(C, in, !reverse);
                 // brake early for a wall ahead (forwards: the jaws stop 8 mm short of it)
                 // (Design 3's front reaches 91 mm ahead of the axle: it can stop with the axle at the cell centre)
-                if (!reverse && in.walls.front && in.walls.front_mm < kHalf + 2.0f + brake_mm(C)) C.stop();
-                if (reverse && in.tof->ok[sensing::B] && in.tof->mm[sensing::B] + 70.1f < 92.0f + brake_mm(C)) C.stop();
-                if (C.done()) { ++legs; r = tr_; c = tc_; arrive(); return; }
+                // ONCE per leg: stop() restarts the braking move, so calling it every step near the wall meant the
+                // move never finished and the leg timed out (then got marked blocked)
+                if (!braked_ && !reverse && in.walls.front && in.walls.front_mm < kHalf + 2.0f + brake_mm(C)) { C.stop(); braked_ = true; }
+                if (!braked_ && reverse && in.tof->ok[sensing::B] && in.tof->mm[sensing::B] + 70.1f < 92.0f + brake_mm(C)) { C.stop(); braked_ = true; }
+                if (C.done()) {
+                    // where did it really get to? cells actually driven, from the distance along the heading (a leg
+                    // stopped early by a wall it didn't know about used to count as arrived: one cell off from then on)
+                    const float ux = std::cos(grid_th()), uy = std::sin(grid_th());
+                    const float moved = (x - leg_x0_) * ux + (y - leg_y0_) * uy;   // + forwards along h
+                    int n = static_cast<int>(std::lround((reverse ? -moved : moved) / kPitch));
+                    n = n < 0 ? 0 : (n > leg_cells_ ? leg_cells_ : n);
+                    const int sd = reverse ? ((h + 2) & 3) : static_cast<int>(h);
+                    if (n < leg_cells_) {
+                        const int rw = r + kDr[sd] * n, cw = c + kDc[sd] * n;   // stopped here: the way on is a wall
+                        if (Map::inside(rw, cw)) {
+                            m.edge[rw][cw][sd] = Wall;
+                            const int r3 = rw + kDr[sd], c3 = cw + kDc[sd];
+                            if (Map::inside(r3, c3)) m.edge[r3][c3][(sd + 2) & 3] = Wall;
+                        }
+#ifdef PB_T1_TRACE
+                        std::fprintf(stderr, "[maze] t %.2f leg stopped after %d of %d cells (moved %.0f mm): wall filed\n", t, n, leg_cells_, moved);
+#endif
+                    }
+                    r += kDr[sd] * n; c += kDc[sd] * n;
+                    ++legs; arrive(); return;
+                }
                 // stuck (wheels driven, not turning) or far too long: back to the cell it left, call that way blocked
                 // and plan again (PeraBots_UC recover_from_aborted_leg + loop guard; it used to give up: Failed)
                 if (C.stall.stuck || t - t_state > 4.0f + 2.0f * static_cast<float>(leg_cells_)) {
@@ -306,7 +366,12 @@ public:
                 return;
             case Exit:
                 cam_pan_ = 0.0f; cam_tilt_ = 44.0f;
-                if (C.done()) { path_len_ = shortest_path_turns(m, right_, left_); st = Done; }
+                if (C.done()) {
+                    path_len_ = shortest_path_turns(m, right_, left_); st = Done;
+#ifdef PB_T1_TRACE
+                    m.dump();
+#endif
+                }
                 return;
         }
     }
@@ -315,6 +380,18 @@ private:
     static constexpr float kPi2 = 1.5707963f;
     float start_back_mm = 180.0f;   // Red B tile centre (axle) to cell (0,0) centre
 
+    // + = the robot is LEFT of the corridor centre. Both walls: their difference; one wall: its distance vs half a
+    // corridor (119 mm) - the outer walls of the maze and every corner have only one side. ok = false: no wall.
+    static float centre_err(const sensing::Walls &w, bool &ok) {
+        ok = true;
+        if (w.both) return w.centre_err;
+        float e;
+        if (w.left.wall) e = kHalf - w.left.dist;
+        else if (w.right.wall) e = w.right.dist - kHalf;
+        else { ok = false; return 0.0f; }
+        if (std::fabs(e) > 70.0f) { ok = false; return 0.0f; }    // a post or a wall end, not the corridor wall
+        return e;
+    }
     float brake_mm(const motion::Controller &C) const {
         const float v = 0.5f * (C.v_est[0] + C.v_est[1]);
         return v * v / (2.0f * C.P.a_dec);
@@ -378,7 +455,7 @@ private:
         if (m.seen[rr][cc][in.floor_ahead] < 60000) ++m.seen[rr][cc][in.floor_ahead];
     }
 
-    void arrive() { st = Settle; t_state = t; }
+    void arrive() { st = Settle; t_state = t; aligns_ = 0; centers_ = 0; turn_retries_ = 0; }
 
     // read the four sides in maze directions, fix the position from the walls
     void sense(const Inputs &in) {
@@ -387,9 +464,25 @@ private:
         const float fwd = in.walls.front ? w.front_mm : sensing::kFar;
         const float back = in.tof->ok[sensing::B] ? in.tof->mm[sensing::B] + 70.1f : sensing::kFar;
         auto edge_of = [](float d) { return d < 180.0f ? Wall : (d > 260.0f ? Open : Unknown); };
+        // A side wall is judged by the 70 deg sensor: it hits the wall level with the cell centre. The 90 deg side
+        // sensor sits ~53 mm BEHIND the axle: stopped a little short, it saw the previous cell's wall and filed a
+        // wall where the side was open (the maze then had no route). The 90 deg one only confirms: if they
+        // disagree, the 70 deg one wins; without a 70 deg reading the side stays unknown unless the 90 is sure.
+        auto side_of = [&](int i90, int i70) -> uint8_t {
+            float x, y;
+            const bool ok70 = in.tof->ok[i70];
+            float lat70 = sensing::kFar;
+            if (ok70) { sensing::hit(i70, in.tof->mm[i70], x, y); lat70 = std::fabs(y); }
+            else lat70 = sensing::kFar;                       // nothing in range = open
+            float lat90 = sensing::kFar;
+            if (in.tof->ok[i90]) { sensing::hit(i90, in.tof->mm[i90], x, y); lat90 = std::fabs(y); }
+            const uint8_t e70 = edge_of(lat70), e90 = edge_of(lat90);
+            if (e70 == e90) return e70;
+            return e70 != Unknown ? e70 : Unknown;
+        };
         m.set(r, c, h, edge_of(fwd));
-        m.set(r, c, (h + 1) & 3, edge_of(w.right.dist));
-        m.set(r, c, (h + 3) & 3, edge_of(w.left.dist));
+        m.set(r, c, (h + 1) & 3, side_of(sensing::R, sensing::FR70));
+        m.set(r, c, (h + 3) & 3, side_of(sensing::L, sensing::FL70));
         m.set(r, c, (h + 2) & 3, edge_of(back));
         // the cell ahead shows a coloured tile and its far wall is where it should be: tiles lie only in dead ends
         // (rulebook), so it IS one - closed on its other three sides. File it without driving in (PeraBots_UC
@@ -415,16 +508,31 @@ private:
         float along = (x - cx) * ux + (y - cy) * uy, across = -(x - cx) * uy + (y - cy) * ux;
         if (fwd < 180.0f) along = kHalf - fwd;
         else if (back < 180.0f) along = back - kHalf;
-        if (w.both) across = w.centre_err;
+        bool cok = false;
+        const float ce = centre_err(w, cok);
+        if (cok) across = ce;
         x = cx + along * ux - across * uy;
         y = cy + along * uy + across * ux;
-        th = grid_th() + (w.heading_ok ? w.heading_err : (th - grid_th()));
+        // the wall angle only when plausible: at a corner / wall end the 70 and 90 deg sensors hit different walls
+        // and the 'angle' came out up to 20 deg (the robot then drove diagonally into the wrong cells)
+        const bool hok = w.heading_ok && std::fabs(w.heading_err) < 0.14f;
+        th = grid_th() + (hok ? w.heading_err : (th - grid_th()));
+#ifdef PB_T1_TRACE
+        std::fprintf(stderr, "[maze] t %.2f sense (%d,%d) h %d: front %.0f left %.0f right %.0f back %.0f -> edges N%d E%d S%d W%d, fix along %.0f across %.0f"
+                     " | raw L %.0f FL70 %.0f R %.0f FR70 %.0f angL %d angR %d\n",
+                     t, r, c, static_cast<int>(h), fwd, w.left.dist, w.right.dist, back, m.edge[r][c][0], m.edge[r][c][1], m.edge[r][c][2],
+                     m.edge[r][c][3], along, across, in.tof->mm[sensing::L], in.tof->mm[sensing::FL70], in.tof->mm[sensing::R],
+                     in.tof->mm[sensing::FR70], w.left.angle_ok ? 1 : 0, w.right.angle_ok ? 1 : 0);
+#endif
     }
 
     void decide(motion::Controller &C, const Inputs &in) {
         (void)in;
-        // done exploring: every cell seen, or (PeraBots_UC) the majority can no longer change
-        const bool decided = m.majority_decided();
+        // done exploring: every cell seen, or (PeraBots_UC) the majority can no longer change AND the shortest path
+        // is settled (Trial 3 needs its turn counts): unknown walls as closed or as open give the same path
+        int r1, l1, r2, l2;
+        const int len_known = shortest_path_turns(m, r1, l1, false), len_open = shortest_path_turns(m, r2, l2, true);
+        const bool decided = m.majority_decided() && len_known > 0 && len_known == len_open && r1 == r2 && l1 == l2;
         if (decided && !decided_logged_) {
             decided_logged_ = true;
 #ifdef PB_T1_TRACE
@@ -443,10 +551,37 @@ private:
                 st = Exit; t_state = t;
                 return;
             }
+#ifdef PB_T1_TRACE
+            std::fprintf(stderr, "[maze] t %.2f no route (explored %d): FAILED at (%d,%d)\n", t, explored ? 1 : 0, r, c);
+            m.dump();
+#endif
             st = Failed; return;
         }
         const int rel = (d - h + 4) & 3;
+#ifdef PB_T1_TRACE
+        std::fprintf(stderr, "[maze] t %.2f at (%d,%d) h %d pos (%.0f,%.0f) th %.1f -> dir %d rel %d run %d target (%d,%d)%s\n", t, r, c,
+                     static_cast<int>(h), x, y, th * 57.3f, d, rel, run, tr_, tc_, explored ? " [to exit]" : "");
+#endif
         if (rel == 1 || rel == 3) {                     // 90 deg turn on the spot, then the leg (next pass)
+            // off the corridor centre by more than 10 mm: the spin circle would reach a wall (Design 3 has 13 mm to
+            // spare in a 238 mm corridor, Design 4 24 mm). Dog-leg back to the centre first (once per cell).
+            {
+                const float ux = std::cos(grid_th()), uy = std::sin(grid_th());
+                const float across = -(x - c * kPitch) * uy + (y - r * kPitch) * ux;   // + = left of the centre line
+                bool cok = false;
+                (void)centre_err(in.walls, cok);
+                if (cok && std::fabs(across) > 10.0f && centers_ < 1) {
+                    ++centers_;
+                    center_phi_ = across > 0.0f ? -25.0f : 25.0f;            // turn toward the centre
+                    center_d_ = std::fabs(across) / std::sin(25.0f * 0.0174533f);
+                    if (center_d_ > 120.0f) center_d_ = 120.0f;
+#ifdef PB_T1_TRACE
+                    std::fprintf(stderr, "[maze] t %.2f at (%d,%d) %.0f mm off the centre before a spin: dog-leg back\n", t, r, c, across);
+#endif
+                    C.turn(center_phi_); center_phase_ = 0; st = Center; t_state = t;
+                    return;
+                }
+            }
             if (turned) { turned = false; }
             C.turn(rel == 1 ? -90.0f : 90.0f);
             h = static_cast<Dir>(d);
@@ -464,6 +599,7 @@ private:
         const float along_now = (x - c * kPitch) * ux + (y - r * kPitch) * uy;
         const float dist = (reverse ? -kPitch : kPitch) * static_cast<float>(run) - along_now;
         C.move(dist);
+        braked_ = false; leg_x0_ = c * kPitch; leg_y0_ = r * kPitch;   // the leg counts from the cell centre
         st = Leg; t_state = t;
     }
 
@@ -471,10 +607,11 @@ private:
     void steer_leg(motion::Controller &C, const Inputs &in, bool forwards) {
         const auto &w = in.walls;
         float target = C.heading_rad();                                    // keep what we have, unless...
-        if (w.heading_ok) target = C.heading_rad() - w.heading_err;        // ...square to the walls
+        if (w.heading_ok && std::fabs(w.heading_err) < 0.14f) target = C.heading_rad() - w.heading_err;   // ...square to the walls (if plausible)
         else target = C.move_heading();
-        if (w.both) {
-            float e = w.centre_err;
+        bool ok = false;
+        float e = centre_err(w, ok);
+        if (ok) {
             e = e > 30.0f ? 30.0f : (e < -30.0f ? -30.0f : e);
             target += (forwards ? -1.0f : 1.0f) * 0.004f * e;
         }
@@ -486,8 +623,11 @@ private:
     State st = Idle;
     int r = 0, c = 0, tr_ = 0, tc_ = 0, legs = 0, right_ = 0, left_ = 0, path_len_ = -1;
     Dir h = N;
-    bool reverse = false, turned = false, decided_logged_ = false;
-    int leg_cells_ = 1, leg_dir_ = 0, aborts_ = 0;
+    bool reverse = false, turned = false, decided_logged_ = false, braked_ = false;
+    int leg_cells_ = 1, leg_dir_ = 0, aborts_ = 0, aligns_ = 0;
+    float leg_x0_ = 0.0f, leg_y0_ = 0.0f, turn_rest_deg_ = 0.0f, center_phi_ = 0.0f, center_d_ = 0.0f;
+    int turn_retries_ = 0, centers_ = 0, center_phase_ = 0;
+    bool turn_backing_ = false;
     uint8_t peek_mask_ = 0;
     float cam_pan_ = 0.0f, cam_tilt_ = 40.0f;
     float x = 0, y = 0, th = kPi2, h_ref = 0, d_ref = 0, t = 0, t_state = 0;

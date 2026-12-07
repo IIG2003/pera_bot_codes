@@ -123,16 +123,18 @@ const GROUPS = [
  {id:'ui', title:'Display and controls', note:'', rows:[
   {item:'0.96" SSD1306 OLED, I2C, yellow/blue', qty:1, buy:1, code:'DM0025', uses:'Diagnostic screen + menu (START, calibrate)', tags:['have']},
   {item:'5-way joystick + SET + RST module', qty:1, buy:1, code:'MD1073', price:470, uses:'Menu keys (replaces the two push buttons)', tags:[]},
-  {item:'KY-016 RGB LED module', qty:1, buy:1, code:'MD0596', uses:'Status light (replaces the two LEDs)', tags:[]},
+  {item:'RGB SMD LED Board Module 5050 (Alphatronic E18 / KY-009)', qty:1, buy:1, code:'E18', price:100, uses:'Status light (- R G B pinout; requires external series resistors)', tags:['have']},
  ]},
  {id:'board', title:'Board and wiring (shared bulk)', note:'Header strips are cut to length: one strip type each covers every socket and header on the board.', rows:[
   {item:'Double-sided dot board 7 × 9 cm (24 × 30 holes)', qty:1, buy:2, code:'', uses:'Carrier board (1 spare for mistakes)', tags:[]},
-  {item:'Female header 1 × 40, 2.54 mm', qty:4, buy:5, code:'', uses:'DevEBox sockets 4 × 22 pins, AMS1117 sockets 2 × 3, KY-016 socket 1 × 4 (98 pins)', tags:['bulk']},
+  {item:'Female header 1 × 40, 2.54 mm', qty:4, buy:5, code:'', uses:'DevEBox sockets 4 × 22 pins, AMS1117 sockets 2 × 3, RGB 5050 socket 1 × 4 (98 pins)', tags:['bulk']},
   {item:'Male header 1 × 40, 2.54 mm', qty:2, buy:3, code:'', uses:'All 15 board connectors: motors, encoders, camera, servos, I2C, ToF, joystick, QTR, power (69 pins)', tags:['bulk']},
   {item:'Dupont jumper wires F-F 20 cm, 40 pack', qty:2, buy:2, code:'', uses:'ToF, QTR, MPU, OLED, joystick, ESP32-CAM leads (~70 wires)', tags:['bulk']},
   {item:'Silicone wire 22 AWG red + black, 2 m each', qty:1, buy:1, code:'', uses:'Battery → BMS → switch → XL4015 → board power', tags:[]},
   {item:'Solid tinned wire 0.5 mm (or 26–30 AWG wire-wrap)', qty:1, buy:1, code:'', uses:'25 jumpers and 9 bus runs on the board underside', tags:[]},
   {item:'10 kΩ resistor', qty:1, buy:5, code:'', uses:'TB6612 STBY pull-down', tags:[]},
+  {item:'150 Ω resistor (1/4 W)', qty:1, buy:5, code:'', uses:'RGB 5050 Red (PE7) series current limiter at 3.3 V', tags:[]},
+  {item:'33 Ω resistor (1/4 W, or 22–47 Ω)', qty:2, buy:5, code:'', uses:'RGB 5050 Green (PB1) & Blue (PA7) series current limiters at 3.3 V', tags:[]},
   {item:'Heat-shrink tube assortment', qty:1, buy:1, code:'', uses:'Power joints, soldered ToF leads', tags:[]},
  ]},
  {id:'fix', title:'Screws, nuts and standoffs', note:'Seven bulk items cover the whole robot: no countersunk screws, no odd lengths. Quantities include spares. The servo-bag screws come free with the servos.', rows:[

@@ -25,7 +25,10 @@ board("dongle_sim", function ()
 end)
 
 -- STM32H743 app (C++23 modules) on the register/HAL model in stm32shim/
-target("stm32_sim")
+-- stm32_sim = Design 3 (default robot), stm32_sim_d4 = Design 4 "Pocket" (PB_DESIGN=4, robot_geometry.hpp)
+for _, v in ipairs({{"stm32_sim", 3}, {"stm32_sim_d4", 4}}) do
+target(v[1])
+    add_defines("PB_DESIGN=" .. v[2])
     set_kind("binary")
     set_languages("c11", "c++23")
     set_toolchains("llvm", { sdkdir = "/opt/homebrew/opt/llvm" })
@@ -48,6 +51,7 @@ target("stm32_sim")
             target:add("ldflags", libs[1], "-Wl,-rpath," .. fw, {force = true})   -- install name: @rpath/mujoco.framework/...
         end
     end)
+end
 
 -- Drive-train check: kinematic model vs MuJoCo on identical pin-level commands
 target("phys_check")
