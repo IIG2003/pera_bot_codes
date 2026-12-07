@@ -82,9 +82,9 @@ tr.got td:not(.ck){color:var(--soft)}tr.got .item{text-decoration:line-through}
   <div id="groups"></div>
   <section class="card">
     <h2>Screws: buy two lengths, cut the rest</h2>
-    <p>The 3D model uses eight M3 and two M2 lengths. Buy long screws in bulk and cut them down instead. Thread a nut on first, cut with the stripping-pliers bolt cutter or a hacksaw, file the end, then unscrew the nut: it reforms the first thread.</p>
+    <p>No M2 screws are needed (not sold locally): the 3D model uses eight M3 lengths, and the servos' own bag screws hold the servo tabs, horns and the hand pinion. Buy long screws in bulk and cut them down instead. Thread a nut on first, cut with the stripping-pliers bolt cutter or a hacksaw, file the end, then unscrew the nut: it reforms the first thread.</p>
     <div class="cut" id="cut"></div>
-    <p class="note">Self-tapping goes only into printed plastic: deck corners (Ø2.6 pilots), pedestal and mast (Ø2.6, 9 mm deep), canopy sides (Ø2.5). The OLED (M2) and the joystick (M3 × 10) take nuts under the board, the motor cradles take M3 × 16 through the floor counterbores, and the caster's M5 nut drops into the hex slot open on top of the caster block before it is bolted down. In the hand every nut drops into a hex pocket (5.8 mm across flats), so no spanner is needed inside it.</p>
+    <p class="note">Self-tapping goes only into printed plastic: deck corners (Ø2.6 pilots), pedestal and mast (Ø2.6, 9 mm deep), canopy sides (Ø2.5). The OLED is held by 4 M3 × 6 edge clamps (washer + nut under the board edge), the joystick (M3 × 10) takes nuts under the board, the motor cradles take M3 × 16 through the floor counterbores, and the caster's M5 nut drops into the hex slot open on top of the caster block before it is bolted down. In the hand every nut drops into a hex pocket (5.8 mm across flats), so no spanner is needed inside it.</p>
   </section>
 </main>
 <script>
@@ -140,11 +140,10 @@ const GROUPS = [
  {id:'fix', title:'Screws, nuts and standoffs', note:'Bulk hardware covering KATI (Design 4 "Pocket"). Quantities include spares; cut odd lengths from M3 × 20 / M3 × 10.', rows:[
   {item:'M3 × 30 pan-head bolt', qty:3, buy:6, code:'', uses:'Pedestal upper boom pivot ×1 + wrist clevis pivots ×2 (with nylocs)', tags:['bulk']},
   {item:'M3 × 20 pan-head screw', qty:16, buy:25, code:'', uses:'Cut to 16 (motor cradles ×4, hand idlers ×2), 14 (hand masters ×2, inner jaw pivots ×2), 12 (mast top ×2, outer jaw pivots ×2)', tags:['bulk']},
-  {item:'M3 × 10 pan-head screw', qty:48, buy:60, code:'', uses:'Deck corners ×4, pedestal foot ×4, caster ×2, joystick ×4, ds_b ToF ×1; cut to 8 (ToF ×12) and 6 (line sensor ×4, canopy sides ×4, XL4015 ×4, roof RGB ×2)', tags:['bulk']},
-  {item:'M3 hex nut', qty:36, buy:50, code:'', uses:'ToF ×13, cradles ×4, caster ×2, pedestal foot ×4, XL4015 ×4, joystick ×4, roof RGB ×2, hand gear pivots ×4', tags:['bulk']},
+  {item:'M3 × 10 pan-head screw', qty:52, buy:60, code:'', uses:'Deck corners ×4, pedestal foot ×4, caster ×2, joystick ×4, ds_b ToF ×1; cut to 8 (ToF ×12) and 6 (line sensor ×4, canopy sides ×4, XL4015 ×4, roof RGB ×2, OLED clamps ×4)', tags:['bulk']},
+  {item:'M3 hex nut', qty:40, buy:50, code:'', uses:'ToF ×13, cradles ×4, caster ×2, pedestal foot ×4, XL4015 ×4, joystick ×4, roof RGB ×2, OLED clamps ×4, hand gear pivots ×4', tags:['bulk']},
   {item:'M3 nyloc nut', qty:9, buy:15, code:'', uses:'Turning joints: jaw pivots ×4, wrist pivots ×2, upper boom pivot ×1, plus spares', tags:['bulk']},
-  {item:'M2 × 8 pan-head / self-tapping screw', qty:12, buy:20, code:'', uses:'OLED cockpit ×4 (cut to 6), lift/pan servo ears ×4, tilt horn + hand pinion ×3 (or servo-bag screws)', tags:['bulk']},
-  {item:'M2 hex nut', qty:4, buy:10, code:'', uses:'OLED 0.96" roof cockpit mounting ×4 (underneath PCB)', tags:['bulk']},
+  {item:'M3 flat washer (7 mm OD)', qty:4, buy:10, code:'', uses:'OLED edge clamps ×4 (under the board, with an M3 nut)', tags:['bulk']},
   {item:'M5 hex nut', qty:1, buy:4, code:'', uses:'RB0265 ball caster M5 stud (drops into top hex pocket of option4_caster_compact)', tags:['bulk']},
   {item:'M3 × 15 standoff, female-female', qty:2, buy:4, code:'', uses:'MD0167 IR line sensor under front nose ears (Design 4 needs no dot-board standoffs)', tags:[]},
  ]},
@@ -163,8 +162,7 @@ const CUTS = [
  ['M3 × 10', 'as is', '25 (ToF, camera tower / pivot, masts, deck corners, caster, joystick + nuts, top cover)'],
  ['M3 × 8', 'cut from M3 × 10', '10 (ToF sensors)'],
  ['M3 × 6', 'cut from M3 × 10', '15 (dot board standoffs, line sensor, XL4015 bosses)'],
- ['M2 × 8 pan-head', 'as is', '16 (module clamps, OLED + M2 nuts (cut to 6), servo tabs)'],
- ['M2 × 6 self-tapping', 'servo bag, or cut M2 × 8', '3 (tilt horn, hand pinion)'],
+ ['Servo-bag screws', 'come with each servo', 'servo tabs, tilt horn, hand pinion'],
 ];
 
 // ============================== STATE (this browser only) =================================

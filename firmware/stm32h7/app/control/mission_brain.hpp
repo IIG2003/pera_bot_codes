@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #ifdef PB_T1_TRACE
 #include <cstdio>
 #endif
@@ -458,6 +459,27 @@ public:
         margin_cells = keep;
         return near_ok && (t >= 1.0f || segment_clear(mx, my, bx, by, 0.0f));
     }
+    // Driving straight from a to b while pointing at `heading` (driving backwards keeps the robot's heading: the
+    // segment's own direction would put the arm at the back). The first 60 mm count only the exact surfaces.
+    bool drive_clear(float ax, float ay, float bx, float by, float heading, bool *still_touching = nullptr) {
+        const float L = std::hypot(bx - ax, by - ay);
+        const int n = static_cast<int>(L / 8.0f) + 1;
+        const int keep = margin_cells;
+        margin_cells = 0;
+        const bool stuck = outline_hits(ax, ay, heading);   // already touching (map or real): moving off is the point
+        // touching: the first 60 mm may still touch (sliding off the cube), up to 120 mm only the exact surfaces count
+        const float skip = stuck ? 60.0f : 0.0f, exact = stuck ? 120.0f : 60.0f;
+        if (stuck && L < skip) { margin_cells = keep; if (still_touching) *still_touching = true; return false; }
+        bool ok = true;
+        for (int k = 0; k <= n && ok; ++k) {
+            const float t = static_cast<float>(k) / n, d = t * L;
+            if (d < skip) continue;
+            margin_cells = d < exact ? 0 : keep;
+            if (outline_hits(ax + (bx - ax) * t, ay + (by - ay) * t, heading)) ok = false;
+        }
+        margin_cells = keep;
+        return ok;
+    }
     // Driving straight from a to b: the outline (at the segment's heading) touches nothing, checked every 8 mm
     bool segment_clear(float ax, float ay, float bx, float by, float travel) const {
         (void)travel;
@@ -485,8 +507,10 @@ public:
         // grid searches per call: planning must never freeze the robot. Each margin gets its OWN share (8 + 8 + 12 =
         // the old 28): with one shared budget a tight spot spent all 28 on the 18 mm margin and the 12 / 6 mm tries
         // never ran, so the robot stood there re-planning "no route" for the rest of the run
-        static constexpr int kBudget[4] = {0, 12, 8, 8};
-        for (int mc = 3; mc >= 1; --mc) {   // 18 mm, then 12 mm, then 6 mm; never 0!
+        // Last resort, exact surfaces (mc 0): a jittered layout left Design 4 a 180 mm lane (36 mm a side) as the only
+        // way on; refusing it trapped the robot for the rest of the run. Only after every margin failed.
+        static constexpr int kBudget[4] = {8, 12, 8, 8};
+        for (int mc = 3; mc >= 0; --mc) {   // 18 mm, then 12 mm, then 6 mm, then the exact surfaces
             if (tick) tick();
             budget_ = kBudget[mc];
             margin_cells = mc;
@@ -502,18 +526,27 @@ public:
             const bool tight = pass == 1;
             const int r = route_core(sx, sy, heading, gx, gy, out, tight);
             if (r > 0) return r;
-            if (r == 0) continue;
+            if (r == 0 && margin_cells > 0) continue;   // last tier: also try "straight on first" (a narrow lane the
+                                                        // robot already points along, where no turn fits)
             // the first turn doesn't fit where the robot stands: drive straight on (or back) first, then route
             // (in a corridor narrower than the 246 mm the jaws sweep, the robot can't turn at all: it has to drive
             //  along it to where it opens up; backwards counts too)
             bool blocked[2] = {false, false};
+            if (budget_ < 6) budget_ = 6;   // the drive-out search gets its own tries
             for (float d = 25.0f; d <= 1500.0f; d += 25.0f) {
                 if (tick) tick();
                 for (int sgn = 1; sgn >= -1; sgn -= 2) {
                     if (budget_ <= 0) return 0;
                     if (blocked[sgn > 0 ? 0 : 1]) continue;
                     const float px = sx + sgn * d * std::cos(heading), py = sy + sgn * d * std::sin(heading);
-                    if (!segment_clear(sx, sy, px, py, tight ? kTravelTightMm : kTravelMm)) { blocked[sgn > 0 ? 0 : 1] = true; continue; }
+                    bool touching = false;
+                    if (!drive_clear(sx, sy, px, py, heading, &touching)) {
+                        if (touching) continue;   // not free of the cube yet: try a longer move
+#ifdef PB_PLANNER_DEBUG
+                        std::printf("drive-out %s blocked at %.0f mm\n", sgn > 0 ? "fwd" : "back", d);
+#endif
+                        blocked[sgn > 0 ? 0 : 1] = true; continue;
+                    }
                     float sx2, sy2; (void)sx2; (void)sy2;
                     if (!sweep_clear(px, py, heading, heading + 1.5708f) && !sweep_clear(px, py, heading, heading - 1.5708f)) continue;   // still no room to turn here
                     Pt rest[kMaxRoute];
@@ -537,6 +570,7 @@ private:
         const float travel = tight ? kTravelTightMm : kTravelMm;
         Cell path[kMaxPath];
         bool start_failed = false;
+        int start_fails = 0;
         for (int attempt = 0; attempt < 60; ++attempt) {
             if (--budget_ < 0) return start_failed ? -1 : 0;
             if (tick) tick();                // e.g. feed the watchdog: a plan can take a while on the MCU
@@ -549,21 +583,28 @@ private:
             auto at = [&](int j, float &x, float &y) { if (j == n - 1) { x = gx; y = gy; } else cell_to_world(path[j], x, y); };
             while (i < n - 1 && m < kMaxRoute) {
                 // farthest path cell reachable in a clear straight line: binary search (the grid route bends
-                // smoothly, so "visible" is nearly monotonic along it), then accept the goal if it is visible
+                // smoothly, so "visible" is nearly monotonic along it), then accept the goal if it is visible.
+                // From the start: the same "leaving" test as the route check (exact surfaces for the first 60 mm):
+                // with the full margin a robot near a cube got a first corner 15 mm away = a spin on the spot that
+                // failed its margin, and the no-go cells then sealed it in ("no route" for the rest of the run)
+                const bool first = (m == 1);
+                auto vis = [&](float ax, float ay, float bx, float by) {
+                    return first ? segment_clear_from(ax, ay, bx, by, true) : segment_clear(ax, ay, bx, by, travel);
+                };
                 int lo = i + 1, hi = n - 1;
                 float jx, jy;
                 at(hi, jx, jy);
-                if (segment_clear(pts[m - 1].x, pts[m - 1].y, jx, jy, travel)) lo = hi;
+                if (vis(pts[m - 1].x, pts[m - 1].y, jx, jy)) lo = hi;
                 else {
                     while (hi - lo > 1) {
                         const int mid = (lo + hi) / 2;
                         at(mid, jx, jy);
-                        if (segment_clear(pts[m - 1].x, pts[m - 1].y, jx, jy, travel)) lo = mid; else hi = mid;
+                        if (vis(pts[m - 1].x, pts[m - 1].y, jx, jy)) lo = mid; else hi = mid;
                     }
                 }
                 for (int j = lo + 12 < n - 1 ? lo + 12 : n - 1; j > lo; --j) {   // visibility isn't perfectly monotonic
                     at(j, jx, jy);
-                    if (segment_clear(pts[m - 1].x, pts[m - 1].y, jx, jy, travel)) { lo = j; break; }
+                    if (vis(pts[m - 1].x, pts[m - 1].y, jx, jy)) { lo = j; break; }
                 }
                 at(lo, jx, jy);
                 pts[m++] = {jx, jy};
@@ -585,6 +626,7 @@ private:
             }
             if (bad < 0 && goal_h_ == goal_h_ && !sweep_clear(pts[m - 1].x, pts[m - 1].y, h, goal_h_)) bad = m - 1;   // final turn
 #ifdef PB_PLANNER_DEBUG
+            if (attempt == 0) { std::printf("  corners:"); for (int k = 0; k < m; ++k) std::printf(" (%.0f,%.0f)", pts[k].x, pts[k].y); std::printf("\n"); }
             std::printf("attempt %d tight %d: %d grid cells -> %d corners, bad corner %d", attempt, tight, n, m, bad);
             if (bad >= 0) std::printf(" at (%.0f, %.0f) clear %.0f", pts[bad].x, pts[bad].y, clear_at(pts[bad].x, pts[bad].y) + 17.7f);
             std::printf("\n");
@@ -594,8 +636,11 @@ private:
                 return m - 1;
             }
             if (bad == 0) {
-                // the turn at the start: steer the search away from leaving in that direction, but remember it
+                // the turn at the start: steer the search away from leaving in that direction, but remember it.
+                // After 3 such tries the robot can't turn where it stands (e.g. 39 mm from a cube): hand over to
+                // "drive straight on / back first" instead of spending the whole budget here (it then had none left)
                 start_failed = true;
+                if (++start_fails >= 3) return -1;
                 const float hn = std::atan2(pts[1].y - sy, pts[1].x - sx);
                 const Cell c = world_to_cell(sx + 50.0f * std::cos(hn), sy + 50.0f * std::sin(hn));
                 if (in_bounds(c.gx, c.gy) && !(c.gx == world_to_cell(sx, sy).gx && c.gy == world_to_cell(sx, sy).gy)) nogo_[c.gy * kW + c.gx] = 1U;
@@ -608,8 +653,18 @@ private:
                 if (in_bounds(c.gx, c.gy)) nogo_[c.gy * kW + c.gx] = 1U;
                 continue;
             }
-            const Cell c = world_to_cell(pts[bad].x, pts[bad].y);   // only that cell: tight areas must not seal off
-            if (in_bounds(c.gx, c.gy) && !(c.gx == world_to_cell(gx, gy).gx && c.gy == world_to_cell(gx, gy).gy)) nogo_[c.gy * kW + c.gx] = 1U;
+            // block the corner's 3 x 3 cells (75 mm): one cell at a time the search kept offering the next cell over,
+            // where the same turn touched again, and used up its budget (Design 4 trial 1: 16 tries for one bend).
+            // Never the start or goal cell, and never a cell that would leave the robot's own cell sealed in.
+            const Cell c = world_to_cell(pts[bad].x, pts[bad].y);
+            const Cell cg = world_to_cell(gx, gy), cs = world_to_cell(sx, sy);
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const int nx = c.gx + dx, ny = c.gy + dy;
+                    if (!in_bounds(nx, ny) || (nx == cg.gx && ny == cg.gy)) continue;
+                    if (std::abs(nx - cs.gx) <= 1 && std::abs(ny - cs.gy) <= 1) continue;
+                    nogo_[ny * kW + nx] = 1U;
+                }
         }
         return start_failed ? -1 : 0;
     }

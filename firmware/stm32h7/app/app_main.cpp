@@ -146,6 +146,7 @@ static char     g_mc_task = 0;          // 'T', 'F', 'R', 'M'
 static int      g_mc_phase = 0;
 static bool     g_full = false;       // 'A': Trial 1 -> corridor -> maze in one run (rulebook order)
 static uint32_t g_full_t0 = 0U;
+static int      g_k_fixes = 0;         // full run: Red B chamber corrections done (max 2)
 static float    g_mc_open_at = 0.0f;
 static bool     g_mc_opened = false;
 static sensing::TofFilter g_tf;          // ToF median filter, fed once per new ToF reading (30 Hz)
@@ -266,7 +267,7 @@ static void mc_start(char task) {
     std::fprintf(stderr, "[mission] %c start at %lu ms\n", task, static_cast<unsigned long>(HAL_GetTick()));   // stall_report.py
 #endif
     g_full = (task == 'A');
-    if (g_full) { task = 'O'; g_mc_task = 'O'; g_full_t0 = HAL_GetTick(); sdlog::event("full run: Trial 1 -> corridor -> maze"); }
+    if (g_full) { g_k_fixes = 0; task = 'O'; g_mc_task = 'O'; g_full_t0 = HAL_GetTick(); sdlog::event("full run: Trial 1 -> corridor -> maze"); }
     if (task == 'T') g_mc.move(500.0f);
     else if (task == 'C') { servo::pose_travel(); g_mc_phase = 0; }   // calibration drive: see calib_duty()
     else if (task == 'F') { servo::pose_ready_grab(); servo::tilt_line(); servo::pan_center(); g_mc.follow_line(); }
@@ -370,7 +371,35 @@ static void mc_task_step() {
         return;
     }
     if (g_mc_task == 'K') {   // full run: turning to face the maze on Red B
-        if (g_mc.done()) {
+        if (!g_mc.done()) return;
+        // Red B sits in a 238 mm chamber (inner faces x 101 / 339 mm). Facing north, both 70 deg ToF see its walls:
+        // the robot's true x. Trial 1's odometry was 50 mm off in the simulator, which made the maze start beside the
+        // doorpost (wall touches, a half-cell error, "no route"). Off by > 20 mm: correct and drive back on (twice max).
+        static uint32_t k_t0 = 0U;
+        if (g_mc_phase == 0) { g_mc_phase = 1; k_t0 = HAL_GetTick(); return; }
+        if (g_mc_phase == 1) {
+            if (HAL_GetTick() - k_t0 < 300U) return;   // fresh, settled readings
+            g_mc_phase = 2;
+            if (g_tf.ok[sensing::FL70] && g_tf.ok[sensing::FR70] && g_k_fixes < 2) {
+                float lx, ly, rx, ry;
+                sensing::hit_side(sensing::FL70, g_tf.mm[sensing::FL70], lx, ly);
+                sensing::hit_side(sensing::FR70, g_tf.mm[sensing::FR70], rx, ry);
+                const float xl = 101.0f + ly, xr = 339.0f + ry;   // ry < 0
+                const float width = ly - ry;                      // wall to wall seen from the axle line
+                const float x_meas = 0.5f * (xl + xr), x_bel = g_t1.pos_x();
+#ifdef PB_SIM
+                std::fprintf(stderr, "[full] Red B chamber: x %.0f (left %.0f right %.0f, width %.0f) vs odometry %.0f\n",
+                             x_meas, xl, xr, width, x_bel);
+#endif
+                if (std::fabs(width - 238.0f) < 35.0f && std::fabs(xl - xr) < 30.0f && std::fabs(x_meas - x_bel) > 20.0f) {
+                    ++g_k_fixes;
+                    g_t1.resume_at_x(x_meas);
+                    g_mc_task = 'O';
+                    return;
+                }
+            }
+        }
+        {
             const float hd = g_t1.heading();
             const float ax = g_t1.pos_x() + robot::kAxleX * std::cos(hd), ay = g_t1.pos_y() + robot::kAxleX * std::sin(hd);
             g_tf = sensing::TofFilter{}; g_mis_led = 0U;

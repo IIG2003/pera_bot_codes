@@ -31,7 +31,8 @@ namespace trial1 {
 
 inline constexpr float kAxle = 8.0f;
 inline constexpr float kStartX = 2315.0f, kStartY = 125.0f, kStartH = 3.14159265f;   // Red A, facing the field
-inline constexpr float kGoalX = 220.0f, kGoalY = 1275.0f;                            // Red B tile centre (axle)
+inline constexpr float kGoalX = 220.0f, kGoalY = 1275.0f;
+inline constexpr float kStageY = kGoalY - 175.0f;   // staging point south of the Red B chamber (axle), facing north                            // Red B tile centre (axle)
 
 // the fixed walls of section 1 (rulebook arena): x0, x1, y0, y1 in mm
 inline constexpr float kWalls[][4] = {
@@ -139,6 +140,9 @@ public:
     // can't range a ray; the simulator's stand-in left phantoms that sealed the lane to Red B).
     bool enable_pan_scan = false;     // Pan-Tilt Mars Rover panoramic optical scan before moving / after stops
     bool use_camera_map = false;      // camera rays / gaps written into the obstacle map
+    // full run: the chamber walls on Red B showed the robot is really at origin x = x_new (mm): take it and plan back
+    // onto Red B (the planner reverses out of the chamber first if it can't turn there)
+    void resume_at_x(float x_new) { x = x_new; st = Plan; localized = false; fails_in_row = 0; t_state = t; }
     State state() const { return st; }
     float pos_x() const { return x; }
     float pos_y() const { return y; }
@@ -304,8 +308,28 @@ public:
                 if (!C.done() || t - t_state < 0.1f || !localized) return;   // standing still, pose fixed, fresh ToF
                 const float ax = x + kAxle * std::cos(h), ay = y + kAxle * std::sin(h);
                 if (std::hypot(kGoalX - ax, kGoalY - ay) < 30.0f) { st = Done; return; }
+                // Red B sits in a 238 mm chamber: drive in straight, like parking. Plan to a staging point 175 mm
+                // south of it facing north (the planner checks that turn fits), then straight in. Turning inside
+                // the chamber touched its walls and left the maze start 40-50 deg off (Design 4, 8 Dec).
+                {
+                    float dn = h - 1.5707963f;
+                    while (dn > 3.14159265f) dn -= 6.2831853f;
+                    while (dn < -3.14159265f) dn += 6.2831853f;
+                    const bool on_line = std::fabs(ax - kGoalX) < 22.0f && ay > kStageY - 45.0f && ay < kGoalY + 20.0f;
+                    if (on_line && std::fabs(dn) < 0.10f) {                 // lined up: straight in
+                        route[0] = {kGoalX, kGoalY}; n = 1; leg = 0; fails_in_row = 0; plan_ver_ = P.map_version();
+                        ++replans;
+                        begin_leg(C, P);
+                        return;
+                    }
+                    if (std::hypot(kGoalX - ax, kStageY - ay) < 20.0f) {   // at the staging point (< on_line): face north
+                        C.turn(-dn * 57.2958f); st = BackOff; t_state = t;   // BackOff: wait for the turn, then Plan
+                        return;
+                    }
+                }
                 if (before_plan) before_plan();   // motors off: planning blocks the control loop for a while
-                n = P.plan_route(ax, ay, h, kGoalX, kGoalY, route);
+                n = P.plan_route(ax, ay, h, kGoalX, kStageY, route, true, 1.5707963f);
+                if (n <= 0) n = P.plan_route(ax, ay, h, kGoalX, kGoalY, route);   // no staging route: straight to Red B
                 ++replans;
 #ifdef PB_T1_TRACE
                 std::fprintf(stderr, "[t1] t %.2f plan #%d from axle (%.0f,%.0f) hd %.0f -> %d points", t, replans, ax, ay, h * 57.3f, n);

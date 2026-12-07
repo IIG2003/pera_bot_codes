@@ -128,7 +128,7 @@ const MCU_L = [
   ['PD6','UART2_RX','J2-33','USART2_RX'],['PD5','UART2_TX','J2-34','USART2_TX'],null,
   ['PB6','I2C4_SCL','J2-40','I2C4_SCL'],['PB7','I2C4_SDA','J2-39','I2C4_SDA'],null,
   ['PB8','I2C1_SCL','J2-42','I2C1_SCL'],['PB9','I2C1_SDA','J2-41','I2C1_SDA'],null,
-  ['PB4','SERVO1','J2-38','TIM3_CH1'],['PB5','SERVO2','J2-37','TIM3_CH2'],
+  ['PB4','SERVO1','J2-38','TIM3_CH1'],['PB5','SERVO2','J2-37','TIM3_CH2'],['PB3','SERVO3','J2-35','TIM2_CH2'],['PA15','SERVO4','J2-23','TIM2_CH1'],
 ];
 const MCU_R = [
   ['PC0','QTR_D1','J3-38'],['PC2','QTR_D2','J3-36'],['PA0','QTR_D3','J3-34'],['PA2','QTR_D4','J3-32'],['PA4','QTR_D5','J3-30'],
@@ -187,10 +187,21 @@ const SYMS = [
   {ref:'D1', val:'RGB SMD 5050 (E18/KY-009)', x:1840, y:1300, w:170,
    left:[['R','LED_R','R'],['G','LED_G','G'],['B','LED_B','B']], bottom:[['-','GND','-']],
    bom:['RGB status LED module', 'Alphatronic 5050 SMD RGB (SKU E18 / KY-009, - R G B), common cathode, NO on-board resistors — add external series resistors (R: 100-150 ohm, G/B: 22-47 ohm at 3.3 V)']},
-  {ref:'M1', val:'Gripper servos (planned)', x:250, y:1250, w:170, lab:'R', right:[], left:[['SIG1','SERVO1','1'],['SIG2','SERVO2','2']],
-   bom:['Servos (planned)','Separate 5 V servo supply']},
+  {ref:'M1', val:'Servos ×4 (JSV, JSVT, JSVP)', x:250, y:1250, w:170, lab:'R', right:[],
+   left:[['S1 lift','SERVO1','1'],['S2 grip','SERVO2','2'],['S3 tilt','SERVO3','3'],['S4 pan','SERVO4','4']],
+   top:[['V+','+5V','5']], bottom:[['GND','GND','6']],
+   bom:['Servos','2x MG90S (RB0057: lift, grip) + 2x SG90 (RB0007: camera tilt, pan). Orange = signal, red = 5 V, brown = GND. 50 Hz, 10.56 us/deg, horns fitted at 1500 us']},
+  {ref:'BT1', val:'2S 18650 + BMS MD0909', x:560, y:1430, w:170,
+   right:[['P+','VBAT','1']], bottom:[['P−','GND','2']],
+   bom:['Battery + protection','2x 18650 in series (8.4 V full) on a 2S 20 A balanced BMS (MD0909). Charge the cells out of the robot for now (8.4 V CC/CV); the BMS is not a charger']},
+  {ref:'SW2', val:'Power switch', x:800, y:1430, w:130,
+   left:[['IN','VBAT','1']], right:[['OUT','VMOT','2']],
+   bom:['Main switch','Rear panel, 6.5 mm hole. Switches everything after the BMS']},
+  {ref:'U10', val:'XL4015 buck → 5.0 V', x:1010, y:1430, w:150,
+   left:[['IN+','VMOT','1']], right:[['OUT+','+5V','2']], bottom:[['GND','GND','3']],
+   bom:['5 V supply','XL4015 5 A CC/CV, set to 5.0 V before connecting: DevEBox, servos, QTR, ESP32-CAM, both AMS1117']},
 ];
-const POWER = new Set(['+3V3','+3V3T','MCU3V3','+5V','VMOT','GND']);
+const POWER = new Set(['+3V3','+3V3T','MCU3V3','+5V','VMOT','VBAT','GND']);
 const W = 2400, H = 1697, PIT = 26, PL = 22, ST = 26;
 
 // ============================== DRAWING =====================================================

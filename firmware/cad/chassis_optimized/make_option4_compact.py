@@ -47,7 +47,7 @@ import make_chassis as ch
 import make_claw as claw
 import make_optimus_gripper as og
 import make_option2_cam as opt2
-from fasteners import Kit, nut, screw, standoff
+from fasteners import Kit, nut, screw, standoff, washer
 from make_chassis import (
     AXLE_X, AXLE_Z, CRADLE_BOSS_H, CRADLE_BOSS_R, CRADLE_CB_D, CRADLE_Y,
     DECK_Z0, DECK_Z1, LINE_HOLE_X, LINE_HOLE_Y, LINE_STANDOFF, LINE_Z0,
@@ -135,6 +135,11 @@ TB4_POS      = (-5.5, -10.15, 44.5)
 MPU4_POS     = (-25.0, 10.5, 103.0)
 # 7. Roof cockpit OLED (rear center) + 5050 RGB LED (rear left beside OLED!) + rotated 90-deg Joystick (front):
 OLED4_X0, OLED4_Y0 = -69.5, -13.5          # x = -69.5..-42.5, y = -13.5..+13.5, z = 121.8..131.5
+# OLED held by 4 M3 x 6 edge clamps (M2 isn't sold locally; an M3 won't pass the board's 2 mm holes): screws beside
+# the board, an M3 washer + nut underneath overlap the board edge 1.5 mm and press it up against the roof posts.
+# Two on the -y edge, two on the +y (header) edge clear of the 4-pin header (board x 8.4..18.6).
+OLED4_CLAMPS = [(OLED4_X0 + 6.0, OLED4_Y0 - 2.0), (OLED4_X0 + 21.0, OLED4_Y0 - 2.0),
+                (OLED4_X0 + 4.0, OLED4_Y0 + 29.0), (OLED4_X0 + 23.0, OLED4_Y0 + 29.0)]
 RGB4_X0,  RGB4_Y0  = -64.5,  23.0          # 19 x 15 mm 5050 RGB face-up beside OLED (LED at -55.0, +30.5, mirrors "DL"!)
 JOY4_X0,  JOY4_Y0  = -39.5, -22.5          # rotated 90 deg: x = -39.5..-13.5 (26 mm), y = -22.5..+22.5 (45 mm)!
 UI4_OLED_Z0        = COVER4_Z1 - 4.3       # 129.2 mm (glass top 131.8 flush under bezel; 1.35 mm boss flange under M2 CB!)
@@ -571,6 +576,10 @@ def make_compact_canopy():
     joy_holes = [(JOY4_X0 + 26.0 - hy, JOY4_Y0 + hx) for hx, hy in lay.JOY_HOLES]
     ui_bosses = (
         [cyl(x, y, UI4_OLED_Z0 + 1.25, COVER4_Z1 - t + 0.1, 3.25, 22) for x, y in oled_holes]
+        # OLED edge clamps: posts notched where the board edge sits (the washer underneath presses the board into it)
+        + [cyl(x, y, UI4_OLED_Z0 + 0.6, COVER4_Z1 - t + 0.1, 3.0, 22)
+           - box(OLED4_X0 - 0.3, OLED4_X0 + 27.3, OLED4_Y0 - 0.3, OLED4_Y0 + 27.3, UI4_OLED_Z0 - 1.0, UI4_OLED_Z0 + 1.25)
+           for x, y in OLED4_CLAMPS]
         + [cyl(x, y, UI4_RGB_Z0 + 1.65, COVER4_Z1 - t + 0.1, 4.0, 22) for x, y in RGB4_HOLES]
         # Stepped joystick bosses: wide R=4.2 counterbore collar above switch bodies (z>=129.6) + R=2.95 post to PCB
         + [cyl(x, y, UI4_JOY_Z0 + 5.3,  COVER4_Z1 - t + 0.1, 4.2, 24) for x, y in joy_holes]
@@ -585,9 +594,9 @@ def make_compact_canopy():
     # 2-step OLED bezel: lower glass pocket from inside + clean upper viewing aperture (leaves 360-deg wall around M2 CBs!)
     cuts.append(box(OLED4_X0 - 0.1, OLED4_X0 + 27.1, OLED4_Y0 + 3.8, OLED4_Y0 + 23.2, UI4_OLED_Z0 + 1.15, COVER4_Z1 - 1.6))
     cuts.append(box(OLED4_X0 + 1.6, OLED4_X0 + 25.4, OLED4_Y0 + 5.2, OLED4_Y0 + 21.6, COVER4_Z1 - t - 1.0, COVER4_Z1 + 1.0))
-    for x, y in oled_holes:
-        cuts.append(cyl(x, y, UI4_OLED_Z0, COVER4_Z1 + 1.0, M2 / 2.0, 16))
-        cuts.append(cyl(x, y, COVER4_Z1 - 1.7, COVER4_Z1 + 0.5, 2.15, 22))       # flush M2 counterbore (Ø4.3 x 1.7 mm)
+    for x, y in OLED4_CLAMPS:   # the corner posts (oled_holes) stay solid: the board rests on them
+        cuts.append(cyl(x, y, UI4_OLED_Z0 - 1.0, COVER4_Z1 + 1.0, M3 / 2.0, 18))
+        cuts.append(cyl(x, y, COVER4_Z1 - 2.6, COVER4_Z1 + 0.5, 3.1, 24))       # flush M3 counterbore (Ø6.2 x 2.6 mm)
     # Roof 5050 RGB LED viewing window (Ø8.0 mm right over glowing 5050 cup!) + 2x flush counterbored M3 holes
     cuts.append(cyl(RGB4_LED_XY[0], RGB4_LED_XY[1], COVER4_Z1 - t - 1.5, COVER4_Z1 + 1.0, 4.0, 28))
     for x, y in RGB4_HOLES:
@@ -764,9 +773,10 @@ def option4_fasteners():
         # M3 x 6 mm ends flush inside the M3 nut (1.2 mm clear of the vertical STM32 dot-board behind XL4015!)
         kit.add('XL4015 buck', 'M3 x 6 mm screw', screw((xl_x0 + 1.8, xl_y0 + hx, xl_z0 + hz), (-1, 0, 0), 'M3', 6))
         kit.add('XL4015 buck', 'M3 nut', nut((xl_x0 - 2.6, xl_y0 + hx, xl_z0 + hz), (-1, 0, 0), 'M3'))
-    for hx, hy in lay.OLED_HOLES:
-        kit.add('OLED cockpit', 'M2 x 6 mm screw', screw((OLED4_X0 + hx, OLED4_Y0 + hy, COVER4_Z1 - 1.7), (0, 0, -1), 'M2', 6))
-        kit.add('OLED cockpit', 'M2 nut', nut((OLED4_X0 + hx, OLED4_Y0 + hy, UI4_OLED_Z0), (0, 0, -1), 'M2'))
+    for cx, cy in OLED4_CLAMPS:
+        kit.add('OLED cockpit', 'M3 x 6 mm screw', screw((cx, cy, COVER4_Z1 - 2.6), (0, 0, -1), 'M3', 6))
+        kit.add('OLED cockpit', 'M3 washer', washer((cx, cy, UI4_OLED_Z0), (0, 0, -1), 'M3', 0.5, 7.0))
+        kit.add('OLED cockpit', 'M3 nut', nut((cx, cy, UI4_OLED_Z0 - 0.5), (0, 0, -1), 'M3'))
     for rx, ry in RGB4_HOLES:
         kit.add('RGB LED cockpit', 'M3 x 6 mm screw', screw((rx, ry, COVER4_Z1 - 2.6), (0, 0, -1), 'M3', 6))
         kit.add('RGB LED cockpit', 'M3 nut', nut((rx, ry, UI4_RGB_Z0), (0, 0, -1), 'M3'))

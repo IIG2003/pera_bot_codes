@@ -208,6 +208,11 @@ struct Inputs {
     bool  cam_settled  = true;       // true when pan servo is within ~4 deg of target (prevents blur mis-filing)
 };
 
+// How far off the cell centre the robot may spin: the half-cell (119 mm to a wall face) minus the spin radius, less
+// 8 mm for the wall-reading noise. Design 4: 119 - 94.9 - 8 = 16 mm (the fixed 25 / 20-30 mm suited Design 3 less
+// badly and let Design 4 brush walls in spins). Never below 10 mm (the ToF can't centre finer than that).
+inline constexpr float kSpinTol = (119.0f - robot::kSpinRadiusMm - 8.0f) < 10.0f ? 10.0f : (119.0f - robot::kSpinRadiusMm - 8.0f);
+
 class Runner {
 public:
     enum State : uint8_t { Idle, Enter, Settle, Align, Turn, Leg, Exit, Done, Failed, Peek, Center };
@@ -408,6 +413,9 @@ public:
                 return;
             case Exit:
                 cam_pan_ = 0.0f; cam_tilt_ = 44.0f;
+                // the exit is a 238 mm gap like every doorway: steer on its walls (a blind 200 mm move left the robot
+                // scraping the exit walls for 10 s and Trial 3 starting from the wrong place)
+                steer_leg(C, in, h == N);
                 if (C.done()) {
                     path_len_ = shortest_path_turns(m, right_, left_); st = Done;
 #ifdef PB_T1_TRACE
@@ -511,7 +519,7 @@ private:
         if (m.seen[rr][cc][in.floor_ahead] < 60000) ++m.seen[rr][cc][in.floor_ahead];
     }
 
-    void arrive() { st = Settle; t_state = t; aligns_ = 0; centers_ = 0; turn_retries_ = 0; grid_fixes_ = 0; }
+    void arrive() { st = Settle; t_state = t; aligns_ = 0; centers_ = 0; doglegs_ = 0; turn_retries_ = 0; grid_fixes_ = 0; }
 
     // read the four sides in maze directions, fix the position from the walls
     void sense(const Inputs &in) {
@@ -653,7 +661,7 @@ private:
                 const float ux = std::cos(grid_th()), uy = std::sin(grid_th());
                 const float along  =  (x - c * kPitch) * ux + (y - r * kPitch) * uy;
                 const float across = -(x - c * kPitch) * uy + (y - r * kPitch) * ux;
-                if (std::fabs(along) > 25.0f && std::fabs(across) < 35.0f && centers_ < 2) {
+                if (std::fabs(along) > kSpinTol && std::fabs(across) < 35.0f && centers_ < 2) {
                     const float step = -along;
                     const bool ok_dir = step > 0.0f
                         ? (!in.walls.front || in.walls.front_mm > 105.0f + step)
@@ -678,11 +686,12 @@ private:
                 (void)centre_err(in.walls, cok);
                 const bool fwd_ok  = !in.walls.front || in.walls.front_mm > 175.0f;
                 const bool back_ok = !in.tof->ok[sensing::B] || (in.tof->mm[sensing::B] + 70.1f) > 155.0f;
-                if (((cok && std::fabs(across) > 20.0f) || std::fabs(across) > 30.0f) && centers_ < 1 && (fwd_ok || back_ok)) {
-                    ++centers_;
+                if (((cok && std::fabs(across) > kSpinTol) || std::fabs(across) > kSpinTol + 8.0f) && doglegs_ < 1 && (fwd_ok || back_ok)) {
+                    ++doglegs_;   // own count: an along-pull first used to block it (spun 39 mm off, into a wall)
                     center_sign_ = fwd_ok ? 1.0f : -1.0f;
-                    // Moving forward: turn toward centre (-25 if left, +25 if right).
-                    // Reversing: turn opposite (+25 if left, -25 if right) so reversing pulls the axle toward centre!
+                    // Moving forward: turn toward centre; reversing: turn the other way so reversing pulls the axle
+                    // toward centre. (8 Dec: an angle from the body geometry, 8-25 deg with long legs, was tried and
+                    //  touched more - 0/4 full runs vs 2/4 - so the 25 deg dog-leg stays)
                     center_phi_ = (across > 0.0f ? -25.0f : 25.0f) * center_sign_;
                     center_d_ = std::fabs(across) / std::sin(25.0f * 0.0174533f);
                     if (center_d_ > 80.0f) center_d_ = 80.0f;
@@ -743,6 +752,7 @@ private:
         const auto &w = in.walls;
         float target = C.move_heading();
         // Only square to wall angle while driving forwards (wall-angle feedback while reversing can jackknife!)
+        // (8 Dec: limiting this to < 3.5 deg was tried and made the maze much worse - 0/4 full runs - keep 8 deg)
         if (forwards && w.heading_ok && std::fabs(w.heading_err) < 0.14f) target = C.heading_rad() - w.heading_err;
         bool ok = false;
         float e = centre_err(w, ok);
@@ -763,7 +773,7 @@ private:
     bool reverse = false, turned = false, decided_logged_ = false, braked_ = false;
     int leg_cells_ = 1, leg_dir_ = 0, aborts_ = 0, aligns_ = 0;
     float leg_x0_ = 0.0f, leg_y0_ = 0.0f, turn_rest_deg_ = 0.0f, center_phi_ = 0.0f, center_d_ = 0.0f, center_sign_ = 1.0f;
-    int turn_retries_ = 0, centers_ = 0, center_phase_ = 0, weak_r_ = -1, weak_c_ = -1, weak_d_ = -1, grid_fixes_ = 0;
+    int turn_retries_ = 0, centers_ = 0, doglegs_ = 0, center_phase_ = 0, weak_r_ = -1, weak_c_ = -1, weak_d_ = -1, grid_fixes_ = 0;
     bool turn_backing_ = false;
     uint8_t peek_mask_ = 0;
     float cam_pan_ = 0.0f, cam_tilt_ = 40.0f;

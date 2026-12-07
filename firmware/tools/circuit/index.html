@@ -179,14 +179,13 @@ const MODS = [
    pins:[['SCL','PB6','I2C4'],['SDA','PB7','I2C4']]},
   {id:'joy', name:'5-way joystick', color:'#4f8dff', note:'COM → GND (J3 pin 3). Internal pull-ups. RST is a normal key.',
    pins:[['UP','PB15'],['DWN','PB13'],['LFT','PB11'],['RHT','PE15'],['MID','PE13'],['SET','PE11'],['RST','PE9']]},
+  {id:'servo', name:'Servos ×4', color:'#c9a227', note:'50 Hz PWM. MG90S lift + grip, SG90 camera tilt + pan. Power from the 5 V buck (red), GND common.',
+   pins:[['S1 lift (MG90S)','PB4','TIM3 CH1'],['S2 grip (MG90S)','PB5','TIM3 CH2'],['S3 cam tilt (SG90)','PB3','TIM2 CH2'],['S4 cam pan (SG90)','PA15','TIM2 CH1']]},
   {id:'board', name:'On-board parts', color:'#8b929c', kind:'res', note:'Fixed on the DevEBox board: leave these pins alone.',
    pins:[['microSD D0','PC8'],['microSD D1','PC9'],['microSD D2','PC10'],['microSD D3','PC11'],['microSD CK','PC12'],['microSD CMD','PD2'],['USB D−','PA11'],['USB D+','PA12'],['K1 calibrate','PE3'],['K2 page','PC5'],['LED D2','PA1']]},
 ];
 // Agreed future use (README): shown dashed
-const PLANNED = [
-  {id:'servo', name:'Gripper servos (planned)', color:'#c9a227', planned:true, note:'TIM3 CH1/CH2, 5 V servo supply separate.',
-   pins:[['Servo 1','PB4','TIM3 CH1'],['Servo 2','PB5','TIM3 CH2']]},
-];
+const PLANNED = [];
 const CAPS = {PA3:'ADC',PA5:'ADC · SPI1 SCK · PWM (TIM2)',PA7:'ADC · SPI1 MOSI · PWM (TIM3)',PB1:'ADC · PWM (TIM3 CH4)',PC1:'ADC',PC3:'ADC',
   PD0:'UART4 RX',PD1:'UART4 TX',PA10:'USART1 RX',PA15:'PWM (TIM2 CH1); JTDI, free with SWD',PB3:'PWM (TIM2 CH2); SWO trace if used',
   PD13:'PWM (TIM4 CH2)',PE5:'PWM (TIM15 CH1)',PE4:'GPIO',PC13:'GPIO, weak 3 mA: button input only',PD3:'GPIO',PD4:'GPIO',PD7:'GPIO',PE0:'GPIO',PE1:'GPIO',PE2:'GPIO',PE7:'GPIO'};

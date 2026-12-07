@@ -287,6 +287,8 @@ def build_parts():
                          kind='printed', ex=explode('base'), variant='option4'))
     filtered.append(part('Design 4 compact electronics deck (90 mm)', opt4.make_compact_deck(), PRINTED,
                          kind='printed', ex=explode('electronics deck'), variant='option4'))
+    filtered.append(part('Design 4 vertical electronics spine (XL4015 + dot-board)', opt4.make_compact_spine(), PRINTED,
+                         kind='printed', ex=(0, 0, DECK_UP + 28), variant='option4'))
     filtered.append(part('Design 4 compact top cover (vertical bay + roof cockpit)', opt4.make_compact_canopy(), '#4b5563',
                          kind='printed', ex=explode('top cover'), variant='option4'))
     filtered.append(part('Design 4 caster mount (RB0265, x=-57)', opt4.make_compact_caster(), PRINTED,

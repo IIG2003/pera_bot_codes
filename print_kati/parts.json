@@ -1,0 +1,278 @@
+[
+ {
+  "part": "01_base",
+  "file": "stl/KATI_01_base.stl",
+  "size_mm": [
+   111.2,
+   96.3,
+   31.5
+  ],
+  "bed_mm2": 7057,
+  "support_mm2": 1677,
+  "cad_pose_support_mm2": 1677
+ },
+ {
+  "part": "02_deck",
+  "file": "stl/KATI_02_deck.stl",
+  "size_mm": [
+   102.5,
+   90.0,
+   12.0
+  ],
+  "bed_mm2": 4117,
+  "support_mm2": 16,
+  "cad_pose_support_mm2": 16
+ },
+ {
+  "part": "03_electronics_spine",
+  "file": "stl/KATI_03_electronics_spine.stl",
+  "size_mm": [
+   84.8,
+   12.0,
+   42.0
+  ],
+  "bed_mm2": 377,
+  "support_mm2": 21,
+  "cad_pose_support_mm2": 382
+ },
+ {
+  "part": "04_top_cover",
+  "file": "stl/KATI_04_top_cover.stl",
+  "size_mm": [
+   69.0,
+   90.0,
+   72.5
+  ],
+  "bed_mm2": 4829,
+  "support_mm2": 841,
+  "cad_pose_support_mm2": 5120
+ },
+ {
+  "part": "05_motor_cradle_L",
+  "file": "stl/KATI_05_motor_cradle_L.stl",
+  "size_mm": [
+   32.0,
+   18.0,
+   12.8
+  ],
+  "bed_mm2": 517,
+  "support_mm2": 41,
+  "cad_pose_support_mm2": 41
+ },
+ {
+  "part": "06_motor_cradle_R",
+  "file": "stl/KATI_06_motor_cradle_R.stl",
+  "size_mm": [
+   32.0,
+   18.0,
+   12.8
+  ],
+  "bed_mm2": 517,
+  "support_mm2": 41,
+  "cad_pose_support_mm2": 41
+ },
+ {
+  "part": "07_caster_mount",
+  "file": "stl/KATI_07_caster_mount.stl",
+  "size_mm": [
+   21.0,
+   37.0,
+   9.5
+  ],
+  "bed_mm2": 509,
+  "support_mm2": 36,
+  "cad_pose_support_mm2": 222
+ },
+ {
+  "part": "08_arm_pedestal",
+  "file": "stl/KATI_08_arm_pedestal.stl",
+  "size_mm": [
+   26.1,
+   41.0,
+   53.0
+  ],
+  "bed_mm2": 558,
+  "support_mm2": 114,
+  "cad_pose_support_mm2": 114
+ },
+ {
+  "part": "09_boom_lower_servo",
+  "file": "stl/KATI_09_boom_lower_servo.stl",
+  "size_mm": [
+   38.2,
+   9.2,
+   15.0
+  ],
+  "bed_mm2": 289,
+  "support_mm2": 0,
+  "cad_pose_support_mm2": 227
+ },
+ {
+  "part": "10_boom_upper",
+  "file": "stl/KATI_10_boom_upper.stl",
+  "size_mm": [
+   38.2,
+   9.2,
+   15.0
+  ],
+  "bed_mm2": 273,
+  "support_mm2": 0,
+  "cad_pose_support_mm2": 266
+ },
+ {
+  "part": "11_wrist",
+  "file": "stl/KATI_11_wrist.stl",
+  "size_mm": [
+   47.0,
+   70.0,
+   24.0
+  ],
+  "bed_mm2": 1528,
+  "support_mm2": 473,
+  "cad_pose_support_mm2": 473
+ },
+ {
+  "part": "12_hand_top_bridge",
+  "file": "stl/KATI_12_hand_top_bridge.stl",
+  "size_mm": [
+   27.0,
+   30.4,
+   6.3
+  ],
+  "bed_mm2": 598,
+  "support_mm2": 42,
+  "cad_pose_support_mm2": 538
+ },
+ {
+  "part": "13_hand_pinion_12T",
+  "file": "stl/KATI_13_hand_pinion_12T.stl",
+  "size_mm": [
+   13.8,
+   13.8,
+   6.8
+  ],
+  "bed_mm2": 101,
+  "support_mm2": 0,
+  "cad_pose_support_mm2": 0
+ },
+ {
+  "part": "14_hand_gear_L_20T",
+  "file": "stl/KATI_14_hand_gear_L_20T.stl",
+  "size_mm": [
+   41.3,
+   21.8,
+   5.0
+  ],
+  "bed_mm2": 442,
+  "support_mm2": 0,
+  "cad_pose_support_mm2": 0
+ },
+ {
+  "part": "15_hand_gear_R_20T",
+  "file": "stl/KATI_15_hand_gear_R_20T.stl",
+  "size_mm": [
+   41.2,
+   21.7,
+   5.0
+  ],
+  "bed_mm2": 441,
+  "support_mm2": 0,
+  "cad_pose_support_mm2": 0
+ },
+ {
+  "part": "16_hand_idler_link_L",
+  "file": "stl/KATI_16_hand_idler_link_L.stl",
+  "size_mm": [
+   33.6,
+   7.6,
+   3.0
+  ],
+  "bed_mm2": 223,
+  "support_mm2": 0,
+  "cad_pose_support_mm2": 0
+ },
+ {
+  "part": "17_hand_idler_link_R",
+  "file": "stl/KATI_17_hand_idler_link_R.stl",
+  "size_mm": [
+   33.6,
+   7.6,
+   3.0
+  ],
+  "bed_mm2": 223,
+  "support_mm2": 0,
+  "cad_pose_support_mm2": 0
+ },
+ {
+  "part": "18_jaw_L",
+  "file": "stl/KATI_18_jaw_L.stl",
+  "size_mm": [
+   34.0,
+   13.5,
+   51.9
+  ],
+  "bed_mm2": 214,
+  "support_mm2": 63,
+  "cad_pose_support_mm2": 63
+ },
+ {
+  "part": "19_jaw_R",
+  "file": "stl/KATI_19_jaw_R.stl",
+  "size_mm": [
+   34.0,
+   13.5,
+   51.9
+  ],
+  "bed_mm2": 214,
+  "support_mm2": 63,
+  "cad_pose_support_mm2": 63
+ },
+ {
+  "part": "20_camera_pan_base",
+  "file": "stl/KATI_20_camera_pan_base.stl",
+  "size_mm": [
+   21.7,
+   35.4,
+   19.4
+  ],
+  "bed_mm2": 316,
+  "support_mm2": 0,
+  "cad_pose_support_mm2": 0
+ },
+ {
+  "part": "21_camera_pan_tilt_yoke",
+  "file": "stl/KATI_21_camera_pan_tilt_yoke.stl",
+  "size_mm": [
+   66.2,
+   35.5,
+   39.0
+  ],
+  "bed_mm2": 556,
+  "support_mm2": 249,
+  "cad_pose_support_mm2": 249
+ },
+ {
+  "part": "22_camera_case",
+  "file": "stl/KATI_22_camera_case.stl",
+  "size_mm": [
+   23.0,
+   31.6,
+   51.5
+  ],
+  "bed_mm2": 378,
+  "support_mm2": 220,
+  "cad_pose_support_mm2": 527
+ },
+ {
+  "part": "23_camera_cover",
+  "file": "stl/KATI_23_camera_cover.stl",
+  "size_mm": [
+   34.0,
+   48.3,
+   5.8
+  ],
+  "bed_mm2": 1276,
+  "support_mm2": 0,
+  "cad_pose_support_mm2": 240
+ }
+]

@@ -1,0 +1,37 @@
+[
+ {
+  "plate": 1,
+  "parts": [
+   "KATI_01_base",
+   "KATI_02_deck",
+   "KATI_04_top_cover",
+   "KATI_11_wrist",
+   "KATI_21_camera_pan_tilt_yoke",
+   "KATI_03_electronics_spine",
+   "KATI_09_boom_lower_servo",
+   "KATI_10_boom_upper",
+   "KATI_16_hand_idler_link_L",
+   "KATI_17_hand_idler_link_R"
+  ],
+  "max_height_mm": 72.5
+ },
+ {
+  "plate": 2,
+  "parts": [
+   "KATI_23_camera_cover",
+   "KATI_08_arm_pedestal",
+   "KATI_14_hand_gear_L_20T",
+   "KATI_15_hand_gear_R_20T",
+   "KATI_12_hand_top_bridge",
+   "KATI_07_caster_mount",
+   "KATI_20_camera_pan_base",
+   "KATI_22_camera_case",
+   "KATI_05_motor_cradle_L",
+   "KATI_06_motor_cradle_R",
+   "KATI_18_jaw_L",
+   "KATI_19_jaw_R",
+   "KATI_13_hand_pinion_12T"
+  ],
+  "max_height_mm": 53.0
+ }
+]
