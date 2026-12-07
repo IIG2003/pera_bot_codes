@@ -20,7 +20,7 @@ Complete, self-contained mechanical build for Design 3 — 0 collisions (0.0 mm3
        - Vertical 90-deg XL4015 5A CC/CV buck (right lower bay)
        - Full uncut 70 x 90 mm dot-board + DevEBox STM32H743 + 2x AMS1117 + RGB 5050 SMD rotated 90 deg
          on 4x M3 x 10 mm brass hex standoffs!
-       - Level MPU-6050 IMU on front-left deck
+       - Level MPU-6050 (GY-521) IMU on front-left deck
        - Roof-cockpit 0.96" SSD1306 OLED + MD1073 5-way joystick recessed cleanly into canopy roof!
   5. Dedicated inward-tucked Design 3 front assembly (leaves Design 2 100% untouched!):
        - Recessed front nose (BX3_F = 34.0 mm, flush with tires!) + shifted line sensor (-8 mm)

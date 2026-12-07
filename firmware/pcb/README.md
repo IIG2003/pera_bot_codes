@@ -1,6 +1,6 @@
-# PeraBots 2026 — Custom PCB Carrier & DIY UV/CNC PCB Machine
+# KATI — Custom PCB Carrier & DIY UV/CNC PCB Machine
 
-This folder holds the **KiCad 10** carrier PCB project for **Team Data_LABS (PeraBots 2026)** plus three interactive Three.js 3D CAD viewers for the PCB stackup, the `15 × 18 cm` UV exposure box, and the 2-in-1 OpenBuilds `2020` V-Slot UV + PCB Auto-Driller.
+This folder holds the **KiCad 10** carrier PCB project for **KATI** (**Team Data_LABS · UOC PD · PeraBots 2026**) plus three interactive Three.js 3D CAD viewers for the PCB stackup, the `15 × 18 cm` UV exposure box, and the 2-in-1 OpenBuilds `2020` V-Slot UV + PCB Auto-Driller.
 
 ---
 

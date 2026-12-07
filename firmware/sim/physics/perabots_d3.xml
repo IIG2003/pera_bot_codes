@@ -174,7 +174,7 @@
       <geom group="3" contype="0" conaffinity="0" name="mass_xl4015" type="box" pos="-0.05 -0.0311 0.04375" size="0.026 0.0061 0.01325" mass="0.01500"/>
       <geom group="3" contype="0" conaffinity="0" name="mass_carrier_pcb_70x90_stm32h743" type="box" pos="-0.037 0 0.08465" size="0.045 0.035 0.01555" mass="0.04500"/>
       <geom group="3" contype="0" conaffinity="0" name="mass_mpu_6050" type="box" pos="0.0205 0.0325 0.06605" size="0.008 0.0105 0.00505" mass="0.00300"/>
-      <geom group="3" contype="0" conaffinity="0" name="mass_oled" type="box" pos="-0.0105 -0.0205 0.12485" size="0.0135 0.0135 0.00485" mass="0.00500"/>
+      <geom group="3" contype="0" conaffinity="0" name="mass_oled" type="box" pos="-0.0105 -0.0205 0.11707" size="0.0135 0.0135 0.005575" mass="0.00500"/>
       <geom group="3" contype="0" conaffinity="0" name="mass_5_way_joystick" type="box" pos="-0.0555 0.02 0.1234" size="0.0255 0.013 0.0068" mass="0.00500"/>
       <geom group="3" contype="0" conaffinity="0" name="mass_wiring" type="box" pos="-0.035 0 0.075" size="0.040 0.040 0.010" mass="0.030"/>
       <geom group="3" contype="0" conaffinity="0" name="mass_caster_ball" type="sphere" pos="-0.0680 0 0.0064" size="0.0064" mass="0.008"/>

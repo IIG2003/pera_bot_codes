@@ -33,7 +33,14 @@ As of 7 Dec nothing below has been measured on the real robot.
 | Controller gains | trained, then capped (h_kp ≤ 8, w_kp ≤ 0.003, w_max ≤ 2.5, alpha ≤ 20) | `motion_tuned.hpp`, `app_main.cpp:195-203` | S | retrain after H5 |
 How to measure: task `C` facing a wall ~70 cm away → `tools/calib/fit_drive.py`.
 
-## Gyro: GY-521 MPU-6050
+## Gyro: GY-521 MPU-6050 (main) - GY-9250 MPU-9250/6500 (spare)
+
+Which one: compared for what the robot uses (Z gyro for heading only), the **MPU-6050 is the better fit** - gyro rate
+noise ~0.005 vs ~0.01 deg/s/sqrt(Hz), FIFO 1024 vs 512 B (a loop pause of 2.5 s vs 1.3 s loses no rotation), 4 wires
+(the GY-9250 also needs NCS -> 3V3, FSYNC -> GND). The MPU-6500/9250's better zero-rate offset and temperature drift are
+cancelled by the boot calibration and the bias re-tracking at every stop; its magnetometer is unusable next to the
+motors. The firmware accepts both (WHO_AM_I 0x68 / 0x70 / 0x71 / 0x73), so the spare swaps in with no code change.
+
 
 | Parameter | Assumed | Where | Status | Measured |
 |---|---|---|---|---|

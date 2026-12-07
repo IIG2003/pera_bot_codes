@@ -1,9 +1,33 @@
-# PeraBots 2026 — Autonomous Robot Platform
+<div align="center">
 
-**Team Data_LABS · University of Colombo**  
-University Category Final Round (`12 Dec 2026`)
+# 🤖 KATI — Autonomous Competition Robot
 
-A dual-processor autonomous competition robot built around an **STM32H743VIT6** (`480 MHz`, C++23 modules) real-time control master and an **AI-Thinker ESP32-CAM (`OV3660`)** classical-CV vision coprocessor, paired with a **native macOS bench debugger (PeraBots Studio)** and **AES-128 encrypted wireless ESP-NOW dual-chip OTA flashing**.
+**Team Data_LABS (`DL`) · University of Colombo, Physics Department (`UOC PD`)**  
+**PeraBots 2026 — University Category Final Round (`12 Dec 2026`)**
+
+[![Platform](https://img.shields.io/badge/MCU-STM32H743VIT6%20%40%20480MHz-03234B?style=for-the-badge&logo=stmicroelectronics)](stm32h7/)
+[![Vision](https://img.shields.io/badge/Vision-ESP32--CAM%20OV3660-E7352C?style=for-the-badge&logo=espressif)](esp32cam/)
+[![CAD](https://img.shields.io/badge/Design%204%20Pocket-168.5%20%C3%97%20108%20%C3%97%20177.5%20mm-2563EB?style=for-the-badge)](cad/chassis_optimized/)
+[![C++23](https://img.shields.io/badge/Firmware-C%2B%2B23%20Modules-00599C?style=for-the-badge&logo=cplusplus)](xmake.lua)
+[![Built](https://img.shields.io/badge/Built-2026%20%C2%B7%20UOC%20PD-16A34A?style=for-the-badge)](#)
+
+*Welcome to **KATI** — an ultra-compact, dual-processor autonomous robot built for PeraBots 2026: obstacle-field navigation, autonomous maze mapping & colour counting, and Lo Shu magic-square block manipulation.*
+
+[3D Assembly Viewer](cad/chassis_optimized/robot_assembly.html) · [Wiring & Dot-Board](tools/circuit/index.html) · [Quick Start](#-start-here-the-friendly-how-to) · [PeraBots Studio](studio/README.md) · [Chassis & Print STLs](cad/chassis_optimized/README.md)
+
+</div>
+
+---
+
+### ✨ Meet KATI at a Glance
+
+| Subsystem | KATI Specification (Design 4 "Pocket") |
+|---|---|
+| **Footprint & Agility** | `168.5 × 108.0 × 177.5 mm` (`90 mm` slim body, `89 mm` wheel track, `189.7 mm` turning circle in `238 mm` maze cells) |
+| **Compute** | **STM32H743VIT6** (`480 MHz`, C++23 modules) real-time master + **AI-Thinker ESP32-CAM (`OV3660`)** classical-CV coprocessor |
+| **Perception** | `8× VL53L0X` ToF laser ring, `MPU-6050` 200 Hz FIFO gyro (`MPU-6500/9250` spare supported), `MD0167` 8-channel IR line array, pan-tilt camera mast |
+| **Manipulation** | Geared 4-bar **Optimus Hand** gripper (`MG90S` lift + `SG90` jaws) with `0.0 mm³` laser-cone blockage |
+| **Cockpit & Diagnostics** | Flush roof `0.96"` OLED, `5050` SMD RGB status LED, 5-way joystick, **PeraBots Studio** macOS bench debugger, **AES-128 ESP-NOW** wireless dual-chip OTA |
 
 ---
 
@@ -456,6 +480,13 @@ Plug-friendly: one `2 × 5` block (J2 pins 7–16) + one pair (J2 pins 19–20);
 - Gyro Z at 200 Hz into the chip's FIFO (no samples lost when the main loop stalls); ±500 °/s; bias calibrated at boot (**keep the robot still for the first second**) and re-tracked whenever stopped.
 - On-robot odometry: encoders for distance + gyro for heading (falls back to encoder heading if the gyro fails). Pose in `$ENC` telemetry, ST-Link (`g_pose_x_mm`, `g_pose_y_mm`, `g_heading_cdeg`, `g_gyro_ok`) and the SD log; Studio's motor panel draws the robot's own path (green) next to the encoder-only path (purple).
 - Mount the module flat, near the axle centre; calibrate wheel diameter (drive 1 m) and wheelbase (spin 360°) in the motor panel.
+
+**Spare IMU (GY-9250 / MPU-9250 / MPU-6500):** the same firmware accepts it (`WHO_AM_I` 0x70 / 0x71 / 0x73, 512-byte FIFO
+handled). Same 4 wires (3V3, GND, SCL → PB6, SDA → PB7), plus: **NCS → 3V3** (low selects SPI), **AD0 → GND** (0x68),
+**FSYNC → GND**; EDA / ECL / INT stay open. Why the MPU-6050 stays the main part: lower gyro noise (~0.005 vs ~0.01 °/s/√Hz),
+a 1 KB FIFO (survives a 2.5 s loop pause instead of 1.3 s) and simpler wiring; the newer chip's better bias / temperature
+stability doesn't matter here (bias calibrated at every power-up and re-tracked whenever the robot stops), and its
+magnetometer is useless next to the motors. Check either one: the SD log shows `gyro ok who=0x68` (or 0x70/71/73).
 
 ### Diagnostic OLED (0.96" SSD1306 128x64, I2C, yellow/blue) — `oled.cppm`, `i2c4_bus.cppm`
 

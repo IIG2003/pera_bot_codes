@@ -19,7 +19,7 @@ Complete, self-contained mechanical build for Design 4 — 0 collisions (0.0 mm3
        - Sideways on-edge 2x18650 battery right behind N20 wheel wells (only 20 mm of length, low centered CoG!)
        - Vertical XL4015 5A CC/CV buck bolted above battery (4x M3)
        - Vertical 2S BMS + TB6612FNG tucked right over the N20 motors
-       - Level MPU-6050 IMU on front-left deck beside recessed pedestal
+       - Level MPU-6050 (GY-521) IMU on an internal canopy shelf (the 28 x 17.5 mm bay also fits a GY-9250 spare)
        - Roof-cockpit 0.96" SSD1306 OLED + MD1073 5-way joystick recessed cleanly into canopy roof
   5. Recessed front arm bay:
        - Pedestal & Mars Rover pan-tilt mast shifted -14 mm further inward (PIV4_X = +6.5 mm, right over the drive axle!)
@@ -80,19 +80,22 @@ PAN4_Y     = opt2.PAN_Y                    # 0.0 mm
 PAN4_Z     = opt2.PAN_Z                    # 138.5 mm
 AX4        = opt2.AX2 + DX4_FRONT          # +24.5 mm
 AZ4        = opt2.AZ2                      # 158.5 mm (total height stays 177.5 mm!)
-PED4_DECK_HOLES = [(x + DX4_FRONT, y) for x, y in opt2.PED_DECK_HOLES]
+# Design 4 widened pedestal foot bolts (|y|=16.5 clears vertical cheeks by 4 mm; right bolts x=4.0 & 22.6 clear MG90S x=7.4..19.6!)
+PED4_DECK_HOLES = [(7.0, 16.5), (17.0, 16.5), (4.0, -16.5), (22.6, -16.5)]
 
 COVER4_X0  = BX4_R                 # -75.5 mm
 COVER4_X1  = -6.5                  # canopy front wall sits cleanly behind pan_base (-2.7) and pedestal (+1.3)!
-COVER4_Z1  = 131.5                 # low canopy roof (7 mm below PAN4_Z -> zero pan yoke hit at +-90 deg!)
+COVER4_Z1  = 133.5                 # encloses downward OLED pins (z >= 121.4 > 120.2 DevEBox) & clears +-90 deg pan!
 
-LINE4_DX   = -4.0                  # MD0167 line sensor at x = 24..40 mm (clears inward-shifted motor cradles!)
+LINE4_DX   = -1.0                  # MD0167 line sensor at x = 27.0..43.0 mm; top M3x6 heads + Ø6mm driver clear front wall!
 LINE4_HX   = LINE_HOLE_X + LINE4_DX
 CASTER4_X  = -57.0                 # rear RB0265 ball caster (65 mm wheelbase!)
 CASTER4_HOLES = [(CASTER4_X, s * 13.5) for s in (1, -1)]
 CRADLE4_HOLES = [(AXLE_X + sx, s * (sum(CRADLE_Y) / 2.0 - MOTOR4_DY)) for sx in (-11.2, 11.2) for s in (1, -1)]
-DECK4_CORNER_HOLES = [(BX4_R + 5.0, -39.5), (BX4_R + 5.0, 39.5), (-6.0, -26.5), (-6.0, 26.5)]
-CANOPY4_SCREW_XY = [(-64.5, -40.5), (-64.5, 40.5), (-10.0, -40.5), (-10.0, 40.5)]
+DECK4_CORNER_HOLES = [(BX4_R + 5.0, -39.5), (BX4_R + 5.0, 39.5), (-2.5, -26.5), (-2.5, 26.5)]
+# External side-mounted canopy bolts (100% accessible from outside left/right walls — zero trapped bottom-up screws!)
+CANOPY4_SIDE_X = (-62.0, -13.0)
+CANOPY4_SIDE_Z = DECK4_Z1 + 5.0    # 66.0 mm (solid wall below side diamond mesh at z=73!)
 
 # All 8 VL53L0X sensors flush on the 90 mm body (every chip stays well inside 54 mm outer tire, zero wheel-well pad slivers!)
 TOF4 = [
@@ -125,14 +128,18 @@ BMS4_POS     = (-16.0, -24.0, 36.5)
 # 5. Flat TB6612FNG tucked right over N20 motors (shortest motor leads!):
 #    x = -5.5..+14.8, y = -10.15..+10.15, z = 44.5..54.6
 TB4_POS      = (-5.5, -10.15, 44.5)
-# 6. Level MPU-6050 IMU on front-left deck right beside recessed pedestal:
-#    x = +1.0..+22.0, y = +20.0..+36.0, z = 61.0..71.1
-MPU4_POS     = (1.0, 20.0, DECK4_Z1)
-# 7. Roof cockpit OLED (rear, z=121.8..131.5 > 121.0 carrier!) + rotated 90-deg 5-way Joystick (shifted back to clear +-90 pan!):
+# 6. Level MPU-9250/6500 (or MPU-6050) IMU on internal 45-deg gusseted canopy shelf (100% enclosed, dead-center Y=0!):
+#    x = -25.0..-9.0, y = -10.5..+10.5, z = 103.0..113.1 (fits both 25.5x15.4 MPU-9250 & 21x16 MPU-6050!)
+MPU4_POS     = (-25.0, 10.5, 103.0)
+# 7. Roof cockpit OLED (rear center) + 5050 RGB LED (rear left beside OLED!) + rotated 90-deg Joystick (front):
 OLED4_X0, OLED4_Y0 = -69.5, -13.5          # x = -69.5..-42.5, y = -13.5..+13.5, z = 121.8..131.5
+RGB4_X0,  RGB4_Y0  = -64.5,  23.0          # 19 x 15 mm 5050 RGB face-up beside OLED (LED at -55.0, +30.5, mirrors "DL"!)
 JOY4_X0,  JOY4_Y0  = -39.5, -22.5          # rotated 90 deg: x = -39.5..-13.5 (26 mm), y = -22.5..+22.5 (45 mm)!
-UI4_OLED_Z0        = COVER4_Z1 - 4.0       # 127.5 mm
-UI4_JOY_Z0         = COVER4_Z1 - 7.4       # 124.1 mm
+UI4_OLED_Z0        = COVER4_Z1 - 4.3       # 129.2 mm (glass top 131.8 flush under bezel; 1.35 mm boss flange under M2 CB!)
+UI4_RGB_Z0         = COVER4_Z1 - 6.2       # 127.3 mm (1.95 mm boss flange under M3 CB, pins clear roof underside!)
+UI4_JOY_Z0         = COVER4_Z1 - 9.2       # 124.3 mm (4.95 mm boss flange under M3 CB, recessed below +-90 deg pan yoke!)
+RGB4_HOLES         = [(RGB4_X0 + 3.0, RGB4_Y0 + 2.6), (RGB4_X0 + 3.0, RGB4_Y0 + 12.4)]
+RGB4_LED_XY        = (RGB4_X0 + 9.5, RGB4_Y0 + 7.5)
 
 
 def bar_pos4(theta_deg: float) -> np.ndarray:
@@ -150,6 +157,61 @@ def _outline4(inset: float = 0.0):
 
 def _prism(pts, z0, z1):
     return hull([(x, y, z) for x, y in pts for z in (z0, z1)])
+
+
+# Crisp geometric vector glyphs in unit [0..1] x [0..1] box for 0.4 mm FDM engraving (100% watertight!)
+_GLYPHS = {
+    'D': [((0, 0), (0, 1)), ((0, 1), (0.65, 1)), ((0.65, 1), (1, 0.72)), ((1, 0.72), (1, 0.28)), ((1, 0.28), (0.65, 0)), ((0.65, 0), (0, 0))],
+    'L': [((0, 1), (0, 0)), ((0, 0), (0.95, 0))],
+    'K': [((0, 0), (0, 1)), ((0.95, 1), (0.1, 0.48)), ((0.25, 0.56), (1.0, 0))],
+    'A': [((0, 0), (0.5, 1)), ((0.5, 1), (1, 0)), ((0.2, 0.35), (0.8, 0.35))],
+    'T': [((0, 1), (1, 1)), ((0.5, 1), (0.5, 0))],
+    'I': [((0.15, 1), (0.85, 1)), ((0.5, 1), (0.5, 0)), ((0.15, 0), (0.85, 0))],
+    'U': [((0, 1), (0, 0.22)), ((0, 0.22), (0.25, 0)), ((0.25, 0), (0.75, 0)), ((0.75, 0), (1, 0.22)), ((1, 0.22), (1, 1))],
+    'O': [((0.22, 0), (0.78, 0)), ((0.78, 0), (1, 0.22)), ((1, 0.22), (1, 0.78)), ((1, 0.78), (0.78, 1)),
+          ((0.78, 1), (0.22, 1)), ((0.22, 1), (0, 0.78)), ((0, 0.78), (0, 0.22)), ((0, 0.22), (0.22, 0))],
+    'C': [((1, 0.8), (0.78, 1)), ((0.78, 1), (0.22, 1)), ((0.22, 1), (0, 0.78)), ((0, 0.78), (0, 0.22)),
+          ((0, 0.22), (0.22, 0)), ((0.22, 0), (0.78, 0)), ((0.78, 0), (1, 0.2))],
+    'P': [((0, 0), (0, 1)), ((0, 1), (0.75, 1)), ((0.75, 1), (1, 0.8)), ((1, 0.8), (1, 0.65)), ((1, 0.65), (0.75, 0.48)), ((0.75, 0.48), (0, 0.48))],
+    'H': [((0, 0), (0, 1)), ((1, 0), (1, 1)), ((0, 0.5), (1, 0.5))],
+    '2': [((0, 0.8), (0.22, 1)), ((0.22, 1), (0.78, 1)), ((0.78, 1), (1, 0.8)), ((1, 0.8), (1, 0.6)),
+          ((1, 0.6), (0, 0)), ((0, 0), (1, 0))],
+    '0': [((0.22, 0), (0.78, 0)), ((0.78, 0), (1, 0.22)), ((1, 0.22), (1, 0.78)), ((1, 0.78), (0.78, 1)),
+          ((0.78, 1), (0.22, 1)), ((0.22, 1), (0, 0.78)), ((0, 0.78), (0, 0.22)), ((0, 0.22), (0.22, 0)), ((0.18, 0.2), (0.82, 0.8))],
+    '6': [((0.9, 0.88), (0.72, 1)), ((0.72, 1), (0.25, 1)), ((0.25, 1), (0, 0.75)), ((0, 0.75), (0, 0.22)),
+          ((0, 0.22), (0.22, 0)), ((0.22, 0), (0.78, 0)), ((0.78, 0), (1, 0.22)), ((1, 0.22), (1, 0.42)),
+          ((1, 0.42), (0.78, 0.56)), ((0.78, 0.56), (0, 0.56))],
+    '.': [((0.42, 0.44), (0.58, 0.56))],
+    ' ': [],
+}
+
+
+def _engrave_text(text: str, cx: float, cy: float, z0: float, z1: float,
+                  char_w: float, char_h: float, stroke: float = 1.4,
+                  gap: float = 2.2, mirror_x: bool = False, rot_deg: float = 0.0):
+    """Build a watertight 3D engraving cutter centered at (cx, cy), spanning z0..z1.
+    Text runs left-to-right along local +u, upright along +v, then rotates by rot_deg about Z."""
+    adv = char_w + gap
+    total_w = len(text) * adv - gap
+    u_start = -total_w / 2.0
+    v_start = -char_h / 2.0
+    r = stroke / 2.0
+    cr = math.cos(math.radians(rot_deg))
+    sr = math.sin(math.radians(rot_deg))
+
+    def to_xy(u, v):
+        if mirror_x:
+            u = -u
+        return cx + u * cr - v * sr, cy + u * sr + v * cr
+
+    segs = []
+    for idx, ch_ in enumerate(text):
+        u0 = u_start + idx * adv
+        for (a0, b0), (a1, b1) in _GLYPHS.get(ch_, []):
+            x0, y0 = to_xy(u0 + a0 * char_w, v_start + b0 * char_h)
+            x1, y1 = to_xy(u0 + a1 * char_w, v_start + b1 * char_h)
+            segs.append(slot(x0, y0, x1, y1, z0, z1, r))
+    return union(segs) if segs else None
 
 
 def _tof_pad4(sx, sy, yaw, kind='vl53v2'):
@@ -221,12 +283,32 @@ def make_compact_jaw(side: int = 1):
 
 
 def compact_pedestal():
-    """Design 4 backhoe pedestal with extended rear-right M3 ear tab (100% solid 360-deg flange, zero exposed screw shank!)."""
+    """Design 4 backhoe pedestal with widened |y|=16.5 mounting ears (zero cheek & MG90S servo interference!)."""
     ped = opt2.make_backhoe_pedestal().translate([DX4_FRONT, 0.0, 0.0])
-    # Extend the rear-right foot flange behind PED4_DECK_HOLES[2] (x=4.4, y=-14.0) so M3 screw has full 360-deg meat!
-    rx, ry = PED4_DECK_HOLES[2]
-    ear = box(rx - 3.6, rx + 3.0, -18.0, -10.0, DECK4_Z1, DECK4_Z1 + 4.5)
-    return (ped + ear) - cyl(rx, ry, DECK4_Z1 - 1.0, DECK4_Z1 + 6.0, M3 / 2.0, 20)
+    # Left full flange (+Y, no servo) + two right ears (-Y) straddling the MG90S lift servo (x=7.4..19.6)!
+    left_flange  = box(2.5, 21.5,  11.0,  20.5, DECK4_Z1, DECK4_Z1 + 4.5)
+    rr_ear       = box(0.4,  7.2, -20.5, -11.0, DECK4_Z1, DECK4_Z1 + 4.5)
+    fr_ear       = box(19.8, 26.0, -20.5, -11.0, DECK4_Z1, DECK4_Z1 + 4.5)
+    holes = union([cyl(x, y, DECK4_Z1 - 1.0, DECK4_Z1 + 6.0, M3 / 2.0, 20) for x, y in PED4_DECK_HOLES])
+    return union([ped, left_flange, rr_ear, fr_ear]) - holes
+
+
+def option4_pedestal_fasteners():
+    """Static fasteners for Design 4 pedestal, mast & lift servo using the widened PED4_DECK_HOLES (0.0 mm3 collision!)."""
+    z0 = WALL_TOP + TOP_T
+    z_top_ped = opt2.PIV2_Z + opt2.LINK_H2 + 6.5 + opt2.MAST_RISER
+    out = []
+    for x, y in PED4_DECK_HOLES:
+        out.append(screw([x, y, z0 + 4.5], [0, 0, -1], 'M3', 10.0))
+        out.append(nut([x, y, WALL_TOP], [0, 0, -1], 'M3'))
+    for x_m, y_m in opt2.MAST_BOLTS:
+        out.append(screw([x_m + DX4_FRONT, y_m, z_top_ped + 3.55], [0, 0, -1], 'M3', 12.0))
+    out.append(screw([PIV4_X, -opt2.CHEEK_Y1, PIV4_Z + LINK_H4], [0, 1, 0], 'M3', 30.0))
+    out.append(nut([PIV4_X, opt2.CHEEK_Y1, PIV4_Z + LINK_H4], [0, 1, 0], 'M3', nyloc=True))
+    sv_zc = PIV4_Z - claw.SV_L / 2.0 + claw.SV_SHAFT
+    for dz in (-claw.SV_TAB_HOLES / 2.0, claw.SV_TAB_HOLES / 2.0):
+        out.append(screw([PIV4_X, -opt2.CHEEK_Y1 - 2.5, sv_zc + dz], [0, 1, 0], 'M2', 8.0))
+    return union(out)
 
 
 def compact_pan_base():
@@ -269,6 +351,14 @@ def make_compact_base():
 
     posts = union([cyl(x, y, DECK_Z0, WALL_TOP, 3.8, 24) for x, y in DECK4_CORNER_HOLES])
     cradle_bosses = union([cyl(x, y, DECK_Z0 - CRADLE_BOSS_H, DECK_Z0 + 0.1, CRADLE_BOSS_R, 24) for x, y in CRADLE4_HOLES])
+    # Floor-level front nose mounting ears for MD0167 line-sensor standoffs (100% clear of front wall, open top screw access!)
+    line_ears = union([
+        box(BX4_F - 2.5, LINE4_HX + 4.0,
+            (LINE_HOLE_Y - 4.0 if s > 0 else -(LINE_HOLE_Y + 4.0)),
+            (LINE_HOLE_Y + 4.0 if s > 0 else -(LINE_HOLE_Y - 4.0)),
+            DECK_Z0, DECK_Z1)
+        for s in (1, -1)
+    ])
 
     # Precision 3D-printed internal mounts:
     # 1. Vertical 70x90 carrier bottom rest & side U-guides (x = -40.5..-38.9 PCB plane, y = +-35.0)
@@ -302,7 +392,7 @@ def make_compact_base():
     ])
     bay_mounts = union([car_guides, bat_guides, bms_guides, tb_shelf])
 
-    solid = [(floor_plate + walls - wells), well_walls, posts, cradle_bosses, bay_mounts]
+    solid = [(floor_plate + walls - wells), well_walls, posts, cradle_bosses, line_ears, bay_mounts]
     cuts = []
     for _, sx, sy, yaw, kind in TOF4:
         pad, cut = _tof_pad4(sx, sy, yaw, kind)
@@ -331,51 +421,82 @@ def make_compact_base():
         cuts.append(cyl(x, y, DECK_Z0 - 1.0, DECK_Z1 + 1.0, M3 / 2.0, 20))
     for s in (1, -1):
         cuts.append(cyl(LINE4_HX, s * LINE_HOLE_Y, DECK_Z0 - 1.0, DECK_Z1 + 1.0, M3 / 2.0, 20))
+    # Shallow 1.4 mm nut-clearance pocket on inside of front wall for front-right pedestal M3 nut (x=22.6, y=-16.5)
+    cuts.append(cyl(PED4_DECK_HOLES[3][0], PED4_DECK_HOLES[3][1], WALL_TOP - 4.0, WALL_TOP + 1.0, 3.6, 24))
     # Rear power switch (Ø6.5) & DC charging jack (Ø8.0)
     cuts.append(cyl_axis([BX4_R - 1.0, -22.0, 48.0], [1, 0, 0], 3.25, 6.0, 24))
     cuts.append(cyl_axis([BX4_R - 1.0,  22.0, 48.0], [1, 0, 0], 4.00, 6.0, 24))
+    # Personal team engravings on the blue base (0.6 mm deep, 100% print-ready & zero hole overlap!):
+    # 1. Underside (reads left-to-right, upright with nose up when flipped over): "K.A.T.I" + "UOC PD" (Physics Dept)
+    kati_cut = _engrave_text('K.A.T.I', -19.0, 0.0, DECK_Z0 - 0.2, DECK_Z0 + 0.65,
+                             char_w=6.2, char_h=10.0, stroke=1.5, gap=2.0, mirror_x=True, rot_deg=-90.0)
+    uoc_cut  = _engrave_text('UOC PD', -33.5, 0.0, DECK_Z0 - 0.2, DECK_Z0 + 0.65,
+                             char_w=5.0, char_h=7.2, stroke=1.3, gap=2.0, mirror_x=True, rot_deg=-90.0)
+    # 2. Inside the blue base floor (battery bay, z = 29.0..29.7 mm): build year "2026"
+    yr_cut   = _engrave_text('2026', -28.0, 0.0, DECK_Z1 - 0.55, DECK_Z1 + 0.2,
+                             char_w=6.0, char_h=9.0, stroke=1.5, gap=2.2, mirror_x=False, rot_deg=-90.0)
+    for c_ in (kati_cut, uoc_cut, yr_cut):
+        if c_ is not None:
+            cuts.append(c_)
     return union(solid) - union(cuts)
 
 
 @functools.lru_cache(maxsize=None)
 def make_compact_deck():
-    """Design 4 front structural deck + open rear vertical-bay frame with 100% solid screw ear tabs!"""
+    """Design 4 front structural deck + open rear vertical-bay frame + 4 upright side-screw tabs for external canopy bolts!"""
     plate = _prism(_outline4(0.0), DECK4_Z0, DECK4_Z1)
     # Open rear bay cutout so vertical dot-board (x=-70.7..-39.6) & sideways battery (x=-38..-18) rise cleanly,
-    # keeping solid M3 screw tabs around every rear corner & canopy bolt!
+    # keeping solid M3 screw tabs around rear corner bolts!
     rear_bay = (
         box(BX4_R + 3.2, -16.5, -BODY4_Y + 3.2, BODY4_Y - 3.2, DECK4_Z0 - 1.0, DECK4_Z1 + 1.0)
-        - union([cyl(x, y, DECK4_Z0 - 2.0, DECK4_Z1 + 2.0, 4.4, 24)
-                 for x, y in (DECK4_CORNER_HOLES[:2] + CANOPY4_SCREW_XY[:2])])
+        - union([cyl(x, y, DECK4_Z0 - 2.0, DECK4_Z1 + 2.0, 4.4, 24) for x, y in DECK4_CORNER_HOLES[:2]])
     )
+    # 4 upright M3 side-mounting tabs rising from deck (|y| = 39.6..42.85, clears 2 mm canopy wall at 43.0..45.0!)
+    side_tabs = union([
+        box(sx - 4.0, sx + 4.0,
+            (BODY4_Y - 5.4 if s > 0 else -(BODY4_Y - 2.15)),
+            (BODY4_Y - 2.15 if s > 0 else -(BODY4_Y - 5.4)),
+            DECK4_Z0, CANOPY4_SIDE_Z + 4.0)
+        for sx in CANOPY4_SIDE_X for s in (1, -1)
+    ])
     # Recessed front boom clearance bay (clears lowered boom & wrist at -48 deg!)
     boom_bay = box(16.0, BX4_F + 4.0, -10.5, 10.5, DECK4_Z0 - 1.0, DECK4_Z1 + 1.0)
     servo_tab_notch = box(
         PIV4_X - claw.SV_W / 2.0 - 0.5, PIV4_X + claw.SV_W / 2.0 + 0.5,
         -opt2.CHEEK_Y1 - 3.0, -opt2.CHEEK_Y1 + 0.3, DECK4_Z1 - 1.5, DECK4_Z1 + 1.0,
     )
-    all_holes = DECK4_CORNER_HOLES + PED4_DECK_HOLES + CANOPY4_SCREW_XY
+    all_holes = DECK4_CORNER_HOLES + PED4_DECK_HOLES
     holes = union([cyl(x, y, DECK4_Z0 - 1.0, DECK4_Z1 + 1.0, M3 / 2.0, 20) for x, y in all_holes])
-    return plate - union([rear_bay, boom_bay, servo_tab_notch, holes])
+    # Counterbore the 2 exposed front deck screws (1.5 mm deep -> leaves strong 1.5 mm flange & keeps deck bottom 100% flat!)
+    front_cbs = union([cyl(x, y, DECK4_Z1 - 1.5, DECK4_Z1 + 0.5, 3.1, 24) for x, y in DECK4_CORNER_HOLES[2:]])
+    side_holes = union([
+        cyl_axis([sx, s * (BODY4_Y - 6.0), CANOPY4_SIDE_Z], [0, s, 0], 1.4, 8.0, 18)   # Ø2.8 mm M3 self-tap pilot
+        for sx in CANOPY4_SIDE_X for s in (1, -1)
+    ])
+    return (plate - rear_bay + side_tabs) - union([boom_bay, servo_tab_notch, holes, front_cbs, side_holes])
 
 
 @functools.lru_cache(maxsize=None)
 def make_compact_canopy():
-    """Design 4 slim 88 mm vertical-bay canopy with XL4015 internal bulkhead & roof OLED/Joystick cockpit."""
+    """Design 4 slim 90 mm vertical-bay canopy with external side M3 bolts, XL4015 bridge & roof OLED/Joystick cockpit."""
     t = 2.0
     x0, x1 = COVER4_X0, COVER4_X1
     outer = box(x0, x1, -BODY4_Y, BODY4_Y, DECK4_Z1, COVER4_Z1)
     inner = box(x0 + t, x1 - t, -(BODY4_Y - t), BODY4_Y - t, DECK4_Z1 - 1.0, COVER4_Z1 - t)
     shell = outer - inner
 
-    bosses = [
-        box(sx - 3.5, sx + 3.0, (-BODY4_Y if sy < 0 else BODY4_Y - 7.0), (-BODY4_Y + 7.0 if sy < 0 else BODY4_Y),
-            DECK4_Z1, DECK4_Z1 + 6.5)
-        for sx, sy in CANOPY4_SCREW_XY
-    ]
     # Internal vertical XL4015 mounting bridge spanning between side walls above the battery!
     xl_x0, xl_y0, xl_z0 = XL4_POS
     xl_bridge = box(xl_x0 - 2.6, xl_x0 - 0.2, -(BODY4_Y - t), BODY4_Y - t, xl_z0 - 1.5, xl_z0 + 27.5)
+    # Internal flat IMU shelf inside the canopy (100% enclosed, dead-center Y=0, 45-deg cheeks print support-free roof-down!)
+    imu_shelf_plate = box(-26.0, x1 - t + 0.2, -16.0, 16.0, 101.0, 103.0)
+    imu_cheeks = union([
+        hull([(x, y, z)
+              for y in ((14.0, 16.0) if s > 0 else (-16.0, -14.0))
+              for x, z in [(-26.0, 101.0), (-26.0, 103.0), (x1 - t + 0.2, 101.0), (x1 - t + 0.2, 120.5)]])
+        for s in (-1, 1)
+    ])
+    imu_shelf = union([imu_shelf_plate, imu_cheeks])
     # Upper vertical 70x90 dot-board retention rails inside the canopy (locks top of PCB rock-solid!)
     car_top_guides = union([
         box(CARRIER4_X0 - 3.0, CARRIER4_X0 + 1.5, -(BODY4_Y - t), -35.3, DECK4_Z1 + 6.0, 120.5),
@@ -386,27 +507,63 @@ def make_compact_canopy():
     # Joystick rotated +90 deg CCW: (u, v) -> (JOY4_X0 + 26.0 - v, JOY4_Y0 + u)
     joy_holes = [(JOY4_X0 + 26.0 - hy, JOY4_Y0 + hx) for hx, hy in lay.JOY_HOLES]
     ui_bosses = (
-        [cyl(x, y, UI4_OLED_Z0 + 1.25, COVER4_Z1 - t + 0.1, 2.5, 18) for x, y in oled_holes]
-        + [cyl(x, y, UI4_JOY_Z0 + 1.65, COVER4_Z1 - t + 0.1, 3.1, 20) for x, y in joy_holes]
+        [cyl(x, y, UI4_OLED_Z0 + 1.25, COVER4_Z1 - t + 0.1, 3.0, 20) for x, y in oled_holes]
+        + [cyl(x, y, UI4_RGB_Z0 + 1.65, COVER4_Z1 - t + 0.1, 4.0, 22) for x, y in RGB4_HOLES]
+        # Stepped joystick bosses: wide R=4.2 counterbore collar above switch bodies (z>=129.6) + R=2.95 post to PCB
+        + [cyl(x, y, UI4_JOY_Z0 + 5.3,  COVER4_Z1 - t + 0.1, 4.2, 24) for x, y in joy_holes]
+        + [cyl(x, y, UI4_JOY_Z0 + 1.65, UI4_JOY_Z0 + 5.4,    2.95, 20) for x, y in joy_holes]
     )
 
     cuts = []
-    for sx, sy in CANOPY4_SCREW_XY:
-        cuts.append(cyl(sx, sy, DECK4_Z1 - 1.0, DECK4_Z1 + 7.5, M3 / 2.0, 18))
+    # 4x external horizontal M3 clearance holes in left & right canopy walls (100% tool-accessible from outside!)
+    for sx in CANOPY4_SIDE_X:
+        for s in (1, -1):
+            cuts.append(cyl_axis([sx, s * (BODY4_Y - t - 1.0), CANOPY4_SIDE_Z], [0, s, 0], M3 / 2.0, t + 3.0, 18))
     # 4x M3 through-holes in XL4015 vertical bridge
     for hx, hz in lay.XL_HOLES:
         cuts.append(cyl_axis([xl_x0 - 3.5, xl_y0 + hx, xl_z0 + hz], [1, 0, 0], M3 / 2.0, 6.0, 18))
-    # OLED roof window & header cutout
-    cuts.append(box(OLED4_X0, OLED4_X0 + 27.0, OLED4_Y0 + 3.8, OLED4_Y0 + 23.2, COVER4_Z1 - t - 1.0, COVER4_Z1 + 1.0))
-    cuts.append(box(OLED4_X0 + 7.5, OLED4_X0 + 19.5, OLED4_Y0 + 23.0, OLED4_Y0 + 27.2, COVER4_Z1 - t - 1.0, COVER4_Z1 + 1.0))
+    # 2-step OLED bezel: lower glass pocket from inside + clean upper viewing aperture (leaves 360-deg wall around M2 CBs!)
+    cuts.append(box(OLED4_X0 - 0.1, OLED4_X0 + 27.1, OLED4_Y0 + 3.8, OLED4_Y0 + 23.2, UI4_OLED_Z0 + 1.15, COVER4_Z1 - 1.6))
+    cuts.append(box(OLED4_X0 + 1.6, OLED4_X0 + 25.4, OLED4_Y0 + 5.2, OLED4_Y0 + 21.6, COVER4_Z1 - t - 1.0, COVER4_Z1 + 1.0))
     for x, y in oled_holes:
         cuts.append(cyl(x, y, UI4_OLED_Z0, COVER4_Z1 + 1.0, M2 / 2.0, 16))
-    # Rotated 90-deg Joystick roof cutouts
+        cuts.append(cyl(x, y, COVER4_Z1 - 1.7, COVER4_Z1 + 0.5, 2.15, 22))       # flush M2 counterbore (Ø4.3 x 1.7 mm)
+    # Roof 5050 RGB LED viewing window (Ø8.0 mm right over glowing 5050 cup!) + 2x flush counterbored M3 holes
+    cuts.append(cyl(RGB4_LED_XY[0], RGB4_LED_XY[1], COVER4_Z1 - t - 1.5, COVER4_Z1 + 1.0, 4.0, 28))
+    for x, y in RGB4_HOLES:
+        cuts.append(cyl(x, y, UI4_RGB_Z0, COVER4_Z1 + 1.0, M3 / 2.0, 18))
+        cuts.append(cyl(x, y, COVER4_Z1 - 2.6, COVER4_Z1 + 0.5, 3.1, 24))       # flush M3 counterbore (Ø6.2 x 2.6 mm)
+    # Rotated 90-deg Joystick roof cutouts + 4x flush counterbored M3 holes
     cuts.append(cyl(JOY4_X0 + 26.0 - 13.0, JOY4_Y0 + 21.0, COVER4_Z1 - t - 1.5, COVER4_Z1 + 1.0, 8.2, 28))
     cuts.append(cyl(JOY4_X0 + 26.0 -  6.0, JOY4_Y0 + 36.0, COVER4_Z1 - t - 1.5, COVER4_Z1 + 1.0, 2.8, 20))
     cuts.append(cyl(JOY4_X0 + 26.0 - 20.0, JOY4_Y0 + 36.0, COVER4_Z1 - t - 1.5, COVER4_Z1 + 1.0, 2.8, 20))
     for x, y in joy_holes:
         cuts.append(cyl(x, y, UI4_JOY_Z0, COVER4_Z1 + 1.0, M3 / 2.0, 18))
+        cuts.append(cyl(x, y, COVER4_Z1 - 2.6, COVER4_Z1 + 0.5, 3.1, 24))       # flush M3 counterbore (Ø6.2 x 2.6 mm)
+    # 2 small matching 45-deg diamond vent grill sections on the canopy roof (matches side & rear diamond mesh!)
+    def _roof_diamonds(x0_, x1_, y0_, y1_, d_half=2.8, step=8.2):
+        holes = []
+        j, y = 0, y0_ + d_half
+        while y <= y1_ - d_half:
+            x = x0_ + d_half + (step / 2.0 if j % 2 else 0.0)
+            while x <= x1_ - d_half:
+                pts = [(x + dx, y + dy, z)
+                       for dx, dy in ((d_half, 0.0), (-d_half, 0.0), (0.0, d_half), (0.0, -d_half))
+                       for z in (COVER4_Z1 - t - 1.0, COVER4_Z1 + 1.0)]
+                holes.append(hull(pts))
+                x += step
+            y += step / 2.0
+            j += 1
+        return union(holes) if holes else None
+
+    for dm_ in (_roof_diamonds(-37.5, -13.5, 25.0, 41.0), _roof_diamonds(-37.5, -13.5, -41.0, -25.0)):
+        if dm_ is not None:
+            cuts.append(dm_)
+    # Bold "DL" (Data_LABS) engraved cleanly on top right of canopy roof beside OLED (upright facing front, 0.9 mm deep!)
+    dl_cut = _engrave_text('DL', -56.0, -30.5, COVER4_Z1 - 0.90, COVER4_Z1 + 0.3,
+                           char_w=6.8, char_h=12.5, stroke=2.4, gap=2.8, mirror_x=False, rot_deg=-90.0)
+    if dl_cut is not None:
+        cuts.append(dl_cut)
     # Side & rear diamond cooling/LED mesh
     for sy in (-BODY4_Y, BODY4_Y):
         dv = opt3._diamond_cuts('y', sy, x0 + 8.0, x1 - 8.0, DECK4_Z1 + 12.0, COVER4_Z1 - 12.0, d_half=3.0, step=8.8)
@@ -415,7 +572,7 @@ def make_compact_canopy():
     dv_r = opt3._diamond_cuts('x', x0, -33.0, 33.0, DECK4_Z1 + 10.0, COVER4_Z1 - 10.0, d_half=3.0, step=8.6)
     if dv_r is not None:
         cuts.append(dv_r)
-    return union([shell, xl_bridge, car_top_guides] + bosses + ui_bosses) - union(cuts)
+    return union([shell, xl_bridge, imu_shelf, car_top_guides] + ui_bosses) - union(cuts)
 
 
 def make_compact_caster():
@@ -450,7 +607,7 @@ def option4_electronics():
             out.append((f'Design 4 {prefix} ({k})', xf(m), lay.COL[k], layer))
 
     # Vertical 70x90 dot-board + STM32H7 + RGB 5050 facing rear (-X)
-    car_m = lay.carrier_model()
+    car_m = lay.carrier_model(include_rgb=False)
     emit('carrier PCB 70x90 + STM32H743 (vertical)', car_m,
          lambda m: m.rotate([90, 0, 0]).rotate([0, 0, -90]).translate([CARRIER4_X0, CARRIER4_Y0, CARRIER4_Z0]), 'deck')
 
@@ -473,14 +630,19 @@ def option4_electronics():
     tb_m, _ = lay.tb6612_model()
     emit('TB6612FNG motor driver', tb_m, lambda m: m.translate(list(TB4_POS)), 'floor')
 
-    # Level MPU-6050 IMU on front-left deck
+    # Level MPU-9250/6500 (or MPU-6050) IMU enclosed on internal canopy shelf (dead-center Y=0, pins facing STM32!)
     mpu_m, _ = lay.mpu_model()
-    emit('MPU-6050 IMU', mpu_m, lambda m: m.translate(list(MPU4_POS)), 'deck')
+    emit('MPU-6050 IMU (internal shelf)', mpu_m,
+         lambda m: m.rotate([0, 0, -90]).translate(list(MPU4_POS)), 'roof')
 
-    # Roof cockpit OLED + rotated 90-deg 5-way Joystick
+    # Roof cockpit OLED + 5050 SMD RGB status LED (beside OLED!) + rotated 90-deg 5-way Joystick
     oled_m, _ = lay.oled_model()
     emit('OLED 0.96" SSD1306 (roof cockpit)', oled_m,
          lambda m: m.translate([OLED4_X0, OLED4_Y0, UI4_OLED_Z0]), 'roof')
+
+    rgb_m, _ = lay.ky016_model()
+    emit('RGB SMD 5050 status LED (roof beside OLED)', rgb_m,
+         lambda m: m.rotate([0, 0, 180]).translate([RGB4_X0 + 19.0, RGB4_Y0 + 15.0, UI4_RGB_Z0]), 'roof')
 
     joy_m, _ = lay.joystick_model()
     emit('5-way joystick MD1073 (roof cockpit, rot 90)', joy_m,
@@ -492,8 +654,9 @@ def option4_electronics():
 def option4_fasteners():
     """100% real, zero-floating fastener kit exclusively for Design 4."""
     kit = Kit()
-    for x, y in DECK4_CORNER_HOLES:
-        kit.add('deck to base', 'M3 x 10 mm screw', screw((x, y, DECK4_Z1), (0, 0, -1), 'M3', 10))
+    for i, (x, y) in enumerate(DECK4_CORNER_HOLES):
+        z_head = DECK4_Z1 - 1.5 if i >= 2 else DECK4_Z1
+        kit.add('deck to base', 'M3 x 10 mm screw', screw((x, y, z_head), (0, 0, -1), 'M3', 10))
     zb_cr = AXLE_Z - MOTOR_H / 2.0 - 2.8
     for x, y in CRADLE4_HOLES:
         kit.add('motor cradles', 'M3 x 12 mm screw', screw((x, y, DECK_Z1 - CRADLE_CB_D), (0, 0, -1), 'M3', 12))
@@ -506,26 +669,33 @@ def option4_fasteners():
         kit.add('line sensor', 'M3 x 15 mm brass standoff', standoff(LINE4_HX, y, DECK_Z0 - LINE_STANDOFF, DECK_Z0, 'M3'))
         kit.add('line sensor', 'M3 x 6 mm screw', screw((LINE4_HX, y, DECK_Z1), (0, 0, -1), 'M3', 6))
         kit.add('line sensor', 'M3 x 6 mm screw', screw((LINE4_HX, y, LINE_Z0), (0, 0, 1), 'M3', 6))
-    for _, sx, sy, yaw, kind in TOF4:
+    for tnm, sx, sy, yaw, kind in TOF4:
         d, t = frame(yaw)
         spec = TOF_SPECS[kind]
+        # Shorten ds_fl70/ds_fr70 from 10->8 mm so screw tails clear the sideways 2x18650 battery holder!
+        slen = 8 if tnm in ('ds_fl70', 'ds_fr70') else spec['length']
         c = np.array([sx, sy, TOF_Z]) - d * TOF_MOD_T
         for u, dz in spec['holes']:
             p_head = c + d * 1.6 + t * u + np.array([0.0, 0.0, dz])
             p_nut  = c - d * spec['pad'][2] + t * u + np.array([0.0, 0.0, dz])
-            kit.add('ToF sensors', f"{spec['screw']} x {spec['length']} mm screw", screw(p_head, -d, spec['screw'], spec['length']))
+            kit.add('ToF sensors', f"{spec['screw']} x {slen} mm screw", screw(p_head, -d, spec['screw'], slen))
             kit.add('ToF sensors', f"{spec['screw']} nut", nut(p_nut, -d, spec['screw']))
-    for sx, sy in CANOPY4_SCREW_XY:
-        kit.add('canopy', 'M3 x 10 mm screw', screw((sx, sy, DECK4_Z0), (0, 0, 1), 'M3', 10))
-    # Note: PED4_DECK_HOLES screws + nyloc nuts are already provided by opt2.option2_static_fasteners() (no duplicate bolts!)
+    for sx in CANOPY4_SIDE_X:
+        for s in (1, -1):
+            kit.add('canopy', 'M3 x 6 mm screw', screw((sx, s * BODY4_Y, CANOPY4_SIDE_Z), (0, -s, 0), 'M3', 6))
+    # Note: PED4_DECK_HOLES screws + nuts are provided by option4_pedestal_fasteners() (no duplicate bolts!)
     xl_x0, xl_y0, xl_z0 = XL4_POS
     for hx, hz in lay.XL_HOLES:
-        kit.add('XL4015 buck', 'M3 x 8 mm screw', screw((xl_x0 + 1.8, xl_y0 + hx, xl_z0 + hz), (-1, 0, 0), 'M3', 8))
+        # M3 x 6 mm ends flush inside the M3 nut (1.2 mm clear of the vertical STM32 dot-board behind XL4015!)
+        kit.add('XL4015 buck', 'M3 x 6 mm screw', screw((xl_x0 + 1.8, xl_y0 + hx, xl_z0 + hz), (-1, 0, 0), 'M3', 6))
         kit.add('XL4015 buck', 'M3 nut', nut((xl_x0 - 2.6, xl_y0 + hx, xl_z0 + hz), (-1, 0, 0), 'M3'))
     for hx, hy in lay.OLED_HOLES:
-        kit.add('OLED cockpit', 'M2 x 6 mm screw', screw((OLED4_X0 + hx, OLED4_Y0 + hy, COVER4_Z1), (0, 0, -1), 'M2', 6))
+        kit.add('OLED cockpit', 'M2 x 6 mm screw', screw((OLED4_X0 + hx, OLED4_Y0 + hy, COVER4_Z1 - 1.7), (0, 0, -1), 'M2', 6))
+    for rx, ry in RGB4_HOLES:
+        kit.add('RGB LED cockpit', 'M3 x 6 mm screw', screw((rx, ry, COVER4_Z1 - 2.6), (0, 0, -1), 'M3', 6))
+        kit.add('RGB LED cockpit', 'M3 nut', nut((rx, ry, UI4_RGB_Z0), (0, 0, -1), 'M3'))
     for hx, hy in lay.JOY_HOLES:
-        kit.add('joystick cockpit', 'M3 x 8 mm screw', screw((JOY4_X0 + 26.0 - hy, JOY4_Y0 + hx, COVER4_Z1), (0, 0, -1), 'M3', 8))
+        kit.add('joystick cockpit', 'M3 x 8 mm screw', screw((JOY4_X0 + 26.0 - hy, JOY4_Y0 + hx, COVER4_Z1 - 2.6), (0, 0, -1), 'M3', 8))
     return kit
 
 

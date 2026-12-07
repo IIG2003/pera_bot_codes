@@ -373,7 +373,7 @@ def build_parts():
     filtered.append(part('Design 4 line sensor board (pins)', l4_pins, '#d9b44a', ex=explode('line sensor board'), variant='option4'))
     filtered.append(part('Design 4 backhoe pedestal (recessed over axle)', opt4.compact_pedestal(), '#3f74c9', kind='printed',
                          ex=(0, 0, 48), variant='option4'))
-    filtered.append(part('Design 4 fasteners (pedestal, mast & lift)', opt2.option2_static_fasteners().translate([opt4.DX4_FRONT, 0, 0]), STEEL,
+    filtered.append(part('Design 4 fasteners (pedestal, mast & lift)', opt4.option4_pedestal_fasteners(), STEEL,
                          kind='fastener', ex=(0, 0, 52), variant='option4'))
     filtered.append(part('Design 4 backhoe lift servo (MG90S)', opt4.compact_lift_servo(), '#2b303a', kind='bought',
                          ex=(0, -18, 48), variant='option4'))

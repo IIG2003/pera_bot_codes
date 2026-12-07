@@ -8,14 +8,14 @@ export module mpu6050;
 import i2c4_bus;
 
 // =============================================================================================
-// MPU-6050 (GY-521) gyro for heading — aux bus I2C4 on PB6 (SCL) / PB7 (SDA), header J2 pins 40 / 39,
-// shared with the SSD1306 diagnostic OLED (see i2c4_bus)
-// (next to the ToF bus PB8/PB9 on J2 42 / 41). 3.3 V + GND from J2 pins 3-6. AD0 low -> 0x68.
+// MPU-6050 (GY-521) / MPU-6500 / MPU-9250 / MPU-9255 gyro for heading — aux bus I2C4 on
+// PB6 (SCL) / PB7 (SDA), header J2 pins 40 / 39, shared with the SSD1306 diagnostic OLED
+// (see i2c4_bus) (next to the ToF bus PB8/PB9 on J2 42 / 41). 3.3 V + GND from J2 pins 3-6.
+// AD0 low -> 0x68.
 //
-//   - Gyro Z only into the chip's 1 KB FIFO at 200 Hz (2 B/sample): the main loop can stall
-//     ~2.5 s (SD card GC, ToF recovery) without losing a sample; every sample is integrated
-//     with its exact 5 ms period.
-//   - +-500 dps range, 44 Hz DLPF. Bias calibrated at boot (robot still, 1 s) and re-tracked
+//   - Gyro Z only into the chip's FIFO at 200 Hz (2 B/sample): 1024 B on MPU-6050 (~2.5 s),
+//     512 B on MPU-6500/9250 (~1.25 s); every sample is integrated with its exact 5 ms period.
+//   - +-500 dps range, ~42 Hz DLPF. Bias calibrated at boot (robot still, 1 s) and re-tracked
 //     slowly whenever the robot is stopped, so heading drift stays small over a run.
 //   - Bounded: a missing / failing chip marks the gyro offline (odometry falls back to encoder
 //     heading) and is re-initialised every 2 s. Never blocks the loop for long.
@@ -63,11 +63,13 @@ inline bool chip_init() {
     HAL_Delay(50U);
     IWDG1->KR = 0xAAAAU;
     if (!wr(0x6BU, 0x01U)) return false;            // Clock = PLL with X gyro (stable)
-    if (!rd(0x75U, &who, 1U)) return false;         // WHO_AM_I: 0x68 (clones: 0x70 / 0x72 / 0x98)
+    if (!rd(0x75U, &who, 1U)) return false;         // WHO_AM_I: 0x68 (6050), 0x70 (6500), 0x71 (9250), 0x73 (9255), clones 0x72/0x98
     st.who_am_i = who;
-    if (who != 0x68U && who != 0x70U && who != 0x72U && who != 0x98U) return false;
+    if (who != 0x68U && who != 0x70U && who != 0x71U && who != 0x72U && who != 0x73U && who != 0x98U) return false;
     bool ok = wr(0x19U, 4U)                          // SMPLRT_DIV: 1 kHz / 5 = 200 Hz
-           && wr(0x1AU, 3U)                          // CONFIG: DLPF 44 Hz
+           // CONFIG: DLPF ~42 Hz; on MPU-6500/9250 also FIFO_MODE (bit 6): stop when full instead of overwriting the
+           // oldest bytes (a 2-byte sample could be split: one garbage rate before the overflow reset)
+           && wr(0x1AU, who == 0x68U ? 3U : 0x43U)
            && wr(0x1BU, 0x08U)                       // GYRO_CONFIG: +-500 dps
            && wr(0x1CU, 0x00U)                       // ACCEL_CONFIG: +-2 g
            && wr(0x23U, 0x10U);                      // FIFO_EN: gyro Z only
@@ -107,7 +109,9 @@ inline void service(uint32_t now, bool still) {
     }
     fails = 0U;
     uint16_t count = static_cast<uint16_t>((b[0] << 8U) | b[1]);
-    if (count >= 1000U) {                            // Overflowed (>2.5 s not serviced): restart FIFO
+    // MPU-6050 has a 1024 B FIFO; MPU-6500 / MPU-9250 / MPU-9255 have a 512 B FIFO
+    const uint16_t fifo_limit = (st.who_am_i == 0x68U) ? 1000U : 500U;
+    if (count >= fifo_limit) {                       // Overflowed: restart FIFO
         ++st.overflows;
         fifo_reset();
         return;

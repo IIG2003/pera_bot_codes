@@ -2,7 +2,7 @@
 
 One layout: the 7 x 9 cm dot-board controller on the deck (built hole for hole from
 firmware/tools/circuit/board_dot.json); TB6612, one XL4015 CC/CV, the BMS and the battery
-in the base; MPU-6050, OLED, joystick on the deck; KY-016 status LED plugged into the dot board.
+in the base; MPU-6050 (GY-521; GY-9250 fits as a spare), OLED, joystick on the deck; KY-016 status LED plugged into the dot board.
 
 Module sizes are the usual ones for the parts in docs/BILL_OF_MATERIALS.md
 (low-cost version). The STM32H743 board is the DevEBox STM32H7XX-M:
@@ -131,8 +131,13 @@ def pcf_model():           # PCF8574 I/O expander, 41 x 20 mm
                   [(1.27, 3.8, 5, 'y'), (39.7, 3.8, 5, 'y')])
 
 
-def mpu_model():           # MPU-6050 GY-521, 21 x 16 mm
+def mpu_model():           # MPU-6050 GY-521, 21 x 16 mm: THE robot's IMU (lower gyro noise, 1 KB FIFO; see plans/parts_and_parameters.md)
     return module(21, 16, 'pcb_blue', [('chips', (8.5, 12.5, 7, 11, 1.0))], [(1.6, 1.27, 8, 'x')])
+
+
+def gy9250_model():        # spare IMU: MPU-9250 / MPU-6500 on a GY-9250 board, 25.5 x 15.4 mm, 10-pin header on one long edge
+    # pins: VCC GND SCL SDA EDA ECL AD0 INT NCS FSYNC (2.54 mm); the MPU-9250 is a 3 x 3 x 1 mm QFN
+    return module(25.5, 15.4, 'pcb_blue', [('chips', (11.25, 14.25, 7.2, 10.2, 1.0))], [(1.32, 1.27, 10, 'x')])
 
 
 def bms_model():           # Tronic.lk MD0909: Li-ion 2S 20A BMS with balanced charging (green, ~48 x 20 mm)
@@ -661,6 +666,7 @@ CLAMP_SPEC = {
     buck_model:   dict(along='y', at=6.5, h=4.0, screw='M3'),     # over the chip end, lips clear of the 4 corner pads
     bms_model:    dict(along='y', at=31.5, h=2.3, screw='M2'),    # between the MOSFETs and the P pads, clear of the resistors
     mpu_model:    dict(along='x', at=10.0, h=1.0, screw='M2'),    # away from the 8-pin header edge
+    gy9250_model: dict(along='x', at=10.0, h=1.0, screw='M2'),    # away from the 10-pin header edge
     ky016_model:  dict(along='x', at=13.0, h=0.6, screw='M2', w=3.5),   # narrow bar along the edge past the LED + header
 }
 CLAMP_W, CLAMP_T, CLAMP_LIP = 6.0, 2.0, 1.5

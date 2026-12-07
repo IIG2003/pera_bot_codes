@@ -1,6 +1,6 @@
-# PeraBots 2026 — Team Data_LABS (University of Colombo)
+# KATI · PeraBots Studio — Team Data_LABS (University of Colombo, Physics Department)
 
-Complete hardware, firmware, and ground-station documentation for the **STM32H743 + ESP32-CAM** competition robot and **C++23 + `raylib`** USB live debugger.
+Complete hardware, firmware, and ground-station documentation for **KATI** (our **STM32H743 + ESP32-CAM** autonomous competition robot) and the **C++23 + `raylib`** USB live bench debugger.
 
 ---
 

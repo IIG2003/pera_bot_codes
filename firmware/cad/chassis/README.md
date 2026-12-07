@@ -1,10 +1,6 @@
-# Printed chassis, version 2 (wide and low)
+# KATI — Printed Chassis CAD Library (`cad/chassis/`)
 
-> **One build only.** The robot is the topology-optimized chassis + the Optimus geared 4-bar gripper + the
-> dot-board electronics layout. The Normal / Optimized-claw variants and electronics layouts A / B were removed
-> (they remain in git history). Printable STLs: `chassis_optimized/*.stl` + `chassis_optimized/optimus_gripper/*.stl`
-> (regenerate: `python chassis_optimized/make_optimized.py`). Viewer: `python chassis_optimized/make_viewer_tabs.py`
-> (writes both `robot_assembly.html` files). Collision check: `uv run chassis/check_collisions.py --fasteners`.
+> **KATI (Team Data_LABS · UOC PD · 2026).** Shared parametric geometry, bought-part models, fasteners, and electronics definitions powering KATI's printable **Design 4 "Pocket"** build in `cad/chassis_optimized/`. Viewer: `uv run --python 3.12 cad/chassis_optimized/make_viewer_tabs.py` (writes both `robot_assembly.html` files). Collision check: `uv run cad/chassis/check_collisions.py --fasteners`.
 
 
 Version 1 had a tall stack of three boards on 10–55 mm standoffs. Version 2 uses the space the rules and the arena allow. The body is wider, the battery and power modules sit low in the base, and the controller boards lie on one flat top deck.

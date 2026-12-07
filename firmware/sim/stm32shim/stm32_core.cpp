@@ -502,14 +502,16 @@ void mpu_tick() {
         mpu.bias_lsb += 0.0005;  // Slow thermal drift
         const double lsb = gt_yaw_dps * 65.5 + mpu.bias_lsb + noise(rng);
         const int16_t raw = static_cast<int16_t>(std::clamp(std::lround(lsb), -32768L, 32767L));
-        if (mpu.fifo.size() >= 1024) { mpu.reg[0x3A] |= 0x10; continue; }   // FIFO overflow
+        // SIM_IMU=9250: the spare MPU-9250/6500 (512 B FIFO, WHO_AM_I 0x71); default the robot's MPU-6050 (1 KB)
+        static const bool imu9250 = std::getenv("SIM_IMU") && std::string(std::getenv("SIM_IMU")) == "9250";
+        if (mpu.fifo.size() >= (imu9250 ? 512U : 1024U)) { mpu.reg[0x3A] |= 0x10; continue; }   // FIFO overflow
         mpu.fifo.push_back(static_cast<uint8_t>(static_cast<uint16_t>(raw) >> 8));
         mpu.fifo.push_back(static_cast<uint8_t>(raw & 0xFF));
     }
 }
 uint8_t mpu_read(uint8_t r) {
     mpu_tick();
-    if (r == 0x75) return 0x68;
+    if (r == 0x75) return (std::getenv("SIM_IMU") && std::string(std::getenv("SIM_IMU")) == "9250") ? 0x71 : 0x68;   // WHO_AM_I
     if (r == 0x72) return static_cast<uint8_t>(mpu.fifo.size() >> 8);
     if (r == 0x73) return static_cast<uint8_t>(mpu.fifo.size() & 0xFF);
     if (r == 0x74) { if (mpu.fifo.empty()) return 0; const uint8_t b = mpu.fifo.front(); mpu.fifo.pop_front(); return b; }
