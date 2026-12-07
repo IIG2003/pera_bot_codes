@@ -31,6 +31,8 @@ void pose_arena(double &x, double &y, double &h) { x = y = h = 0; }
 int tof_mm(int) { return 2600; }
 double qtr_reflect(int) { return 1.0; }
 int floor_color_ahead(double) { return 0; }
+int floor_color_cam(double, double) { return 0; }
+double cam_scan_ray(double, double, double max_m) { return max_m; }
 const char *scene() { return "off"; }
 #else
 
@@ -52,6 +54,18 @@ double start_x = 0, start_y = 0, start_hd = 0;
 double last_tof_t = -1;                         // ToF readings refresh at 30 Hz
 
 double yaw_of(const mjtNum *q);
+
+// SIM_PHYS_TRACE=<file>: every qpos at 60 Hz (sim time), one text line each, for sim/physics/preview_3d.py --firmware
+FILE *trace_fp = nullptr;
+double trace_next = 0.0;
+void trace_frame() {
+    if (!trace_fp || d->time < trace_next) return;
+    trace_next = d->time + 1.0 / 60.0;
+    std::fprintf(trace_fp, "%.4f", d->time);
+    for (int i = 0; i < m->nq; ++i) std::fprintf(trace_fp, " %.5g", d->qpos[i]);
+    std::fputc('\n', trace_fp);
+    std::fflush(trace_fp);
+}
 
 void place_robot() {
     const int q0 = m->jnt_qposadr[m->body_jntadr[robot_body]];
@@ -155,7 +169,7 @@ bool init() {
     const char *e = std::getenv("SIM_PHYS");
     if (!e || !*e || std::strcmp(e, "0") == 0) return false;
     const char *path = std::getenv("SIM_PHYS_MODEL");
-    std::string model = path ? path : "sim/physics/perabots_visual.xml";   // Option 2 in the arena
+    std::string model = path ? path : "sim/physics/perabots_d3.xml";   // Design 3 in the arena
     char err[1000] = "";
     m = mj_loadXML(model.c_str(), nullptr, err, sizeof err);
     if (!m) { std::fprintf(stderr, "[phys] cannot load %s: %s\n", model.c_str(), err); return false; }
@@ -192,6 +206,10 @@ bool init() {
     K_drive = J / kTauDrive;
     K_coast = J / kTauCoast;
     on = true;
+    if (const char *tp = std::getenv("SIM_PHYS_TRACE")) {
+        trace_fp = std::fopen(tp, "w");
+        if (trace_fp) std::fprintf(trace_fp, "# %s nq %d\n", model.c_str(), m->nq);
+    }
     sense();
     std::fprintf(stderr, "[phys] MuJoCo %s: %s, scene %s at (%.3f, %.3f) m %.0f deg, robot %.0f g, wheel r %.1f mm\n",
                  mj_versionString(), model.c_str(), scene_name.c_str(), sx, sy, shd, mass * 1000, rw * 1000);
@@ -220,6 +238,7 @@ void step_to(double t_s, const DriveCmd &c) {
         }
         mj_step(m, d);
         if (d->time - last_sense_t >= 0.001) { sense(); last_sense_t = d->time; }   // sensors at 1 kHz
+        trace_frame();
         if (std::getenv("SIM_PHYS_CONTACTS")) {   // report the robot touching the arena (not the floor), 2x per second
             static double last_report = -1;
             for (int i = 0; i < d->ncon && d->time - last_report > 0.5; ++i) {
@@ -288,6 +307,59 @@ int floor_color_ahead(double fwd_m) {
     if (c[1] > 0.3f && c[1] > c[0] + 0.15f && c[1] > c[2] + 0.15f) return 2;
     if (c[0] > 0.5f && c[0] > c[1] + 0.3f && c[0] > c[2] + 0.3f) return 3;
     return 0;
+}
+int floor_color_cam(double pan_deg, double tilt_deg) {
+    if (!on) return 0;
+    std::lock_guard<std::mutex> lk(mu);
+    const mjtNum *R = d->xmat + 9 * robot_body, *o = d->xpos + 3 * robot_body;
+    const double pr = pan_deg * kPi / 180.0;
+    const double tr = (tilt_deg < 15.0 ? 15.0 : (tilt_deg > 75.0 ? 75.0 : tilt_deg)) * kPi / 180.0;
+    // Design 3 Mars Rover Mast lens origin in robot frame: (0.0155 + 0.0185*cos(pan), 0.0185*sin(pan), 0.1585)
+    const double lx = 0.0155 + 0.0185 * std::cos(pr), ly = 0.0185 * std::sin(pr), lz = 0.1585;
+    const double vx = std::cos(tr) * std::cos(pr), vy = std::cos(tr) * std::sin(pr), vz = -std::sin(tr);
+    const mjtNum p[3] = {
+        o[0] + R[0] * lx + R[1] * ly + R[2] * lz,
+        o[1] + R[3] * lx + R[4] * ly + R[5] * lz,
+        o[2] + R[6] * lx + R[7] * ly + R[8] * lz,
+    };
+    const mjtNum v[3] = {
+        R[0] * vx + R[1] * vy + R[2] * vz,
+        R[3] * vx + R[4] * vy + R[5] * vz,
+        R[6] * vx + R[7] * vy + R[8] * vz,
+    };
+    int g = -1;
+    const double dist = ray(p, v, &g);
+    if (dist < 0 || g < 0 || dist > 0.90) return 0;
+    const double hz = p[2] + v[2] * dist;
+    if (hz > 0.015) return 0;   // blocked by a wall or cube before reaching the floor!
+    const float *c = m->geom_rgba + 4 * g;
+    if (c[2] > 0.3f && c[2] > c[0] + 0.15f && c[2] > c[1] + 0.15f) return 1;
+    if (c[1] > 0.3f && c[1] > c[0] + 0.15f && c[1] > c[2] + 0.15f) return 2;
+    if (c[0] > 0.5f && c[0] > c[1] + 0.3f && c[0] > c[2] + 0.3f) return 3;
+    return 0;
+}
+double cam_scan_ray(double pan_deg, double rel_deg, double max_m) {
+    if (!on) return max_m;
+    std::lock_guard<std::mutex> lk(mu);
+    const mjtNum *R = d->xmat + 9 * robot_body, *o = d->xpos + 3 * robot_body;
+    const double pr = pan_deg * kPi / 180.0;
+    const double ar = (pan_deg + rel_deg) * kPi / 180.0;
+    const double lx = 0.0155 + 0.0185 * std::cos(pr), ly = 0.0185 * std::sin(pr);
+    const double vx = std::cos(ar), vy = std::sin(ar);
+    const mjtNum p[3] = {
+        o[0] + R[0] * lx + R[1] * ly,
+        o[1] + R[3] * lx + R[4] * ly,
+        0.045,
+    };
+    const mjtNum v[3] = {
+        R[0] * vx + R[1] * vy,
+        R[3] * vx + R[4] * vy,
+        0.0,
+    };
+    int g = -1;
+    const double dist = ray(p, v, &g);
+    if (dist < 0 || dist > max_m) return max_m;
+    return dist;
 }
 double qtr_reflect(int i) { return (on && i >= 0 && i < 8) ? qtr_cache[i] : 1.0; }
 #endif

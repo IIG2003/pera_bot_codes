@@ -36,7 +36,7 @@
 
 namespace {
 
-std::string g_model_path = "sim/physics/perabots_visual_flat.xml";   // the robot (Option 2) on a plain floor
+std::string g_model_path = "sim/physics/perabots_d3_flat.xml";   // the robot (Design 3) on a plain floor
 constexpr double kPi = 3.14159265358979;
 constexpr double kTicksPerRev = 1400.0, kOmega0 = 2840.0 / 1400.0 * 2 * kPi;   // wheel rad/s at 100 % duty
 constexpr double kTauNominal = 0.08;
@@ -91,7 +91,7 @@ Scenario make_scenario(int kind, uint64_t seed) {
         s.cell = static_cast<int>(U(0, 4));
         s.cell_x = 20.0 + s.cell;                       // the test cells (tune.py adds them to the model)
         s.turn_deg = s.cell == 0 ? 90 : s.cell == 1 ? -90 : s.cell == 2 ? (U(0, 1) < 0.5 ? 90 : -90) : (U(0, 1) < 0.5 ? 180 : -180);
-        s.start_dx = 0.119 - 0.135 - U(0.005, 0.060);   // drove up until the jaw tips are 5..60 mm from the front wall s.start_dy = U(-0.008, 0.008); s.start_dpsi = U(-4, 4) * kPi / 180;
+        s.start_dx = 0.119 - 0.091 - U(0.005, 0.060);   // drove up until the front (91 mm ahead of the origin) is 5..60 mm from the wall s.start_dy = U(-0.008, 0.008); s.start_dpsi = U(-4, 4) * kPi / 180;
     } else if (kind == 0) {
         s.moves[0] = U(200, 700) * (U(0, 1) < 0.2 ? -1 : 1);
         s.moves[1] = U(45, 180) * (U(0, 1) < 0.5 ? -1 : 1);
@@ -193,7 +193,7 @@ struct World {
     void apply(const Scenario &s) {
         // robot (+ the block in the jaws: 40 g at x 110 mm, z 50 mm) -> one mass, CoG, inertia (parallel axis)
         const double mr = mass0 * s.mass_k, cx = ipos0[0] + s.cog_dx, cz = ipos0[2] + s.cog_dz;
-        const double mb = s.carry ? 0.040 : 0.0, bx = 0.110, bz = 0.050;
+        const double mb = s.carry ? 0.040 : 0.0, bx = 0.085, bz = 0.050;   // block between Design 3's jaws
         const double M = mr + mb, gx = (mr * cx + mb * bx) / M, gz = (mr * cz + mb * bz) / M;
         const double ax = cx - gx, az = cz - gz, ex = bx - gx, ez = bz - gz;
         m->body_mass[robot] = M;

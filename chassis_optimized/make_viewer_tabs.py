@@ -507,17 +507,34 @@ def main():
     )
     tpl = tpl.replace(
         '<button data-lift="up">Raised</button><button data-lift="down">Lowered</button>',
-        '<button data-lift="up">Stowed (+62°)</button><button data-lift="short">Short (-30°)</button><button data-lift="down">Lowered (-48°)</button>',
+        '<button data-lift="stowed">Travel: Stowed (+62°)</button>'
+        '<button data-lift="ready">Trial 3: Ready (-48° Open)</button>'
+        '<button data-lift="short">Short (-30°)</button>',
         1,
     )
     tpl = tpl.replace(
         "lift.value = b.dataset.lift === 'up' ? G.thetaU : G.thetaD; apply(); });",
-        "lift.value = b.dataset.lift === 'up' ? G.thetaU : b.dataset.lift === 'short' ? -30 : G.thetaD; apply(); });",
+        "if (b.dataset.lift === 'stowed') { lift.value = (variant === 'option3' && G.backhoe3) ? G.backhoe3.thetaU : G.thetaU; fing.value = G.fingerClosed; }\n"
+        "  else if (b.dataset.lift === 'ready') { lift.value = (variant === 'option3' && G.backhoe3) ? G.backhoe3.thetaD : G.thetaD; fing.value = G.fingerOpen; }\n"
+        "  else if (b.dataset.lift === 'short') { lift.value = -30; }\n"
+        "  else { lift.value = b.dataset.lift === 'up' ? G.thetaU : G.thetaD; }\n"
+        "  apply(); });",
         1,
     )
     tpl = tpl.replace(
         'tilt.value = G.tiltLine; lift.value = G.thetaU; fing.value = G.fingerClosed;',
-        'tilt.value = G.tiltLine; lift.value = G.thetaU; fing.value = G.fingerClosed;',
+        'tilt.value = G.tiltLine; lift.value = (G.backhoe3 ? G.backhoe3.thetaD : G.thetaD); fing.value = G.fingerOpen;',
+        1,
+    )
+    # Fix height ruler dashed camera height line (was Option 1's 79 mm -> now real Mars Rover Mast 158.5 mm!)
+    tpl = tpl.replace(
+        'const ch = G.camAxis[1];     // dashed line at the camera\'s height',
+        'const ch = (G.camAxis3 ? G.camAxis3[1] : G.camAxis[1]);     // dashed line at the Mars Rover camera height',
+        1,
+    )
+    tpl = tpl.replace(
+        'new THREE.Vector3(G.camAxis[0], ry, ch)',
+        'new THREE.Vector3((G.camAxis3 ? G.camAxis3[0] : G.camAxis[0]), ry, ch)',
         1,
     )
     # PiP border overlay in bottom-right corner
@@ -833,10 +850,10 @@ function vis() {
 function renderFeaCard(L) {
   if (variant === 'option3') {
     $('feaCard').innerHTML =
-      '<b>Design 3: Inward-Tucked Ultra-Slim 124 mm Mars Rover</b><br>' +
-      'Front claw tucked -19 mm inward (spins 360° in 238 mm cell even lowered!)<br>' +
-      'Stowed: <b>184.5 × 124.0 × 177.5 mm</b> · Roof cockpit OLED + Joystick<br>' +
-      '100% uncut real boards · All-pairs audit: <b>0 collisions (0.0 mm³)</b>';
+      '<b>Design 3: Production Ultra-Slim 124 mm Mars Rover</b><br>' +
+      'Stowed: <b>184.5 × 124.0 × 177.5 mm</b> · Mass: <b>444.1 g</b> · CoG: <b>-16.4 mm</b> (zero nose-dive)<br>' +
+      'Printed PCB card-slots + 4× M3 XL4015 wall · Roof OLED + Joystick · Seamless rear mesh<br>' +
+      'Both Stowed (+62° Closed) &amp; Ready (-48° Open): <b>0 mm³ ds_f cone hit</b> · <b>0 collisions</b>';
     return;
   }
   if (variant === 'option2') {

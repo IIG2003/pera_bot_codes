@@ -77,6 +77,8 @@ void pose_arena(double &x_mm, double &y_mm, double &hd_deg);
 int tof_mm(int i);                 // ToF1..8 (i = 0..7): nearest hit in a 25 deg cone, 2600 = nothing in range
 double qtr_reflect(int i);         // D1..D8 (i = 0..7): 0 = black .. 1 = white floor under the sensor
 int floor_color_ahead(double fwd_m);   // stand-in for the camera: floor colour this far ahead of the robot origin: 0 none/black/white, 1 blue, 2 green, 3 red
+int floor_color_cam(double pan_deg, double tilt_deg);  // true 3D Mars Rover Mast raycast (respects walls!): 0 other, 1 blue, 2 green, 3 red
+double cam_scan_ray(double pan_deg, double rel_deg, double max_m); // 3D optical obstacle ray from panned mast (sees matte-black cubes up to max_m!)
 const char *scene();
 
 }  // namespace phys

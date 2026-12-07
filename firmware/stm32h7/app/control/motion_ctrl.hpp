@@ -17,6 +17,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "robot_geometry.hpp"
+
 namespace motion {
 
 inline constexpr float kPi = 3.14159265358979f;
@@ -24,7 +26,7 @@ inline constexpr float kDt = 0.005f;   // control period (s)
 
 struct Params {
     // geometry the code assumes (calibrate on the real robot)
-    float wheel_mm = 43.8f, track_mm = 139.0f, ticks_per_rev = 1400.0f, sensor_ahead_mm = 33.3f;
+    float wheel_mm = robot::kWheelMm, track_mm = robot::kTrackMm, ticks_per_rev = 1400.0f, sensor_ahead_mm = robot::kLineAheadMm;
     // motor feedforward (calibrate): duty = v / ff_vmax + sign(v) * ff_static + ff_accel * tau/vmax * a
     float ff_vmax_l = 279.0f, ff_vmax_r = 268.0f, ff_static = 0.0f, ff_accel = 1.0f;
     // motion limits
@@ -211,7 +213,9 @@ public:
     // centring from the side ToFs. Replaces the previous offset.
     void steer(float rad) { if (mode == Mode::Move) h0 = h_move + rad; else if (mode == Mode::Hold) hold_h = h_move + rad; }
     void stop() {   // brake from the current speed at a_dec (never a hard stop: the nose would dip), then hold
-        const float v0 = 0.5f * (v_est[0] + v_est[1]);
+        float v0 = 0.5f * (v_est[0] + v_est[1]);
+        if (v0 > P.v_max) v0 = P.v_max;
+        if (v0 < -P.v_max) v0 = -P.v_max;
         move((v0 < 0 ? -1.0f : 1.0f) * v0 * v0 / (2.0f * P.a_dec));
     }
     void turn(float deg) {
@@ -252,7 +256,10 @@ public:
         for (int w = 0; w < 2; ++w) {
             dl[w] = static_cast<float>(s.ticks[w] - last_ticks[w]) * mm_per_tick;
             last_ticks[w] = s.ticks[w];
-            v_est[w] += lpf * (dl[w] / kDt - v_est[w]);
+            // faster than the motors can go = ticks that piled up while the loop paused (planning): the distance
+            // counts, the speed estimate ignores it (it once read 745 mm/s and "braked" 485 mm past the leg)
+            const float raw = dl[w] / kDt;
+            if (std::fabs(raw) < 400.0f) v_est[w] += lpf * (raw - v_est[w]);
         }
         const float gyro = (s.gyro_dps - gyro_bias) * kPi / 180.0f;
         heading += gyro * kDt;
@@ -443,10 +450,13 @@ struct SpinPlan { bool ok; float shift_mm; };           // shift: drive this far
 
 // ToF readings (mm) -> clearances from the axle (sensor positions: ds_f x +44, sides x -30 y +-58, 45s at (39, +-44))
 inline Clearance clearance_from_tof(float ds_f, float ds_l, float ds_r, float ds_b, float ds_fl45, float ds_fr45) {
-    return {ds_f + 36.1f, ds_l + 58.1f, ds_r + 58.1f, ds_b + 70.1f, ds_fl45 + 52.0f, ds_fr45 + 52.0f};
+    const auto &t = robot::kTof;   // sensor -> axle offsets along each beam (robot_geometry.hpp)
+    auto along = [&](int i) { const float a = t[i].yaw_deg * 0.0174533f; return (t[i].x - robot::kAxleX) * std::cos(a) + t[i].y * std::sin(a); };
+    return {ds_f + along(0), ds_l + along(5), ds_r + along(6), ds_b + along(7), ds_fl45 + along(1), ds_fr45 + along(2)};
 }
 
-inline SpinPlan plan_spin(float deg, const Clearance &c, float sweep_r = 130.0f, float rear_r = 80.0f, float margin = 8.0f) {
+inline SpinPlan plan_spin(float deg, const Clearance &c, float sweep_r = robot::kSpinRadiusMm, float rear_r = robot::kSpinRadiusMm,
+                          float margin = 12.0f) {   // ToF noise +-4 mm + a few degrees of heading
     const float R = sweep_r + margin, Rr = rear_r + margin, a = std::fabs(deg);
     const bool back = a >= 170.0f;
     const float diag = deg > 0 ? c.diag_left : c.diag_right;

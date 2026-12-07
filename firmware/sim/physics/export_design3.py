@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Design 3 "Slim" (124 mm) for the physics simulator: the real CAD parts with their masses -> MuJoCo.
+
+  sim/physics/perabots_d3.xml        Design 3 in the arena (from arena_template.xml, see make_world.py)
+  sim/physics/perabots_d3_flat.xml   the same robot on a plain floor + maze test cells (trainer, checks)
+  sim/physics/meshes_d3/*.stl        visual meshes (robot frame, mm)
+
+Robot frame = CAD frame of cad/chassis_optimized/make_option3_slim.py: x forward, y left, z up (mm -> m).
+Travel pose: arm stowed (+62 deg, jaws at block width 46 deg): every ToF cone is clear of the robot's own parts
+in that pose (CAD ray check), and the arm sits inside the 211 mm spin circle set by the rear body corners.
+
+Masses: printed parts from their CAD volume (PLA 1.24 g/cm3 x 0.35 effective infill, the same estimate as
+make_option3_slim.py's audit); bought parts at their CAD positions with their datasheet / measured masses.
+Run:  cd cad/chassis && cadpy ../../sim/physics/export_design3.py
+"""
+import math
+import re
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+for p in (str(HERE), str(ROOT / 'cad' / 'chassis_optimized'), str(ROOT / 'cad' / 'chassis')):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import numpy as np
+
+import flat_model
+import make_camera as cam
+import make_chassis as ch
+import make_optimus_gripper as og
+import make_option2_cam as opt2
+import make_option3_slim as d3
+from make_chassis import stl, union
+
+VIS = HERE / 'meshes_d3'
+THETA = d3.THETA3_U          # travel: stowed (+62 deg)
+ALPHA = og.ALPHA_CLOSED      # jaws closed (10 deg, 37 mm outer width, 0 mm3 ds_f 25-deg cone hit!)
+PLA = 0.00124 * 0.35         # g per mm^3 (printed, with infill)
+WHEEL_MASS = 0.012
+WHEEL_R = 21.9               # true tyre radius (mm)
+QTR_X = 41.3 + d3.LINE3_DX   # line sensor row moved 8 mm inward on Design 3
+QTR_Z = 5.9
+QTR_Y = [28.0 - 8.0 * i for i in range(8)]   # D1 left .. D8 right
+TOF_ORDER = ['ds_f', 'ds_fl45', 'ds_fr45', 'ds_fl70', 'ds_fr70', 'ds_l', 'ds_r', 'ds_b']
+
+# bought parts: (name, mass kg, where) - "where" is a CAD solid (its bounding box) or an explicit box
+BOUGHT = {   # prefix of a make_option3_slim.option3_electronics() name -> mass (kg)
+    '2x18650 battery': 0.105, '2S BMS': 0.006, 'TB6612FNG': 0.004, 'XL4015': 0.015,
+    'carrier PCB 70x90 + STM32H743': 0.045, 'MPU-6050': 0.003, 'OLED': 0.005, '5-way joystick': 0.005,
+}
+
+
+def f(v):
+    return ' '.join(f'{x:.5g}' for x in v)
+
+
+def box_of(m):
+    b = m.bounding_box()
+    c = np.array([(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2]) / 1000.0
+    s = np.maximum(np.array([(b[3] - b[0]) / 2, (b[4] - b[1]) / 2, (b[5] - b[2]) / 2]) / 1000.0, 0.002)
+    return c, s
+
+
+def solid(name, m, mass_kg, collide=True):
+    c, s = box_of(m)
+    cls = 'class="robot" group="3"' if collide else 'group="3" contype="0" conaffinity="0"'
+    return f'      <geom {cls} name="{name}" type="box" pos="{f(c)}" size="{f(s)}" mass="{mass_kg:.5f}"/>'
+
+
+def main():
+    VIS.mkdir(exist_ok=True)
+    tl, hl, _ = d3.slim_wheels(1)
+    tr, hr, _ = d3.slim_wheels(-1)
+    base, deck, canopy, caster = d3.make_slim_base(), d3.make_slim_deck(), d3.make_slim_canopy(), d3.make_slim_caster()
+    ped, pan_b, pan_sv, arch = d3.slim_pedestal(), d3.slim_pan_base(), d3.slim_pan_servo(), d3.slim_top_cam_arch()
+    lift_sv = d3.slim_lift_servo()
+    line = union(list(d3.slim_line_sensor()))
+    cradles = union([d3.slim_cradle(1), d3.slim_cradle(-1)])
+    motors = union([m.translate([0.0, -d3.MOTOR3_DY, 0.0]) for _, m, _ in ch.n20_motor_meshes(1)] +
+                   [m.translate([0.0, d3.MOTOR3_DY, 0.0]) for _, m, _ in ch.n20_motor_meshes(-1)])
+    blo = d3.make_slim_boom(True).rotate([0, -THETA, 0]).translate([d3.PIV3_X, 0, d3.PIV3_Z])
+    bhi = d3.make_slim_boom(False).rotate([0, -THETA, 0]).translate([d3.PIV3_X, 0, d3.PIV3_Z + d3.LINK_H3])
+    bx, bz = d3.bar_pos3(THETA)
+    a = math.radians(ALPHA)
+    dx, dy = og.X_MAS + og.L_ARM * math.cos(a), og.Y_MAS + og.L_ARM * math.sin(a)
+    at = lambda m: m.translate([bx, 0.0, bz])
+    wrist = at(union([opt2.make_center_wrist(), og.make_top_bridge()]))
+    grip_sv = at(og.grip_servo_body())
+    jaw_l = at(d3.make_slim_jaw(1).translate([dx, dy, 0.0]))
+    jaw_r = at(d3.make_slim_jaw(-1).translate([dx, -dy, 0.0]))
+    cam_head = union([m.rotate([0, 34.0, 0]).translate([d3.AX3, 0, d3.AZ3]) for _, m, _ in cam.tilt_parts()])
+    tofs = union([ch.tof_module(sx, sy, yaw, kind)[0] for _, sx, sy, yaw, kind in d3.TOF3])
+    elec = d3.option3_electronics()
+
+    # ---- visual meshes
+    vis = [('d3_base', base, '0.25 0.45 0.79 1'), ('d3_deck', deck, '0.25 0.45 0.79 1'),
+           ('d3_canopy', canopy, '0.29 0.33 0.39 1'), ('d3_caster', caster, '0.62 0.66 0.72 1'),
+           ('d3_pedestal', union([ped, pan_b, arch]), '1.0 0.48 0.0 1'), ('d3_booms', union([blo, bhi]), '1.0 0.48 0.0 1'),
+           ('d3_wrist', wrist, '0.84 0.21 0.22 1'), ('d3_jaws', union([jaw_l, jaw_r]), '0.88 0.11 0.28 1'),
+           ('d3_servos_blk', union([lift_sv, grip_sv]), '0.10 0.10 0.12 1'), ('d3_servos_blu', pan_sv, '0.18 0.44 0.88 1'),
+           ('d3_cam', cam_head, '0.82 0.48 0.24 1'), ('d3_tofs', tofs, '0.45 0.18 0.50 1'), ('d3_line', line, '0.78 0.16 0.13 1'),
+           ('d3_motors', union([motors, cradles]), '0.55 0.55 0.58 1')]
+    for nm, m, _ in vis:
+        stl(m, VIS / f'{nm}.stl')
+    wy = d3.WHEEL3_Y
+    stl(tl.translate([-ch.AXLE_X, -wy, -ch.AXLE_Z]), VIS / 'd3_tire_l.stl')
+    stl(tr.translate([-ch.AXLE_X, wy, -ch.AXLE_Z]), VIS / 'd3_tire_r.stl')
+
+    # ---- masses: printed (volume) + bought (CAD position)
+    parts = []
+    printed = [('col_base', base), ('col_deck', deck), ('col_canopy', canopy), ('col_pedestal', ped), ('col_mast', union([pan_b, arch])),
+               ('col_booms', union([blo, bhi])), ('col_wrist', wrist), ('col_jaw_l', jaw_l), ('col_jaw_r', jaw_r), ('col_caster', caster)]
+    total = 0.0
+    for nm, m in printed:
+        g = m.volume() * PLA
+        total += g
+        parts.append(solid(nm, m, g / 1000.0, collide=nm not in ('col_caster',)))
+    bought = [('mass_lift_servo', lift_sv, 0.0134), ('mass_grip_servo', grip_sv, 0.0134), ('mass_pan_servo', pan_sv, 0.009),
+              ('mass_cam', cam_head, 0.026),            # ESP32-CAM + OV3660 + tilt SG90 (9 g)
+              ('mass_motors', union([motors, cradles]), 0.024), ('mass_tofs', tofs, 0.008), ('mass_line', line, 0.004)]
+    for nm, m, kg in bought:
+        total += kg * 1000
+        parts.append(solid(nm, m, kg, collide=False))
+    for prefix, kg in BOUGHT.items():
+        ms = [m for n, m, _, _ in elec if prefix in n]
+        if ms:
+            total += kg * 1000
+            parts.append(solid('mass_' + re.sub(r'[^a-z0-9]+', '_', prefix.lower()).strip('_'), union(ms), kg, collide=False))
+    # wiring, screws, nuts, standoffs, headers: ~30 g spread over the deck
+    parts.append(f'      <geom group="3" contype="0" conaffinity="0" name="mass_wiring" type="box" pos="-0.035 0 0.075" size="0.040 0.040 0.010" mass="0.030"/>')
+    total += 30
+    parts.append(f'      <geom group="3" contype="0" conaffinity="0" name="mass_caster_ball" type="sphere" pos="{d3.CASTER3_X / 1000:.4f} 0 0.0064" size="0.0064" mass="0.008"/>')
+    total += 8
+
+    # ---- the robot body (replaces the template's robot frame)
+    rw = WHEEL_R / 1000.0
+    ball_r = (ch.BALL_D / 2.0 + (WHEEL_R - ch.WHEEL_R)) / 1000.0
+    L = ['    <body name="robot" pos="0 0 0">', '      <freejoint name="robot_free"/>']
+    L += parts
+    L += [f'      <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="{nm}" rgba="{rgba}" mass="0"/>' for nm, _, rgba in vis]
+    L.append(f'      <geom class="robot" name="caster" type="sphere" size="{ball_r:.5g}" pos="{d3.CASTER3_X / 1000:.5g} 0 {ball_r:.5g}" '
+             'condim="1" priority="1" mass="0" rgba="0.8 0.8 0.85 1"/>')
+    L.append('      <site name="imu" pos="0.0125 0.022 0.065"/>')
+    tof = {t[0]: t for t in d3.TOF3}
+    for i, n in enumerate(TOF_ORDER):
+        _, sx, sy, yaw, _ = tof[n]
+        L.append(f'      <site name="tof{i + 1}" pos="{f([sx / 1000, sy / 1000, ch.TOF_Z / 1000])}" euler="0 0 {yaw}" size="0.002"/>  <!-- {n} -->')
+    for i, y in enumerate(QTR_Y):
+        L.append(f'      <site name="qtr{i + 1}" pos="{f([QTR_X / 1000, y / 1000, QTR_Z / 1000])}" size="0.002"/>')
+    L.append(f'      <site name="cam" pos="{f([d3.AX3 / 1000, 0, d3.AZ3 / 1000])}" euler="0 34 0" size="0.003"/>')
+    hw = ch.WHEEL_W / 2000.0
+    Iw_axis, Iw_rad = 0.5 * WHEEL_MASS * rw ** 2, WHEEL_MASS * (3 * rw ** 2 + (2 * hw) ** 2) / 12.0
+    for side, s, mesh in (('left', 1, 'd3_tire_l'), ('right', -1, 'd3_tire_r')):
+        L += [f'      <body name="wheel_{side}" pos="{f([ch.AXLE_X / 1000, s * wy / 1000, rw])}">',
+              f'        <joint name="wheel_{side}" type="hinge" axis="0 1 0" damping="0" armature="0"/>',
+              f'        <inertial pos="0 0 0" mass="{WHEEL_MASS}" diaginertia="{f([Iw_rad, Iw_axis, Iw_rad])}"/>',
+              f'        <geom class="robot" group="3" type="ellipsoid" size="{rw:.5g} {hw:.5g} {rw:.5g}" priority="1" condim="4" '
+              f'friction="1.0 0.00085 0" rgba="0.1 0.1 0.1 1" mass="0"/>',
+              f'        <geom group="1" contype="0" conaffinity="0" type="mesh" mesh="{mesh}" rgba="0.12 0.12 0.13 1" mass="0"/>',
+              '      </body>']
+    L.append('    </body>')
+
+    xml = (HERE / 'arena_template.xml').read_text(encoding='utf-8')
+    xml = xml.replace('meshdir="meshes_visual"', 'meshdir="meshes_d3"')
+    meshes = '\n'.join(f'    <mesh name="{nm}" file="{nm}.stl" scale="0.001 0.001 0.001"/>' for nm in [v[0] for v in vis] + ['d3_tire_l', 'd3_tire_r'])
+    xml = xml.replace('  </asset>', meshes + '\n  </asset>', 1)
+    xml = re.sub(r'    <body name="robot" pos="0 0 0">.*?\n    </body>\n', '\n'.join(L) + '\n', xml, count=1, flags=re.S)
+    xml = xml.replace('<mujoco model="perabots">', '<mujoco model="perabots_design3">', 1)
+    out = HERE / 'perabots_d3.xml'
+    out.write_text(xml, encoding='utf-8')
+    flat_model.write_flat(out, HERE / 'perabots_d3_flat.xml')
+    print(f'Design 3: {len(vis)} meshes, robot ~{total + 2 * WHEEL_MASS * 1000:.0f} g -> {out.name}, perabots_d3_flat.xml')
+
+
+if __name__ == '__main__':
+    main()

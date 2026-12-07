@@ -301,17 +301,47 @@ def make_slim_base():
 
     posts = union([cyl(x, y, DECK_Z0, WALL_TOP, 4.2, 24) for x, y in DECK3_CORNER_HOLES])
     cradle_bosses = union([cyl(x, y, DECK_Z0 - CRADLE_BOSS_H, DECK_Z0 + 0.1, CRADLE_BOSS_R, 24) for x, y in CRADLE3_HOLES])
-    # Printed floor retention rails for battery, vertical 2S BMS + vertical TB6612 (left) & vertical XL4015 (right)
-    bay_rails = union([
-        box(-75.0, -28.0, 21.2, 22.8, DECK_Z1, DECK_Z1 + 5.0),
-        box(-75.0, -28.0, 32.8, 34.4, DECK_Z1, DECK_Z1 + 6.0),
-        box(-75.0, -24.0, -23.0, -21.4, DECK_Z1, DECK_Z1 + 5.0),
-        box(-75.0, -24.0, -40.8, -39.0, DECK_Z1, DECK_Z1 + 6.0),
-        box(0.2, 2.0, -7.0, 7.0, DECK_Z1, DECK_Z1 + 4.0),          # front battery stop lip (clear of encoder plugs!)
-    ])
 
-    solid = [(floor_plate + walls - wells), well_walls, posts, cradle_bosses, bay_rails]
+    # ---- Precision 3D-printed vertical PCB mounts (ZERO floating boards, ZERO hot glue!) ----
+    # 1. Right bay: Vertical XL4015 5A CC/CV mounting bulkhead & battery insulator wall (y = -24.8..-21.2, z = 29.5..57.5)
+    #    with 4x real M3 bolt holes matching XL_HOLES + bottom PCB support ledge at z = 29.5..30.4!
+    xl_x0, xl_y0, xl_z0 = XL3_POS
+    xl_bulkhead = union([
+        box(xl_x0 - 1.5, xl_x0 + 53.5, xl_y0 + 0.2, xl_y0 + 3.6, DECK_Z1, xl_z0 + 26.8),   # vertical M3 bolt wall + battery shield
+        box(xl_x0 - 1.5, xl_x0 + 53.5, xl_y0 - 2.2, xl_y0 + 3.6, DECK_Z1, xl_z0 - 0.1),    # bottom PCB rest ledge
+    ])
+    # 2. Left rear bay: Vertical 2S BMS slide-in U-channel card-guide towers at front & rear ends
+    #    (2.0 mm wide PCB slot y = 28.2..30.2, bottom rest step at z = 36.2, wire clearance notches for B+/B-/BM/P-/P+!)
+    bms_x0, bms_y0, bms_z0 = BMS3_POS
+    bms_guide_rear  = (box(bms_x0 - 1.8, bms_x0 + 3.2, bms_y0 - 3.6, bms_y0 + 2.2, DECK_Z1, bms_z0 + 20.0)
+                       - box(bms_x0 - 0.2, bms_x0 + 4.5, bms_y0 - 1.85, bms_y0 + 0.25, bms_z0 - 0.1, bms_z0 + 21.0)
+                       - box(bms_x0 - 3.0, bms_x0 + 4.5, bms_y0 - 4.5, bms_y0 - 1.70, bms_z0 - 0.5, bms_z0 + 21.0))
+    bms_guide_front = (box(bms_x0 + 46.8, bms_x0 + 50.0, bms_y0 - 3.6, bms_y0 + 2.2, DECK_Z1, bms_z0 + 20.0)
+                       - box(bms_x0 + 45.5, bms_x0 + 48.2, bms_y0 - 1.85, bms_y0 + 0.25, bms_z0 - 0.1, bms_z0 + 21.0)
+                       - box(bms_x0 + 45.5, bms_x0 + 51.0, bms_y0 - 4.5, bms_y0 - 1.70, bms_z0 + 0.5, bms_z0 + 19.5))
+    # 3. Left mid bay: Vertical TB6612FNG slide-in U-channel card-guide towers at front & rear ends
+    #    (2.0 mm PCB slot y = 31.65..33.75, bottom rest step at z = 32.85, clears top & bottom 8-pin header rows!)
+    tb_x0, tb_y0, tb_z0 = TB3_POS
+    tb_guide_rear  = (box(tb_x0 - 1.8, tb_x0 + 1.8, tb_y0 - 3.6, tb_y0 + 2.2, DECK_Z1, tb_z0 + 20.5)
+                      - box(tb_x0 - 0.2, tb_x0 + 2.5, tb_y0 - 1.85, tb_y0 + 0.25, tb_z0 - 0.1, tb_z0 + 21.5)
+                      - box(tb_x0 - 3.0, tb_x0 + 2.5, tb_y0 - 4.5, tb_y0 - 1.65, tb_z0 - 0.2, tb_z0 + 3.0)
+                      - box(tb_x0 - 3.0, tb_x0 + 2.5, tb_y0 - 4.5, tb_y0 - 1.65, tb_z0 + 17.3, tb_z0 + 21.5))
+    tb_guide_front = (box(tb_x0 + 18.5, tb_x0 + 22.1, tb_y0 - 3.6, tb_y0 + 2.2, DECK_Z1, tb_z0 + 20.5)
+                      - box(tb_x0 + 17.8, tb_x0 + 20.5, tb_y0 - 1.85, tb_y0 + 0.25, tb_z0 - 0.1, tb_z0 + 21.5)
+                      - box(tb_x0 + 17.8, tb_x0 + 23.0, tb_y0 - 4.5, tb_y0 - 1.65, tb_z0 - 0.2, tb_z0 + 3.0)
+                      - box(tb_x0 + 17.8, tb_x0 + 23.0, tb_y0 - 4.5, tb_y0 - 1.65, tb_z0 + 17.3, tb_z0 + 21.5))
+    # 4. Battery holder positive retention rails (left divider + front stop lip clear of N20 encoder plugs)
+    bat_rails = union([
+        box(-75.0, -28.0, 21.2, 22.8, DECK_Z1, DECK_Z1 + 6.0),
+        box(0.2, 2.0, -7.0, 7.0, DECK_Z1, DECK_Z1 + 5.0),
+    ])
+    bay_mounts = union([xl_bulkhead, bms_guide_rear, bms_guide_front, tb_guide_rear, tb_guide_front, bat_rails])
+
+    solid = [(floor_plate + walls - wells), well_walls, posts, cradle_bosses, bay_mounts]
     cuts = []
+    # 4x M3 mounting through-holes in XL4015 vertical bulkhead!
+    for hx, hz in lay.XL_HOLES:
+        cuts.append(cyl_axis([xl_x0 + hx, xl_y0 - 1.0, xl_z0 + hz], [0, 1, 0], M3 / 2.0, 6.0, 18))
     for _, sx, sy, yaw, kind in TOF3:
         pad, cut = _tof_pad3(sx, sy, yaw, kind)
         solid.append(pad - wells)
@@ -418,7 +448,6 @@ def make_slim_canopy():
     cuts.append(cyl(JOY3_X0 + 36.0, JOY3_Y0 + 20.0, COVER3_Z1 - t - 1.5, COVER3_Z1 + 1.0, 2.8, 20))
     for x, y in joy_holes:
         cuts.append(cyl(x, y, UI3_JOY_Z0, COVER3_Z1 + 1.0, M3 / 2.0, 18))
-    cuts.append(box(x0 - 2.0, x0 + t + 2.0, -14.0, 14.0, 79.0, 96.0))
     keep_roof = union([
         box(OLED3_X0 - 3.5, OLED3_X0 + 30.5, OLED3_Y0 - 3.5, OLED3_Y0 + 30.5, COVER3_Z1 - 6.0, COVER3_Z1 + 2.0),
         box(JOY3_X0  - 3.5, JOY3_X0  + 48.5, JOY3_Y0  - 3.5, JOY3_Y0  + 29.5, COVER3_Z1 - 6.0, COVER3_Z1 + 2.0),
@@ -431,7 +460,8 @@ def make_slim_canopy():
         dv = _diamond_cuts('y', sy, x0 + 9.0, 0.0, DECK3_Z1 + 12.0, COVER3_Z1 - 12.0, d_half=3.0, step=8.8)
         if dv is not None:
             cuts.append(dv)
-    dv_r = _diamond_cuts('x', x0, -40.0, 40.0, 100.0, COVER3_Z1 - 8.0, d_half=2.8, step=8.4)
+    # Full seamless 45-deg self-supporting diamond mesh across the rear panel (KY-016 RGB LED shines right through!)
+    dv_r = _diamond_cuts('x', x0, -40.0, 40.0, DECK3_Z1 + 12.0, COVER3_Z1 - 8.0, d_half=3.0, step=8.6)
     if dv_r is not None:
         cuts.append(dv_r)
     return union([shell] + bosses + ui_bosses + ribs) - union(cuts)
@@ -535,6 +565,11 @@ def option3_fasteners():
         kit.add('slim top cover', 'M2 x 8 mm screw', screw((OLED3_X0 + hx, OLED3_Y0 + hy, COVER3_Z1), (0, 0, -1), 'M2', 8))
     for hx, hy in lay.JOY_HOLES:
         kit.add('slim top cover', 'M3 x 8 mm screw', screw((JOY3_X0 + hx, JOY3_Y0 + hy, COVER3_Z1), (0, 0, -1), 'M3', 8))
+    # 9. Vertical XL4015 5A buck: 4x M3 x 8 mm screws + 4x M3 nuts bolting solidly to the vertical PLA bulkhead!
+    xl_x0, xl_y0, xl_z0 = XL3_POS
+    for hx, hz in lay.XL_HOLES:
+        kit.add('XL4015 buck', 'M3 x 8 mm screw', screw((xl_x0 + hx, xl_y0 - 1.6, xl_z0 + hz), (0, 1, 0), 'M3', 8))
+        kit.add('XL4015 buck', 'M3 nut', nut((xl_x0 + hx, xl_y0 + 3.6, xl_z0 + hz), (0, 1, 0), 'M3'))
     return kit
 
 

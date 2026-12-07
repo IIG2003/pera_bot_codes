@@ -110,7 +110,7 @@ inline int localize(const mission::Section1Planner &P, const sensing::TofFilter 
 
 class Runner {
 public:
-    enum State : uint8_t { Idle, Plan, Turn, Drive, Done, Failed, BackOff };
+    enum State : uint8_t { Idle, Plan, Turn, Drive, Done, Failed, BackOff, PanScan };
 
     // use_layout: start with the official cube layout on the map (the ToF corrects it); false = discover everything
     void start(motion::Controller &C, mission::Section1Planner &P, bool use_layout = true, float x0 = kStartX,
@@ -118,31 +118,51 @@ public:
         P.reset();
         map_walls(P);
         if (use_layout) map_cubes(P);
-        // gentle motion in the cube field: the trained limits (2.8 rad/s, 40 rad/s^2 turns) are tuned for open
-        // floor; fast turns on the spot skid the tyres and every skid is pose error in lanes with ~30 mm to spare
+        // gentle motion in the cube field: fast turns skid tyres and create pose drift in tight lanes
         if (C.P.v_max > 150.0f) C.P.v_max = 150.0f;
-        if (C.P.w_max > 1.5f) C.P.w_max = 1.5f;
-        if (C.P.alpha_max > 10.0f) C.P.alpha_max = 10.0f;
-        if (C.P.a_acc > 600.0f) C.P.a_acc = 600.0f;
+        base_vmax_ = C.P.v_max;
+        if (C.P.w_max > 1.4f) C.P.w_max = 1.4f;
+        if (C.P.alpha_max > 9.0f) C.P.alpha_max = 9.0f;
+        if (C.P.a_acc > 550.0f) C.P.a_acc = 550.0f;
         x = x0; y = y0; h = h0;
         h_ref = C.heading_rad(); d_ref = C.distance_mm();
-        st = Plan; t = 0; t_state = 0; replans = 0; legs = 0; stops = 0;
+        // Start with a quick 3-angle panoramic camera sweep (-42 -> 0 -> +42 deg) before moving!
+        st = enable_pan_scan ? PanScan : Plan;
+        scan_idx_ = 0;
+        cam_pan_ = enable_pan_scan ? kScanAngles[0] : 0.0f;
+        cam_tilt_ = 32.0f;
+        t = 0; t_state = 0; replans = 0; legs = 0; stops = 0; fails_in_row = 0; localized = false;
     }
+    void (*before_plan)() = nullptr;   // firmware: stop the motors (a plan can take a few hundred ms on the MCU)
+    bool enable_pan_scan = true;       // Pan-Tilt Mars Rover panoramic optical scan before moving / after stops
     State state() const { return st; }
     float pos_x() const { return x; }
     float pos_y() const { return y; }
     float heading() const { return h; }
+    float cam_pan_cmd() const { return cam_pan_; }
+    float cam_tilt_cmd() const { return cam_tilt_; }
+    bool  want_cam_scan() const { return st == PanScan && (t - t_state >= 0.08f); }
     int legs_driven() const { return legs; }
     int replans_done() const { return replans; }
     int route_len() const { return n; }
 
-    // a new ToF reading (30 Hz): put it on the map; if something now blocks the rest of the leg, brake
+    // Feed a panned camera optical ray (from ESP32-CAM virtual LiDAR or MuJoCo cam_scan_ray) into the fine map
+    void on_camera_ray(mission::Section1Planner &P, float actual_pan_deg, float ray_rel_deg, float dist_mm, bool hit) {
+        if (st == Idle || st == Done || st == Failed) return;
+        P.integrate_camera_ray(x, y, h, actual_pan_deg, ray_rel_deg, dist_mm, hit);
+    }
+
+    // Feed ESP32-CAM free-space gap estimate (adjusted by current horizontal pan angle!)
+    void on_camera_gap(mission::Section1Planner &P, float actual_pan_deg, float gap_deg, float gap_cm) {
+        if (st == Idle || st == Done || st == Failed || gap_cm < 12.0f) return;
+        P.integrate_camera_gap(x, y, h + actual_pan_deg * 0.0174533f, gap_deg, gap_cm);
+    }
+
+    // a new ToF reading (30 Hz): put it on the map; heavy corner protection brakes early before touching cubes!
     void on_tof(motion::Controller &C, mission::Section1Planner &P, const sensing::TofFilter &tf) {
         last_tf = tf;
-        if (st == Plan && C.done() && !localized) {          // standing still
+        if ((st == Plan || st == PanScan) && C.done() && !localized) {          // standing still
             const float ox = x, oy = y, oh = h;
-            // pose correction is off: with 8 narrow cones its match score is too flat (it moved the heading +-4 deg
-            // on a robot standing still in the simulator); odometry alone stays within ~1 deg / 20 mm here
             if (use_localize) localize(P, tf, x, y, h);
             localized = true;
 #ifdef PB_T1_TRACE
@@ -150,21 +170,59 @@ public:
 #endif
             (void)ox; (void)oy; (void)oh;
         }
-        correct_from_sides(P, tf, st == Drive || (st == Plan && C.done()));
+        correct_from_sides(P, tf, st == Drive || ((st == Plan || st == PanScan) && C.done()));
         P.integrate_tof(x, y, h, tf);
         tof_ok_b = tf.ok[sensing::B]; tof_b = tf.mm[sensing::B]; tof_ok_f = tf.ok[sensing::F]; tof_f = tf.mm[sensing::F];
         if (st == Drive) {
+            // 1. Dynamic corner speed cushion: slow down smoothly to 95 mm/s near any cube corner!
+            static constexpr int kGuardIds[5] = {sensing::FL45, sensing::FR45, sensing::L, sensing::R, sensing::F};
+            float near_mm = 999.0f;
+            for (int k = 0; k < 5; ++k) {
+                const int si = kGuardIds[k];
+                if (tf.ok[si] && tf.mm[si] < near_mm) near_mm = tf.mm[si];
+            }
+            C.P.v_max = (near_mm < 155.0f) ? 95.0f : base_vmax_;
+
+            // 2. Direct hardware VL53L0X corner emergency guard (prevents brushing front-45 or front cube corners!)
+            const float v_now = 0.5f * (C.v_est[0] + C.v_est[1]);
+            const float brake = (v_now > 0.0f) ? (v_now * v_now / (2.0f * C.P.a_dec)) : 0.0f;
+            // ...but only for what the map doesn't explain: the route passes known cubes on purpose (planned with a
+            // margin), and braking for them made a brake / re-plan / brake loop in Design 3's tight lanes
+            const float cyh = std::cos(h), syh = std::sin(h);
+            auto unexpected = [&](int i, float limit) {
+                if (!tf.ok[i] || tf.mm[i] >= limit) return false;
+                if (tf.mm[i] < 45.0f) return true;                                   // about to touch: always
+                const auto &sp = sensing::kTof[i];
+                const float sx = x + sp.x * cyh - sp.y * syh, syw = y + sp.x * syh + sp.y * cyh, a0 = h + sp.yaw_deg * 0.0174533f;
+                float pred = 1800.0f;
+                for (int k = -2; k <= 2; ++k) pred = std::fmin(pred, P.predict(sx, syw, a0 + 0.109f * static_cast<float>(k)));
+                return tf.mm[i] < pred - 30.0f;
+            };
+            const bool corner_hit = unexpected(sensing::F, 105.0f + brake) || unexpected(sensing::FL45, 80.0f + 0.6f * brake) ||
+                                    unexpected(sensing::FR45, 80.0f + 0.6f * brake);
+
+            // 3. Map check along remaining leg for NEW obstacles with 6 mm safety buffer (past first 45 mm)
             const float ax = x + kAxle * std::cos(h), ay = y + kAxle * std::sin(h);
-            // while driving, stop only for something that would really be touched (the margin is for planning)
             const int keep = P.margin_cells;
-            P.margin_cells = 0;
-            const bool blocked = !P.segment_clear(ax, ay, route[leg].x, route[leg].y, 0.0f);
+            P.margin_cells = 1;
+            P.new_only = true;
+            const bool blocked = corner_hit || !P.segment_clear_from(ax, ay, route[leg].x, route[leg].y, true);
+            P.new_only = false;
             P.margin_cells = keep;
             if (blocked) {
 #ifdef PB_T1_TRACE
-                std::fprintf(stderr, "[t1] t %.2f new obstacle on the leg at (%.0f,%.0f) hd %.0f: stop\n", t, ax, ay, h * 57.3f);
+                std::fprintf(stderr, "[t1] t %.2f corner/obstacle guard at (%.0f,%.0f) hd %.0f (corner=%d): brake & pan-scan\n",
+                             t, ax, ay, h * 57.3f, corner_hit ? 1 : 0);
 #endif
-                C.stop(); st = Plan; localized = false; t_state = t; ++stops;
+#ifdef PB_T1_TRACE
+                std::fprintf(stderr, "[t1]   brake: v %.0f, brake %.0f mm, a_dec %.0f, v_max %.0f\n", v_now, brake, C.P.a_dec, C.P.v_max);
+#endif
+                C.stop();
+                st = enable_pan_scan ? PanScan : Plan;
+                scan_idx_ = 0;
+                cam_pan_ = enable_pan_scan ? kScanAngles[0] : 0.0f;
+                cam_tilt_ = 32.0f;
+                localized = false; t_state = t; ++stops;
             }
         }
     }
@@ -174,10 +232,34 @@ public:
         odometry(C);
         switch (st) {
             case Idle: case Done: case Failed: return;
+            case PanScan: {
+#ifdef PB_T1_TRACE
+                if (static_cast<int>(t * 4.0f) != static_cast<int>((t - motion::kDt) * 4.0f))
+                    std::fprintf(stderr, "[t1] t %.2f panscan: done %d mode %d v %.0f %.0f dist %.0f\n", t, C.done(),
+                                 static_cast<int>(C.mode_now()), C.v_est[0], C.v_est[1], C.distance_mm());
+#endif
+                // Fast 3-angle panoramic Mars Rover Mast sweep (-42 -> 0 -> +42 deg at tilt=32 deg):
+                // turns 66 deg FOV into 150 deg optical LiDAR BEFORE planning or moving!
+                if (!C.done()) { t_state = t; return; }
+                cam_pan_ = kScanAngles[scan_idx_];
+                cam_tilt_ = 32.0f;
+                if (t - t_state < 0.16f) return;   // wait for 360 dps SG90 pan settle + fresh camera frame
+                ++scan_idx_;
+                if (scan_idx_ < 3) {
+                    cam_pan_ = kScanAngles[scan_idx_];
+                    t_state = t;
+                    return;
+                }
+                cam_pan_ = 0.0f;
+                cam_tilt_ = 34.0f;
+                st = Plan; t_state = t;
+                return;
+            }
             case Plan: {
                 if (!C.done() || t - t_state < 0.1f || !localized) return;   // standing still, pose fixed, fresh ToF
                 const float ax = x + kAxle * std::cos(h), ay = y + kAxle * std::sin(h);
                 if (std::hypot(kGoalX - ax, kGoalY - ay) < 30.0f) { st = Done; return; }
+                if (before_plan) before_plan();   // motors off: planning blocks the control loop for a while
                 n = P.plan_route(ax, ay, h, kGoalX, kGoalY, route);
                 ++replans;
 #ifdef PB_T1_TRACE
@@ -187,11 +269,33 @@ public:
 #endif
                 if (n <= 0) {
                     ++fails_in_row;
+                    // Safety nets from the PeraBots_UC submission (in this order):
+                    //  1. forget what was LEARNED within 20 cm (drift and phantoms near the robot box it in)
+                    //  2. drive reactively toward the goal a little (turn toward it if the turn fits, or creep on)
+                    //  3. same failure spot again and again: stamp it a dead end so the routes go elsewhere
+                    if (fails_in_row == 2) { P.forget_near(ax, ay, 200.0f); t_state = t; return; }
+                    if (fails_in_row == 4 || fails_in_row % 6 == 0) {
+                        if (std::hypot(ax - fail_x_, ay - fail_y_) < 50.0f) { if (++fail_here_ >= 3) P.mark_dead_end(ax, ay, h); }
+                        else { fail_here_ = 1; fail_x_ = ax; fail_y_ = ay; }
+                        float dh = std::atan2(kGoalY - ay, kGoalX - ax) - h;
+                        while (dh > 3.14159265f) dh -= 6.2831853f;
+                        while (dh < -3.14159265f) dh += 6.2831853f;
+                        dh = dh > 0.5f ? 0.5f : (dh < -0.5f ? -0.5f : dh);
+                        const int keep = P.margin_cells;
+                        P.margin_cells = 0;
+                        const bool turn_fits = std::fabs(dh) > 0.1f && P.sweep_clear(ax, ay, h, h + dh);
+                        P.margin_cells = keep;
+                        if (turn_fits) { C.turn(dh * 57.2958f); st = BackOff; }
+                        else if (!tof_ok_f || tof_f > 250.0f) { C.move(100.0f); st = BackOff; }
+                        else if (!tof_ok_b || tof_b > 160.0f) { C.move(-60.0f); st = BackOff; }
+                        t_state = t;
+                        return;
+                    }
 #ifdef PB_T1_TRACE
                     if (fails_in_row == 1) { P.dump("t1_map.bin"); std::fprintf(stderr, "[t1] map dumped (pose %.1f %.1f %.4f)\n", ax, ay, h); }
 #endif
-                    if (fails_in_row > 40) { st = Failed; return; }   // 40 failed plans in a row (backing off between)
-                    if (fails_in_row % 3 == 0) {   // boxed in: back off 60 mm (or creep forward) where the ToF says it's clear
+                    if (fails_in_row > 40) { st = Failed; return; }
+                    if (fails_in_row % 3 == 0) {
                         const bool back_free = !tof_ok_b || tof_b > 160.0f, front_free = !tof_ok_f || tof_f > 200.0f;
                         if (back_free) { C.move(-60.0f); st = BackOff; } else if (front_free) { C.move(40.0f); st = BackOff; }
                     }
@@ -203,20 +307,38 @@ public:
                 begin_leg(C);
                 return;
             }
-            case Turn:
+            case Turn: {
+                // Active Look-Into-Turn panning: aim the Mars Rover Mast into the turn corridor before we arrive!
+                const float ax = x + kAxle * std::cos(h), ay = y + kAxle * std::sin(h);
+                float rem = std::atan2(route[leg].y - ay, route[leg].x - ax) - h;
+                while (rem > 3.14159265f) rem -= 6.2831853f;
+                while (rem < -3.14159265f) rem += 6.2831853f;
+                float want_pan = rem * 57.2958f;
+                if (want_pan > 50.0f) want_pan = 50.0f;
+                if (want_pan < -50.0f) want_pan = -50.0f;
+                cam_pan_ = want_pan;
+                cam_tilt_ = 38.0f;
                 if (C.done()) {
-                    const float ax = x + kAxle * std::cos(h), ay = y + kAxle * std::sin(h);
+                    cam_pan_ = 0.0f; cam_tilt_ = 34.0f;
                     C.move(std::hypot(route[leg].x - ax, route[leg].y - ay));
                     leg_x0 = ax; leg_y0 = ay;
                     st = Drive; t_state = t;
                 }
                 return;
-            case Drive:
+            }
+            case Drive: {
+                const float ax = x + kAxle * std::cos(h), ay = y + kAxle * std::sin(h);
+                // Dip camera vertically as we approach Red B to verify the red arrival tile early!
+                cam_pan_ = 0.0f;
+                cam_tilt_ = (std::hypot(kGoalX - ax, kGoalY - ay) < 350.0f) ? 48.0f : 34.0f;
                 follow_line(C);
-                if (C.done()) { ++legs; st = Plan; localized = false; t_state = t; }   // a fresh plan at every corner (the map grew)
+                if (C.done()) { ++legs; st = Plan; localized = false; t_state = t; }
+                else if (t - t_state > 8.0f) { C.stop(); st = Plan; localized = false; t_state = t; }   // leg timeout (UC: 8 s)
                 return;
+            }
             case BackOff:
-                if (C.done()) { st = Plan; localized = false; t_state = t; }
+                cam_pan_ = 0.0f; cam_tilt_ = 34.0f;
+                if (C.done()) { st = enable_pan_scan ? PanScan : Plan; scan_idx_ = 0; localized = false; t_state = t; }
                 return;
         }
     }
@@ -290,12 +412,15 @@ private:
         x = ax - kAxle * std::cos(h); y = ay - kAxle * std::sin(h);
     }
 
+    static constexpr float kScanAngles[3] = {-42.0f, 0.0f, 42.0f};
     State st = Idle;
     mission::Section1Planner::Pt route[mission::Section1Planner::kMaxRoute]{};
-    int n = 0, leg = 0, replans = 0, legs = 0, stops = 0, fails_in_row = 0;
-    bool tof_ok_b = false, tof_ok_f = false, localized = false, use_localize = false;   // see localize(): not reliable yet
+    int n = 0, leg = 0, replans = 0, legs = 0, stops = 0, fails_in_row = 0, scan_idx_ = 0, fail_here_ = 0;
+    float fail_x_ = -1e6f, fail_y_ = -1e6f;
+    bool tof_ok_b = false, tof_ok_f = false, localized = false, use_localize = false;
     sensing::TofFilter last_tf{};
-    float tof_b = 2000.0f, tof_f = 2000.0f;
+    float tof_b = 2000.0f, tof_f = 2000.0f, base_vmax_ = 150.0f;
+    float cam_pan_ = 0.0f, cam_tilt_ = 34.0f;
     float x = kStartX, y = kStartY, h = kStartH, h_ref = 0, d_ref = 0, t = 0, t_state = 0, leg_x0 = 0, leg_y0 = 0;
 };
 

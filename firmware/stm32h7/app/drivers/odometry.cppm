@@ -15,8 +15,8 @@ export module odometry;
 export namespace odometry {
 
 struct Params {
-    float wheel_diameter_mm = 43.0f;    // RB0003 43 x 19 mm (chassis CAD)
-    float wheelbase_mm      = 139.0f;   // track from chassis/make_chassis.py (wheel centres)
+    float wheel_diameter_mm = 43.8f;    // RB0003 43 x 19 mm (true diameter, matches robot_geometry.hpp)
+    float wheelbase_mm      = 105.0f;   // Design 3 Slim track (wheel centres, make_option3_slim.py)
     float ticks_per_rev     = 1400.0f;  // N20 7 PPR x 50:1 x 4 (quadrature)
 };
 

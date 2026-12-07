@@ -24,8 +24,8 @@ export module servo;
 export namespace servo {
 
 enum class Channel : uint8_t {
-    Lift    = 0,  // Backhoe 4-bar boom: -45 deg (floor) .. +15 deg (high carry)
-    Grip    = 1,  // Optimus 12T->20T jaws: 10 deg (closed) .. 60 deg (open 57.6 mm)
+    Lift    = 0,  // Design 3 29 mm Backhoe 4-bar boom: -48 deg (floor grab) .. +62 deg (stowed inward)
+    Grip    = 1,  // Optimus 12T->20T jaws: 10 deg (closed 21.6 mm) .. 60 deg (open 57.6 mm)
     CamTilt = 2,  // Mastcam-Z vertical tilt: 0 deg (ahead) .. 75 deg (floor)
     CamPan  = 3,  // Mastcam-Z horizontal pan: -90 deg (right) .. +90 deg (left)
     Count   = 4
@@ -40,10 +40,10 @@ struct Cal {
     bool     invert;
 };
 
-// Default mechanical calibration for Option 2: Mars Rover (fine-tune on bench once assembled)
+// Default mechanical calibration for Design 3: Ultra-Slim 124 mm Mars Rover (fine-tune on bench once assembled)
 inline constexpr Cal kDefaultCal[4] = {
-    // Lift: -45 (floor) .. +20 (high), MG90S 500..2500 us
-    {-45.0f,  20.0f,  600U, 2200U, 180.0f, false},
+    // Lift: -48 (floor grab, 12.4 mm clear) .. +62 (tight inward stow, 0 mm3 ds_f cone hit), MG90S
+    {-48.0f,  62.0f,  550U, 2350U, 180.0f, false},
     // Grip: 10 (closed 21.6 mm) .. 60 (open 57.6 mm), 12T->20T (1.67x) -> ~83 deg servo sweep
     { 10.0f,  60.0f,  900U, 2100U, 240.0f, false},
     // CamTilt: 0 (ahead) .. 75 (floor), SG90
@@ -53,9 +53,10 @@ inline constexpr Cal kDefaultCal[4] = {
 };
 
 struct State {
-    float    target_deg[4]  = {-20.0f, 46.0f, 34.0f, 0.0f};   // boot = travel pose (jaws at 46 deg, see grip_travel)
-    float    current_deg[4] = {-20.0f, 46.0f, 34.0f, 0.0f};
-    uint16_t pulse_us[4]    = {1500U,  900U, 1335U, 1500U};
+    // Boot in Design 3 Stowed (+62 deg) + Closed (10 deg): 184.5 mm compact length, 0 mm3 ds_f cone hit!
+    float    target_deg[4]  = {62.0f, 10.0f, 34.0f, 0.0f};
+    float    current_deg[4] = {62.0f, 10.0f, 34.0f, 0.0f};
+    uint16_t pulse_us[4]    = {2350U, 900U, 1335U, 1500U};
     bool     enabled        = false;
 };
 
@@ -190,19 +191,26 @@ inline void enable_all() {
 
 inline const State &state() { return detail::st; }
 
-// ---- High-level Option 2: Mars Rover competition presets ------------------------------------
-inline void lift_floor()  { set_target(Channel::Lift, -45.0f); } // Floor pickup (jaws 8 mm above ground)
-inline void lift_carry()  { set_target(Channel::Lift, -20.0f); } // Competition carry (+25 mm clear, under cam FOV)
-inline void lift_high()   { set_target(Channel::Lift,  15.0f); } // High clearance (+38 mm)
+// ---- High-level Design 3: Ultra-Slim 124 mm Mars Rover competition presets ------------------
+inline void lift_floor()  { set_target(Channel::Lift, -48.0f); } // Floor pickup (jaws 12.4 mm above ground; OPEN -> 0 mm3 ds_f hit)
+inline void lift_short()  { set_target(Channel::Lift, -30.0f); } // Short lift (+19.5 mm ground clear)
+inline void lift_carry()  { set_target(Channel::Lift, -20.0f); } // Competition block carry (+24 mm clear, under cam FOV)
+inline void lift_high()   { set_target(Channel::Lift,  45.0f); } // High clearance (+54.5 mm, clears ds_f even closed)
+inline void lift_stowed() { set_target(Channel::Lift,  62.0f); } // Tight inward stow (+59.6 mm, 184.5 mm length, 0 mm3 ds_f hit)
 
-inline void grip_closed() { set_target(Channel::Grip,  10.0f); } // Stowed only: closed jaws hide 40 % of ds_f's beam (sees them at 52 mm)
-inline void grip_travel() { set_target(Channel::Grip,  46.0f); } // Travel: jaws at block width, ds_f fully clear (CAD ray check)
+inline void grip_closed() { set_target(Channel::Grip,  10.0f); } // Compact 37 mm outer width (pair with lift >= +45 deg to clear ds_f!)
+inline void grip_travel() { set_target(Channel::Grip,  46.0f); } // Block width (50 mm inner gap, clears ds_f cone)
 inline void grip_block()  { set_target(Channel::Grip,  44.0f); } // Firm grip on 50 mm Cube / Ø50 mm Cylinder
-inline void grip_open()   { set_target(Channel::Grip,  60.0f); } // Wide funnel (57.6 mm inner gap)
+inline void grip_open()   { set_target(Channel::Grip,  60.0f); } // Wide funnel (57.6 mm inner gap, 73 mm outer, 0 mm3 ds_f cone hit)
+
+// Safe verified compound poses (both verified 0.0 mm3 ds_f 25-deg laser-cone blockage!)
+inline void pose_stowed()      { lift_stowed(); grip_closed(); } // Trials 1 & 2 default (184.5 mm, 190 mm spin dia, zero snag)
+inline void pose_ready_grab()  { lift_floor();  grip_open();   } // Trial 3 ready-to-grab (12.4 mm clear, 73 mm wide, ds_f clear!)
+inline void pose_carry_block() { lift_carry();  grip_block();  } // Carrying captured 50 mm Cube / Cylinder
 
 inline void tilt_ahead()  { set_target(Channel::CamTilt,  0.0f); }
 inline void tilt_far()    { set_target(Channel::CamTilt, 34.0f); } // Arena / piece scan
-inline void tilt_line()   { set_target(Channel::CamTilt, 58.0f); } // Floor tile ROI (Red/Blue/Green/Black/White)
+inline void tilt_line()   { set_target(Channel::CamTilt, 50.0f); } // Floor tile ROI (Red/Blue/Green/Black/White)
 
 inline void pan_left()    { set_target(Channel::CamPan,  90.0f); }
 inline void pan_center()  { set_target(Channel::CamPan,   0.0f); }

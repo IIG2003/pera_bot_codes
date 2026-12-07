@@ -14,15 +14,14 @@
 #include <cmath>
 #include <cstdint>
 
+#include "robot_geometry.hpp"
+
 namespace sensing {
 
-struct TofPose { float x, y, yaw_deg; };
-// ToF1..8 = ds_f, ds_fl45, ds_fr45, ds_fl70, ds_fr70, ds_l, ds_r, ds_b (CAD positions, sim/physics tof1..tof8)
-inline constexpr TofPose kTof[8] = {{44.1f, 0.0f, 0.0f},    {39.0f, 44.0f, 45.0f},   {39.0f, -44.0f, -45.0f},
-                                    {29.7f, 53.0f, 70.0f},  {29.7f, -53.0f, -70.0f}, {-30.0f, 58.1f, 90.0f},
-                                    {-30.0f, -58.1f, -90.0f}, {-62.1f, 0.0f, 180.0f}};
+using TofPose = robot::TofPose;
+inline constexpr const TofPose (&kTof)[8] = robot::kTof;   // the robot's ToF positions (robot_geometry.hpp)
 enum Tof { F = 0, FL45, FR45, FL70, FR70, L, R, B };
-inline constexpr float kAxleX = 8.0f;
+inline constexpr float kAxleX = robot::kAxleX;
 inline constexpr float kFar = 2000.0f;          // "nothing in range"
 inline constexpr uint16_t kMinValid = 15, kMaxValid = 1800;   // VL53L0X: 8190 / 8191 / 65535 = no target
 

@@ -161,29 +161,40 @@ inline int shortest_path_turns(const Map &m, int &right, int &left) {
 struct Inputs {
     sensing::Walls walls;            // from the filtered ToF
     const sensing::TofFilter *tof;   // raw-ish distances (back sensor)
-    Color floor_ahead;               // camera: colour of the floor ~155 mm ahead of the axle (None = black/unknown)
+    Color floor_ahead;               // camera: colour of the floor tile under the panned/tilted camera ROI
     bool floor_valid;
+    float cam_pan_deg  = 0.0f;       // actual Mars Rover Mast horizontal pan (+90 left, -90 right)
+    float cam_tilt_deg = 44.0f;      // actual Mars Rover Mast vertical tilt (deg down from horizon)
+    bool  cam_settled  = true;       // true when pan servo is within ~4 deg of target (prevents blur mis-filing)
 };
 
 class Runner {
 public:
-    enum State : uint8_t { Idle, Enter, Settle, Align, Turn, Leg, Exit, Done, Failed };
+    enum State : uint8_t { Idle, Enter, Settle, Align, Turn, Leg, Exit, Done, Failed, Peek };
 
     void start(motion::Controller &C) {
         m.init();
+        // gentler turns in the maze: the trained limits (3.3 rad/s) touched a wall in 3 of 400 safe turns in the
+        // simulator; 2 rad/s / 15 rad/s^2 keeps the spin circle where plan_spin expects it
+        if (C.P.w_max > 2.0f) C.P.w_max = 2.0f;
+        if (C.P.alpha_max > 15.0f) C.P.alpha_max = 15.0f;
         st = Enter; r = 0; c = 0; h = N;
         // start: on Red B facing north, axle ~250 mm south of cell (0,0)'s centre (set from the front ToF later)
         x = 0; y = -start_back_mm; th = kPi2;
         h_ref = C.heading_rad(); d_ref = C.distance_mm();
         C.move(start_back_mm);
+        cam_pan_ = 0.0f; cam_tilt_ = 40.0f; peek_mask_ = 0;
         t = 0; legs = 0;
     }
+    bool enable_side_peek = true;    // Pan-Tilt Mars Rover Mast: peek +-90 deg into unseen open side corridors!
     State state() const { return st; }
     const Map &map() const { return m; }
     int row() const { return r; }
     int col() const { return c; }
     float pos_x() const { return x; }
     float pos_y() const { return y; }
+    float cam_pan_cmd() const { return cam_pan_; }
+    float cam_tilt_cmd() const { return cam_tilt_; }
     Color majority() const { return m.count(Blue) > m.count(Green) ? Blue : Green; }   // rulebook: never a tie
     int right_turns() const { return right_; }      // along the shortest path (valid once the maze is done)
     int left_turns() const { return left_; }
@@ -197,10 +208,13 @@ public:
         switch (st) {
             case Idle: case Done: case Failed: return;
             case Enter:
+                cam_pan_ = 0.0f; cam_tilt_ = 40.0f;
                 steer_leg(C, in, true);
                 if (C.done()) { arrive(); }
                 return;
             case Settle:
+                cam_pan_ = 0.0f;
+                cam_tilt_ = (in.walls.front && in.walls.front_mm < 220.0f) ? 54.0f : 40.0f;
                 // stand still ~0.15 s so the ToF median holds 3 fresh readings, then read the walls
                 if (t - t_state < 0.15f) return;
                 sense(in);
@@ -209,23 +223,39 @@ public:
                     st = Align; t_state = t;
                     return;
                 }
+                // Before moving: peek +-90 deg into any open left/right side corridor whose tile color is still unseen!
+                if (enable_side_peek && start_side_peek()) return;
                 decide(C, in);
                 return;
+            case Peek: {
+                // Hold panned +-90 deg at tilt=38 deg (~220 mm reach = center of adjacent 250 mm cell!) for 0.28 s
+                if (t - t_state < 0.28f) return;
+                if (advance_side_peek()) return;
+                cam_pan_ = 0.0f;
+                cam_tilt_ = (in.walls.front && in.walls.front_mm < 220.0f) ? 54.0f : 40.0f;
+                decide(C, in);
+                return;
+            }
             case Align:
                 if (C.done()) { st = Settle; t_state = t - 0.1f; }
                 return;
             case Turn:
+                cam_pan_ = 0.0f; cam_tilt_ = 40.0f;
                 if (C.done()) { st = Settle; t_state = t - 0.1f; turned = true; }
                 return;
             case Leg:
+                cam_pan_ = 0.0f;
+                cam_tilt_ = (!reverse && in.walls.front && in.walls.front_mm < 220.0f) ? 54.0f : 40.0f;
                 steer_leg(C, in, !reverse);
                 // brake early for a wall ahead (forwards: the jaws stop 8 mm short of it)
-                if (!reverse && in.walls.front && in.walls.front_mm < kHalf + 16.0f + brake_mm(C)) C.stop();
+                // (Design 3's front reaches 91 mm ahead of the axle: it can stop with the axle at the cell centre)
+                if (!reverse && in.walls.front && in.walls.front_mm < kHalf + 2.0f + brake_mm(C)) C.stop();
                 if (reverse && in.tof->ok[sensing::B] && in.tof->mm[sensing::B] + 70.1f < 92.0f + brake_mm(C)) C.stop();
                 if (C.done()) { ++legs; r = tr_; c = tc_; arrive(); }
                 if (t - t_state > 6.0f) { st = Failed; C.stop(); }   // a leg takes ~1.5 s
                 return;
             case Exit:
+                cam_pan_ = 0.0f; cam_tilt_ = 44.0f;
                 if (C.done()) { path_len_ = shortest_path_turns(m, right_, left_); st = Done; }
                 return;
         }
@@ -250,13 +280,51 @@ private:
     }
     float grid_th() const { return kPi2 - h * kPi2; }   // N = +90 deg, E = 0, S = -90, W = 180
 
+    bool cell_unseen(int rr, int cc) const {
+        if (!Map::inside(rr, cc)) return false;
+        return static_cast<int>(m.seen[rr][cc][None] + m.seen[rr][cc][Blue] + m.seen[rr][cc][Green]) < 4;
+    }
+
+    bool start_side_peek() {
+        peek_mask_ = 0;
+        const int dl = (h + 3) & 3, dr = (h + 1) & 3;
+        if (m.edge[r][c][dl] == Open && cell_unseen(r + kDr[dl], c + kDc[dl])) peek_mask_ |= 1U; // bit0 = left (+90)
+        if (m.edge[r][c][dr] == Open && cell_unseen(r + kDr[dr], c + kDc[dr])) peek_mask_ |= 2U; // bit1 = right (-90)
+        return advance_side_peek();
+    }
+
+    bool advance_side_peek() {
+        if (peek_mask_ & 1U) {
+            peek_mask_ &= ~1U;
+            cam_pan_ = 90.0f; cam_tilt_ = 38.0f;
+            st = Peek; t_state = t;
+            return true;
+        }
+        if (peek_mask_ & 2U) {
+            peek_mask_ &= ~2U;
+            cam_pan_ = -90.0f; cam_tilt_ = 38.0f;
+            st = Peek; t_state = t;
+            return true;
+        }
+        return false;
+    }
+
     void file_tile(const Inputs &in) {
-        if (!in.floor_valid) return;
-        const float lx = x + 155.0f * std::cos(th), ly = y + 155.0f * std::sin(th);
+        if (!in.floor_valid || !in.cam_settled) return;
+        // Exact 3D ray-floor landing point from Design 3's Mars Rover Mast (z = 158.5 mm, pan axis +7.5 mm ahead of axle)
+        const float tilt_r = (in.cam_tilt_deg < 20.0f ? 20.0f : (in.cam_tilt_deg > 72.0f ? 72.0f : in.cam_tilt_deg)) * 0.0174533f;
+        const float pan_r  = in.cam_pan_deg * 0.0174533f;
+        float look_mm = 158.5f / std::tan(tilt_r) + 18.5f;
+        if (look_mm < 80.0f) look_mm = 80.0f;
+        if (look_mm > 320.0f) look_mm = 320.0f;
+        // Pan axis sits at x = 15.5 mm = +7.5 mm ahead of wheel axle (x = 8.0 mm)
+        const float ox = x + 7.5f * std::cos(th), oy = y + 7.5f * std::sin(th);
+        const float ray_a = th + pan_r;
+        const float lx = ox + look_mm * std::cos(ray_a), ly = oy + look_mm * std::sin(ray_a);
         const int cc = static_cast<int>(std::floor((lx + 125.0f) / kPitch)), rr = static_cast<int>(std::floor((ly + 125.0f) / kPitch));
         if (!Map::inside(rr, cc)) return;
         const float fx = lx - cc * kPitch, fy = ly - rr * kPitch;      // stay clear of the cell borders
-        if (std::fabs(fx) > 90.0f || std::fabs(fy) > 90.0f) return;
+        if (std::fabs(fx) > 95.0f || std::fabs(fy) > 95.0f) return;
         if (m.seen[rr][cc][in.floor_ahead] < 60000) ++m.seen[rr][cc][in.floor_ahead];
     }
 
@@ -338,6 +406,8 @@ private:
     int r = 0, c = 0, tr_ = 0, tc_ = 0, legs = 0, right_ = 0, left_ = 0, path_len_ = -1;
     Dir h = N;
     bool reverse = false, turned = false;
+    uint8_t peek_mask_ = 0;
+    float cam_pan_ = 0.0f, cam_tilt_ = 40.0f;
     float x = 0, y = 0, th = kPi2, h_ref = 0, d_ref = 0, t = 0, t_state = 0;
 };
 

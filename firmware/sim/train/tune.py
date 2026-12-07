@@ -45,7 +45,7 @@ MODES = {'pid': {'wheel_mode': 0, 'line_mode': 0}, 'lqr': {'wheel_mode': 1, 'lin
 
 
 PHYS = ROOT / 'sim' / 'physics'
-ROBOT_MODEL = PHYS / 'perabots_visual_flat.xml'   # the robot on a plain floor (motion_bench's default model)
+ROBOT_MODEL = PHYS / 'perabots_d3_flat.xml'   # the robot (Design 3) on a plain floor (motion_bench's default model)
 
 
 def bench_env(dt):
@@ -56,7 +56,7 @@ def make_robot_model():
     """The robot (Option 2) on a plain floor + maze test cells, rebuilt from perabots_visual.xml every run."""
     sys.path.insert(0, str(PHYS))
     import flat_model
-    flat_model.write_flat(PHYS / 'perabots_visual.xml', ROBOT_MODEL)
+    flat_model.write_flat(PHYS / 'perabots_d3.xml', ROBOT_MODEL)
 
 
 def defaults():

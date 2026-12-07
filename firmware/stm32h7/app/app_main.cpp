@@ -147,23 +147,33 @@ static trial1::Runner g_t1;              // 'O': Trial 1 (Red A -> Red B)
 PB_AXI_BSS static mission::Section1Planner g_planner;   // ~115 KB of maps: AXI SRAM
 static uint8_t  g_mis_led = 0U;          // != 0: the mission owns the RGB LED (majority colour)
 
-// Floor colour the camera sees ahead (1 blue, 2 green, 0 other). Simulator: read from the physics world until
-// the camera image itself is rendered there.
-static uint8_t floor_ahead(bool &valid) {
+// Floor colour the Mars Rover Mast camera sees at its actual (pan, tilt) angles (1 blue, 2 green, 0 other).
+static uint8_t floor_at_cam(float pan_deg, float tilt_deg, bool &valid) {
 #ifdef PB_SIM
-    if (phys::active()) { valid = true; const int c = phys::floor_color_ahead(0.163); return c == 1 || c == 2 ? static_cast<uint8_t>(c) : 0U; }
+    if (phys::active()) {
+        valid = true;
+        const int c = phys::floor_color_cam(pan_deg, tilt_deg);
+        return c == 1 || c == 2 ? static_cast<uint8_t>(c) : 0U;
+    }
 #endif
-    // camera floor ROI (vision_cv: lower centre of the image = the floor just ahead): Blue 4, Green 5
+    (void)pan_deg; (void)tilt_deg;
+    // Real hardware: ESP32-CAM vision_cv lower-center ROI (already looking along physical pan/tilt servos!)
     const auto fc = g_pkt.floor_color;
     valid = g_pkt.rx_count != 0U && fc != vision::FloorColor::Unknown;
     return fc == vision::FloorColor::Blue ? 1U : (fc == vision::FloorColor::Green ? 2U : 0U);
 }
 
+static float g_mc_gyro_hd = 0.0f;   // driver heading at the last control step
 static motion::Sensors mc_sensors() {
     motion::Sensors s;
     const auto mt = motor::telemetry();
     s.ticks[0] = mt.left_ticks; s.ticks[1] = mt.right_ticks;
-    s.gyro_dps = mpu6050::state().rate_dps;          // already bias-corrected by the driver
+    // The gyro driver integrates EVERY sample from the chip's FIFO, even after the loop paused (planning). Feed the
+    // controller that heading's change as this step's rate, so no rotation is lost (using only the latest rate
+    // sample once per 5 ms lost whatever the robot turned during a pause: 16 deg over a Trial 1 run).
+    const float hd = mpu6050::state().heading_deg;
+    s.gyro_dps = (hd - g_mc_gyro_hd) / motion::kDt;
+    g_mc_gyro_hd = hd;
     for (int i = 0; i < 8; ++i) s.qtr[i] = g_ir.norm[i];
     return s;
 }
@@ -179,14 +189,19 @@ static void mc_start(char task) {
         g_mc.set_gyro_bias(0.0f);
         configured = true;
     }
+    g_mc_gyro_hd = mpu6050::state().heading_deg;
     g_mc.reset(mc_sensors());
     g_mc_on = true; g_mc_task = task; g_mc_phase = 0; g_mc_last = HAL_GetTick();
     if (task == 'T') g_mc.move(500.0f);
-    else if (task == 'F') g_mc.follow_line();
-    else if (task == 'M') { g_tf = sensing::TofFilter{}; g_mis_led = 0U; g_maze.start(g_mc); }
+    else if (task == 'F') { servo::pose_ready_grab(); servo::tilt_line(); servo::pan_center(); g_mc.follow_line(); }
+    else if (task == 'M') { servo::pose_stowed(); g_tf = sensing::TofFilter{}; g_mis_led = 0U; g_maze.start(g_mc); }
     else if (task == 'O' || task == 'o') {
+        servo::pose_stowed();
         g_tf = sensing::TofFilter{};
-        g_planner.tick = [] { IWDG1->KR = 0xAAAAU; };   // planning can take a while: keep the watchdog fed
+        // planning can take a while: keep the watchdog fed and keep draining the gyro FIFO (it holds ~2.5 s of
+        // samples; an overflow during a long plan loses that rotation and the heading drifts)
+        g_planner.tick = [] { IWDG1->KR = 0xAAAAU; mpu6050::service(HAL_GetTick(), true); };   // stopped while planning
+        g_t1.before_plan = [] { motor::set_raw(0, 0); };
         g_t1.start(g_mc, g_planner, task == 'O');
         g_mc_task = 'O';
     }
@@ -206,9 +221,24 @@ static float tof_or_far(int i) { return ((g_tof.online_mask >> i) & 1U) && g_tof
 // mission bits for the test tasks (the real mission state machine will drive the same calls)
 static void mc_task_step() {
     if (g_mc_task == 'O') {
-        // (planning starts only once the robot has stopped; the controller then holds it with a tiny duty. Forcing
-        //  the motors to 0 here pulsed them every 5 ms - the controller sets a duty first - and the robot crept.)
         g_t1.step(g_mc, g_planner);
+        // Actively drive both Pan & Tilt Mars Rover Mast servos from Trial 1 panoramic scan & look-into-turn!
+        servo::set_target(servo::Channel::CamPan,  g_t1.cam_pan_cmd());
+        servo::set_target(servo::Channel::CamTilt, g_t1.cam_tilt_cmd());
+        const float cur_pan = servo::state().current_deg[static_cast<uint8_t>(servo::Channel::CamPan)];
+        if (servo::at_target(servo::Channel::CamPan, 4.0f)) {
+            if (g_pkt.rx_count != 0U && g_pkt.gap_cm > 10) {
+                g_t1.on_camera_gap(g_planner, cur_pan, static_cast<float>(g_pkt.gap_deg), static_cast<float>(g_pkt.gap_cm));
+            }
+#ifdef PB_SIM
+            if (phys::active() && g_t1.want_cam_scan()) {
+                for (int r = -30; r <= 30; r += 6) {
+                    const double d_m = phys::cam_scan_ray(cur_pan, static_cast<double>(r), 0.68);
+                    g_t1.on_camera_ray(g_planner, cur_pan, static_cast<float>(r), static_cast<float>(d_m * 1000.0), d_m < 0.66);
+                }
+            }
+#endif
+        }
         g_mis_state = g_t1.state(); g_mis_legs = static_cast<uint16_t>(g_t1.legs_driven());
         g_mis_x = static_cast<int16_t>(g_t1.pos_x()); g_mis_y = static_cast<int16_t>(g_t1.pos_y());
         g_mis_visited = static_cast<uint8_t>(g_t1.replans_done());
@@ -217,13 +247,22 @@ static void mc_task_step() {
         return;
     }
     if (g_mc_task == 'M') {
+        const auto &sv = servo::state();
+        const float cur_pan  = sv.current_deg[static_cast<uint8_t>(servo::Channel::CamPan)];
+        const float cur_tilt = sv.current_deg[static_cast<uint8_t>(servo::Channel::CamTilt)];
         maze::Inputs in{};
         in.walls = sensing::walls(g_tf);
         in.tof = &g_tf;
         bool fv = false;
-        in.floor_ahead = static_cast<maze::Color>(floor_ahead(fv));
+        in.floor_ahead = static_cast<maze::Color>(floor_at_cam(cur_pan, cur_tilt, fv));
         in.floor_valid = fv;
+        in.cam_pan_deg = cur_pan;
+        in.cam_tilt_deg = cur_tilt;
+        in.cam_settled = servo::at_target(servo::Channel::CamPan, 4.0f);
         g_maze.step(g_mc, in);
+        // Actively drive both Pan & Tilt Mars Rover Mast servos for +-90 deg side-corridor color peeking!
+        servo::set_target(servo::Channel::CamPan,  g_maze.cam_pan_cmd());
+        servo::set_target(servo::Channel::CamTilt, g_maze.cam_tilt_cmd());
         const auto &mp = g_maze.map();
         g_mis_state = g_maze.state(); g_mis_r = static_cast<uint8_t>(g_maze.row()); g_mis_c = static_cast<uint8_t>(g_maze.col());
         g_mis_visited = static_cast<uint8_t>(mp.visited_count()); g_mis_legs = static_cast<uint16_t>(g_maze.legs_driven());

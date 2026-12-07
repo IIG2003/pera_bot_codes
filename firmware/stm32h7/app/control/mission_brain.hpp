@@ -11,6 +11,7 @@
 #ifdef PB_T1_TRACE
 #include <cstdio>
 #endif
+#include "robot_geometry.hpp"
 #include "sensing.hpp"
 
 namespace mission {
@@ -228,9 +229,21 @@ public:
             for (int dx = -r; dx <= r; ++dx) {
                 if (dx * dx + dy * dy > r * r) continue;
                 const int gx = c0.gx + dx, gy = c0.gy + dy;
-                if (in_bounds(gx, gy) && grid_[gy * kW + gx] > 0) grid_[gy * kW + gx] = 0;
+                if (in_bounds(gx, gy) && grid_[gy * kW + gx] > 0 && grid_[gy * kW + gx] != 7) grid_[gy * kW + gx] = 0;
             }
         }
+        // and the fine surfaces it learned there (the known layout stays): drift and phantoms near the robot are
+        // what boxes it in (PeraBots_UC: SECTION_1_FORGET_RADIUS)
+        const int n = static_cast<int>(radius_mm / kFineMm);
+        const int fx0 = static_cast<int>(std::floor(rx_mm / kFineMm)), fy0 = static_cast<int>(std::floor(ry_mm / kFineMm));
+        for (int dy = -n; dy <= n; ++dy)
+            for (int dx = -n; dx <= n; ++dx) {
+                if (dx * dx + dy * dy > n * n) continue;
+                const int x = fx0 + dx, y = fy0 + dy;
+                if (x < 0 || y < 0 || x >= kFW || y >= kFH) continue;
+                const int b = y * kW * 4 + x;
+                if (!((prior_[b >> 3] >> (b & 7)) & 1U)) fine_[b >> 3] &= static_cast<uint8_t>(~(1U << (b & 7)));
+            }
     }
 
     // ---- Option 2's real footprint (CAD, travel pose = jaws at block width) ----
@@ -239,12 +252,13 @@ public:
     // turn and only allows it where nothing is touched. The old plain circle (75 / 100 mm, turn anywhere) let the
     // jaws hit obstacle corners whenever the route bent next to them (9 of 13 turns on the real Trial 1 layout).
     // the coarse grid only proposes routes (body half-width 79 mm minus the grid's blur); the fine outline checks decide
-    static constexpr float kTravelMm = 75.0f, kTravelTightMm = 65.0f, kComfortMm = 170.0f, kTouchMarginMm = 3.0f;
+    static constexpr float kTravelMm = robot::kHalfWidthMm - 4.0f, kTravelTightMm = robot::kHalfWidthMm - 12.0f,
+                           kComfortMm = 150.0f, kTouchMarginMm = 3.0f;
 
     // Robot outline around the wheel axle (mm, x forward, y left), travel pose: body (wheels, deck, cover) and the
     // arm (wrist + jaws at block width). Sampled every ~10 mm along both outlines.
     struct Pt { float x, y; };
-    static constexpr int kOutline = 112;
+    static constexpr int kOutline = 160;
     static const Pt *outline() {
         static Pt pts[kOutline];
         static bool made = false;
@@ -254,9 +268,10 @@ public:
                 const int k = static_cast<int>(std::hypot(x1 - x0, y1 - y0) / 8.0f) + 1;
                 for (int i = 0; i < k && n < kOutline; ++i) pts[n++] = {x0 + (x1 - x0) * i / k, y0 + (y1 - y0) * i / k};
             };
-            // body 116 x 158 mm (x -74..42 from the axle), arm 77 x 88 mm in front (x 42..119, y -40..48)
-            edge(-74, -79, 42, -79); edge(42, -79, 42, -40); edge(42, -40, 119, -40); edge(119, -40, 119, 48);
-            edge(119, 48, 42, 48); edge(42, 48, 42, 79); edge(42, 79, -74, 79); edge(-74, 79, -74, -79);
+            // the robot's outline around the axle (robot_geometry.hpp): body, wheels, stowed arm
+            for (const auto &r : robot::kOutline) {
+                edge(r[0], r[2], r[1], r[2]); edge(r[1], r[2], r[1], r[3]); edge(r[1], r[3], r[0], r[3]); edge(r[0], r[3], r[0], r[2]);
+            }
             while (n < kOutline) pts[n++] = pts[0];
             made = true;
         }
@@ -271,8 +286,33 @@ public:
         if (fx < 0 || fy < 0 || fx >= kFW || fy >= kFH) return;
         fine_[(fy * kFW + fx) >> 3] |= static_cast<uint8_t>(1U << ((fy * kFW + fx) & 7));
     }
+    // Integrate a single optical ray from the panned Mars Rover Mast (OV3660 virtual LiDAR).
+    // Sees matte-black cubes up to 680 mm (past VL53L0X's 420 mm IR cap) BEFORE the robot moves!
+    void integrate_camera_ray(float x_mm, float y_mm, float h_rad, float cam_pan_deg, float ray_rel_deg,
+                              float dist_mm, bool hit) {
+        if (dist_mm < 110.0f || dist_mm > 680.0f) return;
+        const float pan_r = cam_pan_deg * 0.0174533f;
+        const float ch = std::cos(h_rad), sh = std::sin(h_rad);
+        // Design 3 Mars Rover Mast camera origin: pan axis (15.5, 0) + 18.5 mm along pan
+        const float cx_r = 15.5f + 18.5f * std::cos(pan_r), cy_r = 18.5f * std::sin(pan_r);
+        const float ox = x_mm + cx_r * ch - cy_r * sh;
+        const float oy = y_mm + cx_r * sh + cy_r * ch;
+        const float a  = h_rad + (cam_pan_deg + ray_rel_deg) * 0.0174533f;
+        const float dx = std::cos(a), dy = std::sin(a);
+        if (hit && dist_mm < 640.0f) {
+            const float hx = ox + dx * dist_mm, hy = oy + dy * dist_mm;
+            // Respect known layout tolerance so camera jitter doesn't hallucinate shifted walls
+            if (!have_prior_ || !near_prior(hx, hy, 22.0f)) {
+                mark_surface(hx, hy);
+                const Cell c = world_to_cell(hx, hy);
+                if (in_bounds(c.gx, c.gy)) mark(c.gx, c.gy);
+            }
+        }
+    }
     // safety margin in fine cells around every surface (1 = 6 mm): sensor noise and drift
     int margin_cells = 2;
+    // true: only NEW surfaces count (not the known layout) - for "is something unexpected in my way" checks
+    bool new_only = false;
     // distance along a ray (from x, y at angle a) to the first mapped surface, up to 1800 mm (exact, no margin)
     float predict(float x, float y, float a) const {
         const float dx = std::cos(a), dy = std::sin(a);
@@ -318,7 +358,8 @@ public:
             for (int dx = -margin_cells; dx <= margin_cells; ++dx) {
                 const int x = fx + dx, y = fy + dy;
                 if (x < 0 || y < 0 || x >= kFW || y >= kFH) continue;
-                if ((fine_[(y * kFW + x) >> 3] >> ((y * kFW + x) & 7)) & 1U) return true;
+                const int b = y * kFW + x;
+                if (((fine_[b >> 3] >> (b & 7)) & 1U) && !(new_only && ((prior_[b >> 3] >> (b & 7)) & 1U))) return true;
             }
         return false;
     }
@@ -375,13 +416,14 @@ public:
     // rotating outline touches nothing. out = corner points (mm, axle positions) after the start, ending at the goal.
     // Returns the number of points, 0 = no route. heading = the robot's heading now (rad).
     static constexpr int kMaxRoute = 24;
-    // Tries a 12 mm safety margin first, then 6 mm, then none.
+    // Heavy corner protection: tries 18 mm safety margin first, then 12 mm, then 6 mm (never 0!).
+    // Forces Phase 1 routes to hug the dead center of wide lanes instead of shaving past cube corners.
     // goal_heading (rad): the robot must end pointing this way (e.g. straight into Red B); NaN = any
     int plan_route(float sx, float sy, float heading, float gx, float gy, Pt out[kMaxRoute], bool allow_tight = true,
                    float goal_heading = NAN) {
         goal_h_ = goal_heading;
-        budget_ = 60;                        // grid searches per call: planning must never freeze the robot
-        for (int mc = 2; mc >= 1; --mc) {   // 12 mm, then 6 mm; never 0 (a route with no margin touches in reality)
+        budget_ = 28;                        // grid searches per call: planning must never freeze the robot
+        for (int mc = 3; mc >= 1; --mc) {   // 18 mm, then 12 mm, then 6 mm; never 0!
             margin_cells = mc;
             const int r = plan_route_margin(sx, sy, heading, gx, gy, out, allow_tight);
             if (r > 0) return r;

@@ -31,13 +31,13 @@ except ImportError:   # plain python (no mjpython): fine for --video and --headl
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-XML_PATH = HERE / 'perabots_visual.xml'
+XML_PATH = HERE / 'perabots_d3.xml'   # Design 3 Slim (export_design3.py); Design 2: perabots_visual.xml
 SCENES_PATH = HERE / 'scenes.json'
 SUBMISSION_CTRL = Path('/Users/kenura/work/projects/PeraBots_UC/controllers/main_controller/main_controller.py')
 
 BASIC_STEP_MS = 16
 
-# Exact 8 physical VL53L0X sensors on our Option 2 Mars Rover (matching perabots.xml tof1..tof8!)
+# Exact 8 physical VL53L0X sensors on our Design 3 Mars Rover (matching perabots_d3.xml tof1..tof8!)
 REAL_8_TOF_NAMES = frozenset({
     'ds_f0',          # tof1: ds_f     (0 deg)
     'ds_cl',          # tof2: ds_fl45  (+45 deg)
@@ -47,6 +47,11 @@ REAL_8_TOF_NAMES = frozenset({
     'ds_l',           # tof6: ds_l     (+90 deg)
     'ds_r',           # tof7: ds_r     (-90 deg)
     'ds_rear',        # tof8: ds_b     (180 deg)
+})
+# 4 Optical Virtual-LiDAR rays inside the OV3660 Mars Rover Camera's 66-deg HFOV (-33..+33 deg, 0.12..0.68 m):
+# Powered by esp32cam/src/vision_cv.cpp (sees matte-black cubes cleanly past VL53L0X's 0.42 m IR cap, fills +-22 deg gap!)
+CAMERA_OPTICAL_RAY_NAMES = frozenset({
+    'ds_fl15', 'ds_fr15', 'ds_fl30', 'ds_fr30',
 })
 
 
@@ -108,8 +113,9 @@ class _MuJoCoDistanceSensor:
     def getValue(self) -> float:
         cfg = self._ctx['cfg']
         rmax = cfg.DISTANCE_SENSOR_MAXIMUM_RANGE_METERS
-        if self._ctx['strict_8_tof'] and self._name not in REAL_8_TOF_NAMES:
-            return rmax  # phantom Webots beam disabled in strict real-hardware mode!
+        is_cam_ray = self._name in CAMERA_OPTICAL_RAY_NAMES
+        if self._ctx['strict_8_tof'] and self._name not in REAL_8_TOF_NAMES and not is_cam_ray:
+            return rmax  # rear phantom Webots beam disabled in strict real-hardware mode!
         sx, sy, sang = cfg.DISTANCE_SENSOR_MOUNTING_POSES[self._name]
         model, data, rq, rbid = self._ctx['model'], self._ctx['data'], self._ctx['rq'], self._ctx['rbid']
         x, y = float(data.qpos[rq]), float(data.qpos[rq + 1])
@@ -126,8 +132,14 @@ class _MuJoCoDistanceSensor:
         d = mujoco.mj_ray(model, data, pos, vec, self._geomgroup, 1, rbid, self._geomid)
         if d < 0:
             return rmax
-        # Realistic VL53L0X physics: matte-black surfaces absorb IR (shorter effective range ~0.42 m) + ±4 mm noise
         gid = int(self._geomid[0])
+        if is_cam_ray:
+            # OV3660 optical virtual LiDAR: sees matte-black cubes cleanly out to 0.68 m with ~8 mm perspective noise!
+            if d > 0.68:
+                return rmax
+            d = max(0.06, float(d) + float(self._ctx['rng'].normal(0.0, 0.008)))
+            return min(rmax, float(d))
+        # Realistic VL53L0X physics: matte-black surfaces absorb IR (shorter effective range ~0.42 m) + ±4 mm noise
         eff_max = rmax
         if self._ctx['strict_8_tof'] and gid >= 0:
             if float(np.max(model.geom_rgba[gid][:3])) < 0.15:
@@ -220,15 +232,23 @@ def draw_sensor_rays(viewer, ctx: dict):
         mujoco.mjv_connector(g, mujoco.mjtGeom.mjGEOM_CAPSULE, 0.0018, p0, p1)
         scn.ngeom += 1
 
-    # Draw the downward camera-to-floor ray (cyan!)
-    if scn.ngeom < scn.maxgeom:
-        lead = cfg.CAMERA_FORWARD_OFFSET_METERS
-        c0 = np.array([x + 0.040 * cy, y + 0.040 * syaw, 0.140], dtype=np.float64)
-        c1 = np.array([x + lead * cy, y + lead * syaw, 0.003], dtype=np.float64)
+    # Draw the OV3660 Mars Rover Camera optical virtual-LiDAR rays (cyan!) + downward floor-tile ray
+    for nm in ('ds_fl30', 'ds_fl15', 'ds_fr15', 'ds_fr30'):
+        if nm not in cfg.DISTANCE_SENSOR_MOUNTING_POSES or scn.ngeom >= scn.maxgeom:
+            continue
+        sx, sy, sang = cfg.DISTANCE_SENSOR_MOUNTING_POSES[nm]
+        ang = yaw + sang
+        c0 = np.array([x + 0.034 * cy, y + 0.034 * syaw, 0.158], dtype=np.float64)
+        p_ray = np.array([x + sx * cy - sy * syaw, y + sx * syaw + sy * cy, 0.045], dtype=np.float64)
+        vec = np.array([math.cos(ang), math.sin(ang), 0.0], dtype=np.float64)
+        d = mujoco.mj_ray(model, data, p_ray, vec, geomgroup, 1, rbid, geomid)
+        dist = 0.68 if (d < 0 or d > 0.68) else float(d)
+        c1 = p_ray + vec * dist
+        c1[2] = 0.025 if dist < 0.68 else 0.003
         g = scn.geoms[scn.ngeom]
         mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.eye(3).flatten(),
-                            np.array([0.1, 0.85, 1.0, 0.7], dtype=np.float32))
-        mujoco.mjv_connector(g, mujoco.mjtGeom.mjGEOM_CAPSULE, 0.0015, c0, c1)
+                            np.array([0.1, 0.85, 1.0, 0.55 if dist >= 0.68 else 0.85], dtype=np.float32))
+        mujoco.mjv_connector(g, mujoco.mjtGeom.mjGEOM_CAPSULE, 0.0014, c0, c1)
         scn.ngeom += 1
 
 
@@ -304,47 +324,47 @@ def make_mujoco_robot_class(ctx: dict):
 
 
 def calibrate_for_mars_rover(cfg):
-    """Adapt PeraBots_UC RobotConfiguration dimensions to our real Option 2: Mars Rover (153 mm wide)."""
+    """Adapt PeraBots_UC RobotConfiguration dimensions to our real Design 3: Ultra-Slim 124 mm Mars Rover."""
     cfg.WHEEL_RADIUS_METERS                    = 0.0219
-    cfg.WHEEL_TRACK_WIDTH_METERS               = 0.139
+    cfg.WHEEL_TRACK_WIDTH_METERS               = 0.105     # Design 3 narrow 105 mm track!
     cfg.AXLE_FORWARD_OFFSET_METERS             = 0.008
-    cfg.MAXIMUM_WHEEL_SPEED_RADIANS_PER_SECOND = 11.0     # ~0.24 m/s
-    cfg.MAXIMUM_SPEED_METERS_PER_SECOND        = 0.22
-    cfg.MAZE_CRUISE_SPEED_METERS_PER_SECOND    = 0.21
-    cfg.ARC_SPEED_METERS_PER_SECOND            = 0.14     # safe inside 238 mm maze cells with 153 mm track!
-    cfg.ARC_CORNERS_ENABLED                    = 0        # crisp in-place 90 deg pivots for our 153 mm wide Mars Rover!
-    cfg.PIVOT_MAXIMUM_TURN_RATE_RADIANS_PER_SECOND = 4.0
-    cfg.PIVOT_PROPORTIONAL_GAIN                = 12.0
+    cfg.MAXIMUM_WHEEL_SPEED_RADIANS_PER_SECOND = 10.5      # ~0.23 m/s
+    cfg.MAXIMUM_SPEED_METERS_PER_SECOND        = 0.21
+    cfg.MAZE_CRUISE_SPEED_METERS_PER_SECOND    = 0.20
+    cfg.ARC_SPEED_METERS_PER_SECOND            = 0.14
+    cfg.ARC_CORNERS_ENABLED                    = 0         # crisp in-place pivots (204 mm spin dia inside 238 mm cell!)
+    cfg.PIVOT_MAXIMUM_TURN_RATE_RADIANS_PER_SECOND = 3.2   # gentler pivot rate -> zero tire slip / corner clipping!
+    cfg.PIVOT_PROPORTIONAL_GAIN                = 10.0
     cfg.PRINT_PROGRESS                         = True
 
-    # Exact physical CAD mounting poses for our 8 VL53L0X sensors (from perabots.xml tof1..tof8):
+    # Exact physical CAD mounting poses for our 8 VL53L0X sensors on Design 3 (make_option3_slim.TOF3):
     cfg.DISTANCE_SENSOR_MOUNTING_POSES = {
-        "ds_f0":          ( 0.0441,  0.0000,  0.0000),  # tof1: ds_f     (0 deg)
-        "ds_fl15":        ( 0.0440,  0.0150,  0.2618),  # (disabled in strict 8-ToF mode)
-        "ds_fl30":        ( 0.0420,  0.0300,  0.5236),  # (disabled in strict 8-ToF mode)
-        "ds_fr15":        ( 0.0440, -0.0150, -0.2618),  # (disabled in strict 8-ToF mode)
-        "ds_fr30":        ( 0.0420, -0.0300, -0.5236),  # (disabled in strict 8-ToF mode)
-        "ds_cl":          ( 0.0390,  0.0440,  0.7854),  # tof2: ds_fl45  (+45 deg)
-        "ds_cr":          ( 0.0390, -0.0440, -0.7854),  # tof3: ds_fr45  (-45 deg)
-        "ds_left_front":  ( 0.0297,  0.0530,  1.2217),  # tof4: ds_fl70  (+70 deg)
-        "ds_right_front": ( 0.0297, -0.0530, -1.2217),  # tof5: ds_fr70  (-70 deg)
-        "ds_l":           (-0.0300,  0.0581,  1.5708),  # tof6: ds_l     (+90 deg)
-        "ds_r":           (-0.0300, -0.0581, -1.5708),  # tof7: ds_r     (-90 deg)
-        "ds_rear":        (-0.0621,  0.0000,  3.1416),  # tof8: ds_b     (180 deg)
-        "ds_rear_left":   (-0.0550,  0.0480,  2.3562),  # (disabled in strict 8-ToF mode)
-        "ds_rear_right":  (-0.0550, -0.0480, -2.3562),  # (disabled in strict 8-ToF mode)
-        "ds_left_rear":   (-0.0300,  0.0580,  1.9635),  # (disabled in strict 8-ToF mode)
-        "ds_right_rear":  (-0.0300, -0.0580, -1.9635),  # (disabled in strict 8-ToF mode)
+        "ds_f0":          ( 0.0361,  0.0000,  0.0000),  # tof1: ds_f     (0 deg)
+        "ds_fl15":        ( 0.0360,  0.0140,  0.2618),  # (disabled in strict 8-ToF mode)
+        "ds_fl30":        ( 0.0340,  0.0260,  0.5236),  # (disabled in strict 8-ToF mode)
+        "ds_fr15":        ( 0.0360, -0.0140, -0.2618),  # (disabled in strict 8-ToF mode)
+        "ds_fr30":        ( 0.0340, -0.0260, -0.5236),  # (disabled in strict 8-ToF mode)
+        "ds_cl":          ( 0.0305,  0.0385,  0.7854),  # tof2: ds_fl45  (+45 deg)
+        "ds_cr":          ( 0.0305, -0.0385, -0.7854),  # tof3: ds_fr45  (-45 deg)
+        "ds_left_front":  (-0.0205,  0.0525,  1.2217),  # tof4: ds_fl70  (+70 deg)
+        "ds_right_front": (-0.0205, -0.0525, -1.2217),  # tof5: ds_fr70  (-70 deg)
+        "ds_l":           (-0.0440,  0.0531,  1.5708),  # tof6: ds_l     (+90 deg)
+        "ds_r":           (-0.0440, -0.0531, -1.5708),  # tof7: ds_r     (-90 deg)
+        "ds_rear":        (-0.0866,  0.0000,  3.1416),  # tof8: ds_b     (180 deg)
+        "ds_rear_left":   (-0.0700,  0.0480,  2.3562),  # (disabled in strict 8-ToF mode)
+        "ds_rear_right":  (-0.0700, -0.0480, -2.3562),  # (disabled in strict 8-ToF mode)
+        "ds_left_rear":   (-0.0440,  0.0531,  1.9635),  # (disabled in strict 8-ToF mode)
+        "ds_right_rear":  (-0.0440, -0.0531, -1.9635),  # (disabled in strict 8-ToF mode)
     }
-    # Centered against 238 mm clear maze walls (0.119 m half-cell):
-    cfg.SIDE_SENSOR_READING_WHEN_CENTERED_AGAINST_WALL_METERS   = 0.119 - 0.058   # 0.061 m
-    cfg.FRONT_SENSOR_READING_WHEN_CELL_CENTER_FACES_WALL_METERS = 0.119 - 0.045   # 0.074 m
-    cfg.WALL_DETECTION_THRESHOLD_METERS                         = 0.145
-    # Inflation & stop distances sized for our real Option 2 Mars Rover (150 mm collider width, keeps 220 mm Section 1 gaps open to A*!)
-    cfg.NORMAL_INFLATION_RADIUS_METERS  = 0.090
-    cfg.TIGHT_INFLATION_RADIUS_METERS   = 0.076
-    cfg.CLEARANCE_PENALTY_RADIUS_METERS = 0.145
-    cfg.STOP_DISTANCE_METERS            = 0.075
+    # Centered against 238 mm clear maze walls (0.119 m half-cell) using Design 3 sensor positions:
+    cfg.SIDE_SENSOR_READING_WHEN_CENTERED_AGAINST_WALL_METERS   = 0.119 - 0.0531  # 0.0659 m
+    cfg.FRONT_SENSOR_READING_WHEN_CELL_CENTER_FACES_WALL_METERS = 0.119 - 0.0361  # 0.0829 m
+    cfg.WALL_DETECTION_THRESHOLD_METERS                         = 0.150
+    # Heavy Phase 1 corner protection sized for Design 3 (62 mm half-width -> 33 mm extra margin around corners!)
+    cfg.NORMAL_INFLATION_RADIUS_METERS  = 0.095
+    cfg.TIGHT_INFLATION_RADIUS_METERS   = 0.075
+    cfg.CLEARANCE_PENALTY_RADIUS_METERS = 0.160
+    cfg.STOP_DISTANCE_METERS            = 0.085
     cfg.STALL_CONTACT_DISTANCE_METERS   = 0.055
 
 
@@ -499,6 +519,110 @@ def replay(path, video=None):
             time.sleep(1.5)
 
 
+# ------------------------------------------------------------------ OUR firmware, live (sim/bin/stm32_sim)
+MISSIONS = {'O': 'Trial 1 (Red A -> Red B)', 'o': 'Trial 1 (no layout map)', 'M': 'Trial 2 maze', 'T': 'test drive',
+            'F': 'follow the line', 'R': 'safe 180 turn'}
+
+
+def run_firmware(letter, scene, video=None, seconds=180.0):
+    """The REAL STM32 firmware (stm32_sim: the code that gets flashed, on the MuJoCo physics) drives; this shows it.
+    The simulator writes every pose at 60 Hz (SIM_PHYS_TRACE); the window plays it as it happens."""
+    import socket, tempfile
+    model = mujoco.MjModel.from_xml_path(str(XML_PATH))
+    data = mujoco.MjData(model)
+    robot_bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, 'robot')
+    sim_bin = ROOT / 'sim' / 'bin' / 'stm32_sim'
+    if not sim_bin.exists():
+        raise SystemExit('build it first: xmake build -P sim stm32_sim')
+    run_dir = Path(tempfile.mkdtemp(prefix='pb_fw_'))
+    trace = run_dir / 'trace.txt'
+    port = 47600
+    env = dict(os.environ, SIM_PHYS='1', SIM_PHYS_MODEL=str(XML_PATH), SIM_PHYS_SCENE=scene, SIM_PHYS_TRACE=str(trace),
+               SIM_CTRL_PORT=str(port), SIM_UART_PORT=str(port + 1), SIM_UART_PEER=str(port + 2))
+    proc = subprocess.Popen([str(sim_bin)], cwd=run_dir, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(0.05)
+    print(f'Firmware: {MISSIONS.get(letter, letter)} from scene "{scene}" (sim/bin/stm32_sim, the code that gets flashed)')
+
+    sent = [False]
+    def status():
+        try:
+            sock.sendto(b'hello', ('127.0.0.1', port))
+            while True:
+                pkt, _ = sock.recvfrom(4000)
+                if pkt.startswith(b'{'):
+                    return json.loads(pkt)
+        except (socket.timeout, ConnectionRefusedError, OSError, ValueError):
+            return None
+    fh = [None]
+    def frames():   # new trace lines -> qpos rows
+        if fh[0] is None:
+            if not trace.exists():
+                return []
+            fh[0] = open(trace)
+        out = []
+        for line in fh[0].readlines():
+            if line.startswith('#'):
+                continue
+            v = line.split()
+            if len(v) == model.nq + 1:
+                out.append([float(x) for x in v])
+        return out
+    t_start = time.time()
+    last_print = [0.0]
+    def tick():
+        el = time.time() - t_start
+        if not sent[0] and el > 3.0:
+            sock.sendto(f'mot {letter}'.encode(), ('127.0.0.1', port))
+            sent[0] = True
+        if el - last_print[0] > 1.0:
+            last_print[0] = el
+            st = status()
+            if st and 'mis' in st:
+                m = st['mis']
+                print(f'  t {el:5.1f} s  state {m[0]}  legs {m[4]}  plans/visited {m[3]}  firmware pose ({m[7]}, {m[8]})', flush=True)
+        return el
+
+    try:
+        if video:
+            renderer = mujoco.Renderer(model, 480, 640)
+            cam = mujoco.MjvCamera()
+            cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+            cam.trackbodyid = robot_bid
+            cam.distance, cam.elevation, cam.azimuth = 1.2, -50.0, 135.0
+            ff = subprocess.Popen(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', '640x480',
+                                   '-r', '60', '-i', '-', '-pix_fmt', 'yuv420p', '-vcodec', 'libx264', str(video)], stdin=subprocess.PIPE)
+            n = 0
+            while tick() < seconds:
+                for q in frames():
+                    data.qpos[:] = q[1:]
+                    mujoco.mj_forward(model, data)
+                    renderer.update_scene(data, camera=cam)
+                    ff.stdin.write(renderer.render().tobytes())
+                    n += 1
+                time.sleep(0.02)
+            ff.stdin.close(); ff.wait()
+            print(f'wrote {video} ({n / 60:.0f} s)')
+            return
+        with mujoco.viewer.launch_passive(model, data) as viewer:
+            viewer.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+            viewer.cam.trackbodyid = robot_bid
+            viewer.cam.distance, viewer.cam.elevation, viewer.cam.azimuth = 1.2, -50.0, 135.0
+            while viewer.is_running() and tick() < seconds:
+                fr = frames()
+                if fr:
+                    data.qpos[:] = fr[-1][1:]
+                    mujoco.mj_forward(model, data)
+                    viewer.sync()
+                time.sleep(1.0 / 60.0)
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
 def main():
     scenes = json.loads(SCENES_PATH.read_text(encoding='utf-8'))
     ap = argparse.ArgumentParser(description='Run real PeraBots_UC submission algorithms in 3D MuJoCo physics!')
@@ -514,8 +638,14 @@ def main():
     ap.add_argument('--seed', type=int, default=1, help='--demo scenario number (each one is a different random world)')
     ap.add_argument('--replay', metavar='JSON', help='replay a run recorded by sim/bin/motion_bench record')
     ap.add_argument('--naive', action='store_true', help='--task turn: spin where it stands (old way) instead of the safe turn')
-    ap.add_argument('--video', metavar='MP4', help='with --demo/--replay: render to an MP4 instead of a window')
+    ap.add_argument('--video', metavar='MP4', help='with --demo/--replay/--firmware: render to an MP4 instead of a window')
+    ap.add_argument('--firmware', metavar='LETTER', help='run OUR firmware (sim/bin/stm32_sim) live: O = Trial 1, M = maze, '
+                    'T = test drive, F = line, R = safe turn (the robot starts at --scene)')
+    ap.add_argument('--seconds', type=float, default=180.0, help='--firmware: how long to run')
     args = ap.parse_args()
+    if args.firmware:
+        run_firmware(args.firmware, args.scene, args.video, args.seconds)
+        return
     if args.demo or args.replay:
         replay(record_demo(args.demo, args.task, args.seed, args.naive) if args.demo else args.replay, args.video)
         return
