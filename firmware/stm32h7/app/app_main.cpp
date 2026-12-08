@@ -17,6 +17,7 @@
 #include <cstring>
 #include "main.h"
 #include "app_main.h"
+#include "ff.h"
 
 import led;
 import vision_uart;
@@ -124,6 +125,54 @@ static vl53l0x::State  g_tof{};
 static mission::CaptureFSM      g_capture{};
 static trial3::Runner           g_t3{};       // 'P': Trial 3 (also the last part of the full run 'A')
 static uint8_t g_clue_b = 3U, g_clue_g = 2U, g_clue_r = 5U, g_clue_l = 4U;   // maze results (defaults: the sim arena)
+
+// Memory between attempts (rulebook 5.5: a stopped attempt restarts at the next unfinished trial). KATIMEM.BIN on the
+// SD card: the trials done, the maze clues and the maze map (walls, visited, tile sightings, moves that got stuck).
+// A restarted maze goes on from the map; a restarted Trial 3 uses the saved clues. 'A' (a run from the start, i.e. a
+// new arena or a new competition) clears it. Simulator: only with SIM_MEM=1 (test runs must not share memory).
+namespace kati_mem {
+struct Blob {
+    uint32_t magic = 0x4B4D454DU;   // "KMEM"
+    uint16_t version = 1U, size = sizeof(Blob);
+    uint8_t  trials = 0U;           // bit 0 Trial 1, bit 1 maze, bit 2 Trial 3
+    uint8_t  b = 0U, g = 0U, r = 0U, l = 0U, pad[3] = {};
+    maze::Map map{};
+    uint32_t sum = 0U;
+};
+inline uint32_t checksum(const Blob &bl) {
+    const auto *p = reinterpret_cast<const uint8_t *>(&bl);
+    uint32_t h = 2166136261U;
+    for (size_t i = 0; i < offsetof(Blob, sum); ++i) { h ^= p[i]; h *= 16777619U; }
+    return h;
+}
+inline bool enabled() {
+#ifdef PB_SIM
+    return std::getenv("SIM_MEM") && std::getenv("SIM_MEM")[0] == '1';
+#else
+    return true;
+#endif
+}
+inline bool load(Blob &bl) {
+    if (!enabled()) return false;
+    FIL f; UINT n = 0U;
+    if (f_open(&f, "KATIMEM.BIN", FA_READ) != FR_OK) return false;
+    const FRESULT fr = f_read(&f, &bl, sizeof(bl), &n);
+    (void)f_close(&f);
+    return fr == FR_OK && n == sizeof(bl) && bl.magic == 0x4B4D454DU && bl.version == 1U && bl.size == sizeof(Blob) &&
+           bl.sum == checksum(bl);
+}
+inline bool save(Blob &bl) {
+    if (!enabled()) return false;
+    bl.sum = checksum(bl);
+    FIL f; UINT n = 0U;
+    if (f_open(&f, "KATIMEM.BIN", FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) return false;
+    const FRESULT fr = f_write(&f, &bl, sizeof(bl), &n);
+    (void)f_close(&f);
+    return fr == FR_OK && n == sizeof(bl);
+}
+inline void clear() { if (enabled()) (void)f_unlink("KATIMEM.BIN"); }
+inline Blob g_blob{};
+}  // namespace kati_mem
 static uint32_t g_last_blink_ms = 0U;
 static uint32_t g_last_cal_ms   = 0U;
 static uint32_t g_last_sens_ms  = 0U;
@@ -144,6 +193,7 @@ static uint32_t g_mc_last = 0U;
 static uint32_t g_mc_n = 0U;
 static char     g_mc_task = 0;          // 'T', 'F', 'R', 'M'
 static int      g_mc_phase = 0;
+static motion::Params g_mc_base{};       // the configured controller limits, restored at every mission / trial start
 static bool     g_full = false;       // 'A': Trial 1 -> corridor -> maze in one run (rulebook order)
 static uint32_t g_full_t0 = 0U;
 static int      g_k_fixes = 0;         // full run: Red B chamber corrections done (max 2)
@@ -170,8 +220,13 @@ static uint8_t floor_at_cam(float pan_deg, float tilt_deg, bool &valid) {
 #endif
     (void)pan_deg; (void)tilt_deg;
     // Real hardware: ESP32-CAM vision_cv lower-center ROI (already looking along physical pan/tilt servos!)
+    // Only a NEW packet counts, once: the maze files every 5 ms step, so one frame (10-30 Hz) was counted 7-20 times
+    // and a stale colour kept being filed after the camera link dropped (8 Dec review)
+    static uint32_t last_rx = 0U;
+    const bool fresh = g_pkt.rx_count != last_rx;
+    last_rx = g_pkt.rx_count;
     const auto fc = g_pkt.floor_color;
-    valid = g_pkt.rx_count != 0U && fc != vision::FloorColor::Unknown;
+    valid = fresh && g_pkt.rx_count != 0U && fc != vision::FloorColor::Unknown;
     return fc == vision::FloorColor::Blue ? 1U : (fc == vision::FloorColor::Green ? 2U : 0U);
 }
 
@@ -227,6 +282,7 @@ static void t3_begin(float x0, float y0, float h0) {
     const auto mv = mission::solve_loshu(board, blue ? mission::PieceType::Blue : mission::PieceType::Green);
     const uint8_t target = mv.found ? mission::kLoShuGrid[mv.row][mv.col] : 1U;
     servo::pose_travel();
+    g_mc.P = g_mc_base;   // Trial 3 sets its own caps from the configured limits
     g_t3.start(g_mc, blue, target, x0, y0, h0);
     g_mc_task = 'P';
     sdlog::event("trial 3: %s, B=%u G=%u R=%u L=%u -> position %u", blue ? "BLUE" : "GREEN", g_clue_b, g_clue_g,
@@ -236,7 +292,9 @@ static void t3_begin(float x0, float y0, float h0) {
 static void mc_start(char task) {
     const char norm = (task == 'o') ? 'O' : task;
     // Ignore duplicate start commands while the exact same mission is already running!
-    if (g_mc_on && g_mc_task == norm) return;
+    // ('A' runs as 'O' -> 'K' -> 'M' -> 'P', so g_mc_task is never 'A': a resent 'A' used to restart the full run
+    //  mid-maze with the pose reset to Red A - 8 Dec review)
+    if (g_mc_on && (g_mc_task == norm || (norm == 'A' && g_full))) return;
     static bool configured = false;
     if (!configured) {
 #ifdef PB_MOTION_TUNED
@@ -259,7 +317,10 @@ static void mc_start(char task) {
 #endif
         g_mc.set_gyro_bias(0.0f);
         configured = true;
+        g_mc_base = g_mc.P;
     }
+    g_mc.P = g_mc_base;   // each mission starts from the configured limits (Trial 1 lowers v_max / w_max / alpha and nothing
+                          // restored them: later runs and the full run's maze + Trial 3 ran at 95 mm/s - 8 Dec review)
     g_mc_gyro_hd = mpu6050::state().heading_deg;
     g_mc.reset(mc_sensors());
     g_mc_on = true; g_mc_task = task; g_mc_phase = 0; g_mc_last = HAL_GetTick();
@@ -267,12 +328,29 @@ static void mc_start(char task) {
     std::fprintf(stderr, "[mission] %c start at %lu ms\n", task, static_cast<unsigned long>(HAL_GetTick()));   // stall_report.py
 #endif
     g_full = (task == 'A');
-    if (g_full) { g_k_fixes = 0; task = 'O'; g_mc_task = 'O'; g_full_t0 = HAL_GetTick(); sdlog::event("full run: Trial 1 -> corridor -> maze"); }
+    if (g_full) { kati_mem::clear(); kati_mem::g_blob = kati_mem::Blob{}; g_k_fixes = 0; task = 'O'; g_mc_task = 'O'; g_full_t0 = HAL_GetTick(); sdlog::event("full run: Trial 1 -> corridor -> maze"); }
     if (task == 'T') g_mc.move(500.0f);
     else if (task == 'C') { servo::pose_travel(); g_mc_phase = 0; }   // calibration drive: see calib_duty()
     else if (task == 'F') { servo::pose_ready_grab(); servo::tilt_line(); servo::pan_center(); g_mc.follow_line(); }
-    else if (task == 'M') { servo::pose_travel(); g_tf = sensing::TofFilter{}; g_mis_led = 0U; g_maze.start(g_mc); }
-    else if (task == 'P') { g_tf = sensing::TofFilter{}; t3_begin(trial3::kExit.x, trial3::kExit.y, 1.5707963f); }   // from the exit tile
+    else if (task == 'M') {
+        servo::pose_travel(); g_tf = sensing::TofFilter{}; g_mis_led = 0U; g_maze.start(g_mc);
+        if (kati_mem::load(kati_mem::g_blob)) {
+            g_maze.preload(kati_mem::g_blob.map);
+            sdlog::event("maze restart: saved map loaded (%d cells known)", kati_mem::g_blob.map.visited_count());
+#ifdef PB_SIM
+            std::fprintf(stderr, "[mem] maze restart: saved map loaded (%d cells known)\n", kati_mem::g_blob.map.visited_count());
+#endif
+        } else kati_mem::g_blob = kati_mem::Blob{};
+    }
+    else if (task == 'P') {
+        if (kati_mem::load(kati_mem::g_blob) && (kati_mem::g_blob.trials & 2U)) {   // Trial 3 restart: the maze's clues
+            g_clue_b = kati_mem::g_blob.b; g_clue_g = kati_mem::g_blob.g; g_clue_r = kati_mem::g_blob.r; g_clue_l = kati_mem::g_blob.l;
+            sdlog::event("trial 3 restart: saved clues B=%u G=%u R=%u L=%u", g_clue_b, g_clue_g, g_clue_r, g_clue_l);
+#ifdef PB_SIM
+            std::fprintf(stderr, "[mem] trial 3 restart: saved clues B=%u G=%u R=%u L=%u\n", g_clue_b, g_clue_g, g_clue_r, g_clue_l);
+#endif
+        }
+        g_tf = sensing::TofFilter{}; t3_begin(trial3::kExit.x, trial3::kExit.y, 1.5707963f); }   // from the exit tile
     else if (task == 'O' || task == 'o') {
         servo::pose_travel();   // arm down, jaws open: the camera sees past the arm
         g_tf = sensing::TofFilter{};
@@ -328,6 +406,7 @@ static void mc_task_step() {
         g_mis_visited = static_cast<uint8_t>(g_t1.replans_done());
         if (g_t1.state() == trial1::Runner::Done) {
             sdlog::event("trial 1 done: Red B after %d legs, %d plans", g_t1.legs_driven(), g_t1.replans_done());
+            kati_mem::g_blob.trials |= 1U; (void)kati_mem::save(kati_mem::g_blob);
             if (!g_full) { mc_off(); }
             else {
                 // corridor (PeraBots_UC enter_maze_through_transition): face north on Red B, then the maze runner
@@ -362,6 +441,7 @@ static void mc_task_step() {
         g_mis_x = static_cast<int16_t>(g_t3.pos_x()); g_mis_y = static_cast<int16_t>(g_t3.pos_y());
         if (g_t3.state() == trial3::Runner::Done || g_t3.state() == trial3::Runner::Failed) {
             sdlog::event("trial 3 %s at step %d", g_t3.state() == trial3::Runner::Done ? "done" : "FAILED", g_t3.step_index());
+            if (g_t3.state() == trial3::Runner::Done) { kati_mem::g_blob.trials |= 4U; (void)kati_mem::save(kati_mem::g_blob); }
 #ifdef PB_SIM
             std::fprintf(stderr, "[t3-result] %s target %u at (%.0f,%.0f)\n", g_t3.state() == trial3::Runner::Done ? "DONE" : "FAILED",
                          g_t3.target(), g_t3.pos_x(), g_t3.pos_y());
@@ -403,6 +483,7 @@ static void mc_task_step() {
             const float hd = g_t1.heading();
             const float ax = g_t1.pos_x() + robot::kAxleX * std::cos(hd), ay = g_t1.pos_y() + robot::kAxleX * std::sin(hd);
             g_tf = sensing::TofFilter{}; g_mis_led = 0U;
+            g_mc.P = g_mc_base;   // the maze with its own limits (as when run alone), not Trial 1's caps
             g_maze.start_at(g_mc, ax - trial1::kGoalX, ay - (trial1::kGoalY + 180.0f));   // maze frame: cell (0,0) = Red B + 180 mm
             g_mc_task = 'M';
 #ifdef PB_SIM
@@ -433,6 +514,14 @@ static void mc_task_step() {
         g_mis_visited = static_cast<uint8_t>(mp.visited_count()); g_mis_legs = static_cast<uint16_t>(g_maze.legs_driven());
         g_mis_blue = static_cast<uint8_t>(mp.count(maze::Blue)); g_mis_green = static_cast<uint8_t>(mp.count(maze::Green));
         g_mis_x = static_cast<int16_t>(g_maze.pos_x()); g_mis_y = static_cast<int16_t>(g_maze.pos_y());
+        {   // every 10 s: save what the maze knows so far (a stopped attempt restarts the maze from it)
+            static uint32_t last_save = 0U;
+            if (HAL_GetTick() - last_save > 10000U) {
+                last_save = HAL_GetTick();
+                kati_mem::g_blob.map = g_maze.map();
+                (void)kati_mem::save(kati_mem::g_blob);
+            }
+        }
         if (g_maze.state() == maze::Runner::Done) {
             g_mis_led = g_maze.majority() == maze::Blue ? static_cast<uint8_t>(rgb_led::Blue) : static_cast<uint8_t>(rgb_led::Green);
             g_mis_right = static_cast<uint8_t>(g_maze.right_turns()); g_mis_left = static_cast<uint8_t>(g_maze.left_turns());
@@ -446,6 +535,11 @@ static void mc_task_step() {
 #endif
             g_clue_b = static_cast<uint8_t>(mp.count(maze::Blue)); g_clue_g = static_cast<uint8_t>(mp.count(maze::Green));
             g_clue_r = static_cast<uint8_t>(g_maze.right_turns()); g_clue_l = static_cast<uint8_t>(g_maze.left_turns());
+            {   // remember the maze and its clues for a restart at Trial 3
+                auto &bl = kati_mem::g_blob;
+                bl.map = mp; bl.trials |= 2U; bl.b = g_clue_b; bl.g = g_clue_g; bl.r = g_clue_r; bl.l = g_clue_l;
+                (void)kati_mem::save(bl);
+            }
             if (g_full) {
                 // the maze runner left the robot on the exit tile facing north: maze frame -> arena (cell (0,0) centre
                 // = (220, 1455) mm)

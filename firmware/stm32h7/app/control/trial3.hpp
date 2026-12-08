@@ -52,6 +52,7 @@ public:
         x = x0 - robot::kAxleX * std::cos(h0); y = y0 - robot::kAxleX * std::sin(h0); h = h0;
         h_ref = C.heading_rad(); d_ref = C.distance_mm();
         blue_ = blue; target_ = target; n_ = 0; k_ = 0; t = 0; t_state = 0;
+        last_snap_ = -1.0f; e0_valid_ = false; measured_ = false;   // a 2nd run in one boot kept the old snap time
         if (C.P.v_max > 160.0f) C.P.v_max = 160.0f;      // on lines, with a piece: gentle
         if (C.P.w_max > 1.5f) C.P.w_max = 1.5f;
         build_plan();

@@ -1,4 +1,5 @@
 #include "vision_cv.hpp"
+#include "vision_mlp.hpp"   // TinyML colour classifier (tools/tinyml/train_vision_mlp.py; retrain on venue photos)
 
 #include <cmath>
 #include <cstring>
@@ -39,6 +40,33 @@ inline uint8_t classify_pixel_int(uint8_t r, uint8_t g, uint8_t b) {
     if (hue >= 22 && hue < 70)   return 3U; // YELLOW
     if (hue >= 195 && hue <= 250) return 4U; // BLUE (Blue tile / Blue cylinder)
     return 0U;
+}
+
+// TinyML colour lookup: the MLP is run ONCE per 12-bit colour (4096 entries, ~5 ms at the first frame), so each pixel
+// costs one table read - no frame-rate cost. Below 70 % confidence the entry says "use the HSV rules" (0xFF), so an
+// MLP trained on synthetic colours can't make a real frame worse than the old rules. VISION_USE_MLP 0 = HSV only.
+#ifndef VISION_USE_MLP
+#define VISION_USE_MLP 1
+#endif
+inline uint8_t g_mlp_lut[4096];
+inline bool g_mlp_lut_ready = false;
+inline void build_mlp_lut() {
+    // vision_ml classes Floor, Blue, Green, Red, Yellow -> classify_pixel_int ids 0 BG, 4 BLUE, 2 GREEN, 1 RED, 3 YELLOW
+    static constexpr uint8_t kMap[5] = {0U, 4U, 2U, 1U, 3U};
+    for (int i = 0; i < 4096; ++i) {
+        const uint8_t r = static_cast<uint8_t>(((i >> 8) & 15) * 17), g = static_cast<uint8_t>(((i >> 4) & 15) * 17),
+                      b = static_cast<uint8_t>((i & 15) * 17);
+        const auto p = vision_ml::classify_rgb(r, g, b);
+        g_mlp_lut[i] = p.conf >= 0.70f ? kMap[static_cast<uint8_t>(p.cls)] : 0xFFU;
+    }
+    g_mlp_lut_ready = true;
+}
+inline uint8_t classify_pixel(uint8_t r, uint8_t g, uint8_t b) {
+#if VISION_USE_MLP
+    const uint8_t v = g_mlp_lut[((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)];
+    if (v != 0xFFU) return v;
+#endif
+    return classify_pixel_int(r, g, b);
 }
 
 inline void rgb_to_hsv_summary(uint8_t r, uint8_t g, uint8_t b,
@@ -101,6 +129,9 @@ Result run_classical_cv(const uint8_t *buf, int w, int h,
     res.width  = static_cast<int16_t>(w);
     res.height = static_cast<int16_t>(h);
     did_wb_cal = false;
+#if VISION_USE_MLP
+    if (!g_mlp_lut_ready) build_mlp_lut();
+#endif
 
     // Fixed-point Q8 white-balance gains (zero floats in pixel loop!)
     const int32_t wb_r_q8 = static_cast<int32_t>(wb.r * 256.0f);
@@ -152,7 +183,7 @@ Result run_classical_cv(const uint8_t *buf, int w, int h,
                         ++roi_cnt;
                     }
 
-                    const uint8_t cid = classify_pixel_int(r, g, b);
+                    const uint8_t cid = classify_pixel(r, g, b);
                     const uint8_t mx = (r > g) ? ((r > b) ? r : b) : ((g > b) ? g : b);
                     const uint8_t mn = (r < g) ? ((r < b) ? r : b) : ((g < b) ? g : b);
                     if (mx < 75U) ++cell_dark;

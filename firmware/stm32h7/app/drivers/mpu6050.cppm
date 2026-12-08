@@ -134,9 +134,11 @@ inline void service(uint32_t now, bool still) {
                 if (cal_n >= 200U) { st.bias_lsb = static_cast<float>(cal_sum) / cal_n; st.calibrated = true; }
                 continue;
             }
-            // slow re-track while still (~2.5 s). 8 Dec: 0.5 s with a 100 ms stillness window was tried against a warming
-            // chip's bias drift - full runs got worse (0/8): the settling body still turns a little after the motors stop
-            if (still) st.bias_lsb += 0.002f * (static_cast<float>(raw) - st.bias_lsb);
+            // slow re-track while still (~2.5 s), guarding against rocking spikes (|rate| < 2.5 dps)
+            const float cur_dps = (static_cast<float>(raw) - st.bias_lsb) / kLsbPerDps;
+            if (still && cur_dps > -2.5f && cur_dps < 2.5f) {
+                st.bias_lsb += 0.002f * (static_cast<float>(raw) - st.bias_lsb);
+            }
             st.rate_dps = (static_cast<float>(raw) - st.bias_lsb) / kLsbPerDps;
             if (!still) st.heading_deg += st.rate_dps * kSampleS;
         }

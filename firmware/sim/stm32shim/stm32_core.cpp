@@ -151,7 +151,15 @@ constexpr uint32_t kFlashBase = 0x08000000U, kFlashSize = 2U * 1024U * 1024U;
 // ============================================================================================ CPU dilation
 const double cpu_slowdown = env_d("SIM_CPU_SLOWDOWN", 4.0);
 thread_local int64_t tl_mark = -1, tl_owed = 0;
-int64_t thread_cpu_ns() { timespec ts{}; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts); return ts.tv_sec * 1000000000LL + ts.tv_nsec; }
+// SIM_CPU_CLOCK=wall: the firmware's run time between shim calls from the monotonic clock. For sandboxes whose thread
+// CPU clock is coarse (Modal / gVisor: 10 ms ticks, which turned short firmware stretches into 0 or 20 ms at random
+// and broke the timing model). Fine on a dedicated core: between two shim calls the firmware thread just runs.
+int64_t thread_cpu_ns() {
+    static const bool wall = std::getenv("SIM_CPU_CLOCK") && std::string(std::getenv("SIM_CPU_CLOCK")) == "wall";
+    timespec ts{};
+    clock_gettime(wall ? CLOCK_MONOTONIC : CLOCK_THREAD_CPUTIME_ID, &ts);
+    return ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
 pthread_t g_main_thread;
 bool on_main() { return pthread_equal(pthread_self(), g_main_thread); }
 void cpu_enter() { // Firmware ran since the last shim exit: its CPU time x slowdown is MCU time
@@ -221,7 +229,11 @@ bool rx_irq_enabled() {
 }
 
 void uart_rx_thread() {
+#ifdef __APPLE__
     pthread_setname_np("usart2_rx");
+#else
+    pthread_setname_np(pthread_self(), "usart2_rx");
+#endif
     uint8_t b[2048];
     for (;;) {
         const ssize_t n = ::recv(uart_fd, b, sizeof(b), 0);
@@ -456,7 +468,14 @@ uint64_t tim6_irqs = 0;
 
 // MuJoCo physics on (SIM_PHYS=1, see phys.h)? Initialised on first use.
 bool phys_on() {
-    static const bool on = phys::init();
+    // loading + compiling the MuJoCo model takes > 2 s on slower (cloud) cores: tell the spin backstop (wdt_thread)
+    // the firmware is not hung, before and after, or it pushes the clock and the watchdog fires during the load
+    static const bool on = [] {
+        g_last_shim_wall.store(wall_us(), std::memory_order_relaxed);
+        const bool ok = phys::init();
+        g_last_shim_wall.store(wall_us(), std::memory_order_relaxed);
+        return ok;
+    }();
     return on;
 }
 
@@ -1020,7 +1039,11 @@ void poll() {
     tim6_poll();
     uart_poll();
     iwdg_check();
-    if (ctrl_fd >= 0) {
+    // the control socket at most once per 1 ms of MCU time: poll() runs on every register access, and one recvfrom per
+    // access cost ~2.4 us in a gVisor sandbox (Modal) - the whole run went 10x slower than real time
+    static uint64_t ctrl_last_us = 0;
+    if (ctrl_fd >= 0 && now_us() - ctrl_last_us >= 1000) {
+        ctrl_last_us = now_us();
         char b[256];
         sockaddr_in from{};
         socklen_t fl = sizeof(from);
@@ -1043,7 +1066,11 @@ int udp_bind(int port) {
 void wdt_thread() {
     // Backstop for firmware that spins without touching any register (MCU time would freeze):
     // keep the virtual clock moving with wall time so the watchdog still fires.
+#ifdef __APPLE__
     pthread_setname_np("iwdg");
+#else
+    pthread_setname_np(pthread_self(), "iwdg");
+#endif
     for (;;) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         const uint64_t v = g_vt.load(), w = wall_us();
@@ -1062,7 +1089,9 @@ namespace { AccTimer::AccTimer(uint64_t &a) : acc(a), t0(now_us()) {} AccTimer::
 
 int main() {
     std::setvbuf(stderr, nullptr, _IOLBF, 0);
+#ifdef __APPLE__
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0); // Real-time-ish: no timer coalescing
+#endif
     g_main_thread = pthread_self();
     const std::string why = env("SIM_RESET_REASON", "POWERON");
     rcc_rsr = (why == "IWDG") ? (RCC_RSR_IWDG1RSTF | RCC_RSR_PINRSTF) :

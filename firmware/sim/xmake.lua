@@ -31,7 +31,11 @@ target(v[1])
     add_defines("PB_DESIGN=" .. v[2])
     set_kind("binary")
     set_languages("c11", "c++23")
-    set_toolchains("llvm", { sdkdir = "/opt/homebrew/opt/llvm" })
+    if is_host("macosx") then
+        set_toolchains("llvm", { sdkdir = "/opt/homebrew/opt/llvm" })
+    else   -- Linux (sim/cloud/modal_regress.py): the image's LLVM
+        set_toolchains("llvm", { sdkdir = os.getenv("LLVM_DIR") or "/usr/lib/llvm-19" })
+    end
     set_policy("build.c++.modules", true)
     add_defines("PB_SIM", "PB_T1_TRACE")
     add_files("stm32shim/stm32_core.cpp",
@@ -49,6 +53,16 @@ target(v[1])
             target:add("defines", "PB_MUJOCO")
             target:add("cxflags", "-F" .. fw, {force = true})              -- <mujoco/mujoco.h>
             target:add("ldflags", libs[1], "-Wl,-rpath," .. fw, {force = true})   -- install name: @rpath/mujoco.framework/...
+        end
+        -- Linux / cloud: MUJOCO_DIR = the mujoco Python package (it ships include/ and libmujoco.so.*)
+        local md = os.getenv("MUJOCO_DIR")
+        if md then
+            local so = os.files(md .. "/libmujoco.so*")
+            if #so > 0 then
+                target:add("defines", "PB_MUJOCO")
+                target:add("cxflags", "-I" .. md .. "/include", {force = true})
+                target:add("ldflags", so[1], "-Wl,-rpath," .. md, {force = true})
+            end
         end
     end)
 end

@@ -210,6 +210,7 @@ public:
     void hold() { mode = Mode::Hold; hold_s = dist; hold_h = heading_ref(); }
     void move(float mm) {
         prof.plan(mm, P.v_max, P.a_acc, P.a_dec, 0.5f * (v_est[0] + v_est[1]));   // carries on from the current speed
+        move_scale = 1.0f;
         mode = Mode::Move; t_mode = 0; s0 = dist; h0 = heading_ref(); h_move = h0; h_int = 0;
     }
     // Steer the current move / hold by this heading offset (rad, + = left) from where it started, e.g. wall
@@ -295,7 +296,9 @@ public:
         dist += 0.5f * (dl[0] + dl[1]);
         float y = line_offset_mm(s.qtr, seen, wide);
         y_now = y;   // the line under the QTR, every mode (Trial 3 drives on lines with move() too)
-        t_mode += kDt;
+        // move_scale < 1 slows a running Move along the same profile (time-warp: speed x scale, accel x scale^2);
+        // the maze sets it from the centring error (slow down when off-centre, like a micromouse)
+        t_mode += (mode == Mode::Move ? move_scale : 1.0f) * kDt;
 
         // body loop -> v, w references (+ accel feedforward)
         float v = 0, a = 0, om = 0, al = 0;
@@ -307,7 +310,7 @@ public:
             case Mode::Move: {
                 float sp, vp, ap;
                 prof.at(t_mode, sp, vp, ap);
-                v = vp + P.p_kp * (s0 + sp - dist); a = ap;
+                v = move_scale * vp + P.p_kp * (s0 + sp - dist); a = move_scale * move_scale * ap;
                 om = heading_hold(h0);
                 if (done()) { mode = Mode::Hold; hold_s = s0 + prof.sgn * prof.dist; hold_h = h0; }
                 break;
@@ -484,6 +487,9 @@ private:
     float heading = 0, dist = 0, h_int = 0;
     Mode mode = Mode::Hold;
     float hold_s = 0, hold_h = 0, s0 = 0, h0 = 0, h_move = 0, t_mode = 0;
+public:
+    float move_scale = 1.0f;   // 0..1: running Move speed factor (1 = as planned)
+private:
     Trapezoid prof;
     bool seen = false, ready = false;
     int wide = 0;

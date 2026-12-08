@@ -14,12 +14,17 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <string>
 #ifdef PB_T1_TRACE
 #include <cstdio>
 #endif
 
+#include <cstdlib>
+#include "adas_guard.hpp"
+#include "adas_mlp.hpp"
 #include "motion_ctrl.hpp"
 #include "sensing.hpp"
+#include "sweep_guard.hpp"
 
 namespace maze {
 
@@ -35,6 +40,7 @@ struct Map {
     uint8_t edge[kRows][kCols][4]{};
     bool visited[kRows][kCols]{};
     uint16_t seen[kRows][kCols][3]{};       // tile sightings: none / blue / green
+    uint8_t ban[kRows][kCols][4]{};         // recovery: times leaving (r,c) in direction d got the robot stuck
 
     void init() {
         for (int r = 0; r < kRows; ++r)
@@ -42,6 +48,7 @@ struct Map {
                 for (int d = 0; d < 4; ++d) edge[r][c][d] = Unknown;
                 visited[r][c] = false;
                 seen[r][c][0] = seen[r][c][1] = seen[r][c][2] = 0;
+                for (int d = 0; d < 4; ++d) ban[r][c][d] = 0;
             }
         for (int c = 0; c < kCols; ++c) { edge[0][c][S] = Wall; edge[kRows - 1][c][N] = Wall; }
         for (int r = 0; r < kRows; ++r) { edge[r][0][W] = Wall; edge[r][kCols - 1][E] = Wall; }
@@ -128,7 +135,8 @@ inline int plan(const Map &m, int r0, int c0, int h0, bool goal_exit, int &tr, i
             // driving in direction d: forwards if d == h, backwards if opposite, else turn 90 first
             const int rel = (d - h + 4) & 3;
             const int h2 = rel == 2 ? h : d;          // reversing keeps the heading
-            const float step = 1.0f + (rel == 1 || rel == 3 ? 0.5f : 0.0f) + (rel == 2 ? 0.2f : 0.0f);
+            const float step = 1.0f + (rel == 1 || rel == 3 ? 0.5f : 0.0f) + (rel == 2 ? 0.2f : 0.0f)
+                             + 6.0f * static_cast<float>(m.ban[r][c][d]);   // a move that got the robot stuck: avoid it
             const int v = id(r2, c2, h2);
             if (cu + step < cost[v]) { cost[v] = cu + step; prev[v] = static_cast<int16_t>(u); }
         }
@@ -211,7 +219,71 @@ struct Inputs {
 // How far off the cell centre the robot may spin: the half-cell (119 mm to a wall face) minus the spin radius, less
 // 8 mm for the wall-reading noise. Design 4: 119 - 94.9 - 8 = 16 mm (the fixed 25 / 20-30 mm suited Design 3 less
 // badly and let Design 4 brush walls in spins). Never below 10 mm (the ToF can't centre finer than that).
-inline constexpr float kSpinTol = (119.0f - robot::kSpinRadiusMm - 8.0f) < 10.0f ? 10.0f : (119.0f - robot::kSpinRadiusMm - 8.0f);
+// Rear ToF to the axle (the back reading + this = axle to the wall behind). Was a literal 70.1 (Design 2's sensor):
+// on Design 4 the sensor is 85.6 mm behind the axle, so every back distance read 15.5 mm short (8 Dec review).
+// TinyML ADAS assist (tools/tinyml/train_adas_mlp.py -> adas_mlp.hpp). Bounded: the collision risk only LOWERS the leg
+// speed (to 65 % at most), the residual steer (+-4 deg) only acts in open cells with no wall / doorway reference.
+// PB_ADAS_MLP=0 turns it off (simulator: SIM_ADAS_MLP=0 for A/B tests).
+#ifndef PB_ADAS_MLP
+#define PB_ADAS_MLP 1
+#endif
+inline constexpr float kBackAxle = robot::kAxleX - robot::kTof[sensing::B].x;
+// Safety checks behind the robot (reverse braking, room for pulls / dog-legs / backing out) keep the margin they were
+// tuned with: 15.5 mm less room than the true geometry. Using the true offset there too made the maze worse in a
+// 16-run test (11/16 correct vs 13/16, 4 give-ups) - the old value had worked as a built-in safety margin.
+inline constexpr float kBackSafe = kBackAxle - 15.5f;
+// Tunable maze parameters (8 Dec grid search, sim/train/tune_maze.py). The defaults are the firmware's values; the
+// simulator can override them with SIM_MAZE_PARAMS="key=value,key=value" (never on the robot).
+struct Tune {
+    float leg_steer_max = 0.25f;    // rad: leg heading target at most this far from the leg's heading (0.105 tested 8 Dec: worse)
+    float spin_margin   = 8.0f;     // mm: kept clear of the walls when deciding "centred enough to spin"
+    float square_big    = 3.2f;     // rad: square-ups at least this big are stepped when off-centre (3.2 = off; 0.175 tested: no gain)
+    float square_step   = 0.26f;    // rad: the step size of an off-centre square-up
+    float watch_s       = 6.0f;     // s: no progress this long -> recovery ladder
+    float centre_gain   = 0.004f;   // rad/mm: steering toward the corridor centre on a leg
+    float centre_cap    = 30.0f;    // mm: centre error used at most
+    float guard_gain    = 0.0045f;  // rad/mm: ADAS lane-keep repulsion from close posts
+    float mlp           = 1.0f;     // 1 = TinyML assist on
+    float sweep         = 0.0f;     // 1 = predictive swept-outline guard on maze motions (sweep_guard.hpp); OFF: 8 Dec 16-run A/B guard on 11/16 654 touches vs off 15/16 319
+    float sweep_margin  = 5.0f;     // mm: predicted gap kept to every known wall, on top of the pose uncertainty
+};
+inline Tune load_tune() {
+    Tune p;
+#ifdef PB_SIM
+    if (const char *e = std::getenv("SIM_MAZE_PARAMS")) {
+        char key[24]; float v; const char *q = e; int n = 0;
+        while (std::sscanf(q, " %23[^=]=%f%n", key, &v, &n) == 2) {
+            const std::string k(key);
+            if (k == "leg_steer_max") p.leg_steer_max = v; else if (k == "spin_margin") p.spin_margin = v;
+            else if (k == "square_big") p.square_big = v; else if (k == "square_step") p.square_step = v;
+            else if (k == "watch_s") p.watch_s = v; else if (k == "centre_gain") p.centre_gain = v;
+            else if (k == "centre_cap") p.centre_cap = v; else if (k == "guard_gain") p.guard_gain = v;
+            else if (k == "mlp") p.mlp = v; else if (k == "sweep") p.sweep = v;
+            else if (k == "sweep_margin") p.sweep_margin = v;
+            q += n; if (*q == ',') ++q; else break;
+        }
+        std::fprintf(stderr, "[tune] leg_steer_max %.3f spin_margin %.1f square_big %.3f square_step %.3f watch_s %.1f centre_gain %.4f centre_cap %.0f guard_gain %.4f mlp %.0f sweep %.0f sweep_margin %.1f\n",
+                     p.leg_steer_max, p.spin_margin, p.square_big, p.square_step, p.watch_s, p.centre_gain, p.centre_cap, p.guard_gain, p.mlp,
+                     p.sweep, p.sweep_margin);
+    }
+#endif
+    return p;
+}
+inline const Tune &tune() { static const Tune p = load_tune(); return p; }
+inline float spin_tol() { const float v = 119.0f - robot::kSpinRadiusMm - tune().spin_margin; return v < 10.0f ? 10.0f : v; }
+#define kSpinTol (spin_tol())
+inline bool adas_mlp_on() {
+#if PB_ADAS_MLP
+#ifdef PB_SIM
+    static const bool on = !(std::getenv("SIM_ADAS_MLP") && std::getenv("SIM_ADAS_MLP")[0] == '0');
+    return on && tune().mlp > 0.5f;
+#else
+    return true;
+#endif
+#else
+    return false;
+#endif
+}
 
 class Runner {
 public:
@@ -227,6 +299,8 @@ public:
     void start(motion::Controller &C) {
         m.init();
         decided_logged_ = false; aborts_ = 0; leg_cells_ = 1;
+        weak_r_ = weak_c_ = weak_d_ = -1; norev_r_ = norev_c_ = -1; turn_backing_ = false; turn_rest_deg_ = 0.0f;   // per run
+        pw_t_ = 0.0f; pw_r_ = pw_c_ = -1; blk_level_ = 0; last_d_ = -1;
         // gentler turns in the maze: the trained limits (3.3 rad/s) touched a wall in 3 of 400 safe turns in the
         // simulator; 2 rad/s / 15 rad/s^2 keeps the spin circle where plan_spin expects it
         if (C.P.w_max > 2.0f) C.P.w_max = 2.0f;
@@ -242,6 +316,9 @@ public:
     bool enable_side_peek = true;    // Pan-Tilt Mars Rover Mast: peek +-90 deg into unseen open side corridors!
     State state() const { return st; }
     const Map &map() const { return m; }
+    // a saved map from an earlier attempt (app_main kati_mem): call right after start(). Explored cells, walls, tile
+    // sightings and banned moves carry over, so a restarted maze goes on from what it knew (or straight to the exit)
+    void preload(const Map &saved) { m = saved; }
     int row() const { return r; }
     int col() const { return c; }
     float pos_x() const { return x; }
@@ -259,6 +336,7 @@ public:
         t += motion::kDt;
         odometry(C);
         file_tile(in);
+        if (progress_watch(C, in)) return;
         switch (st) {
             case Idle: case Done: case Failed: return;
             case Enter:
@@ -284,20 +362,37 @@ public:
                 // stand still ~0.15 s so the ToF median holds 3 fresh readings, then read the walls
                 if (t - t_state < 0.15f) return;
                 sense(in);
-                // square up to the walls: > 2.5 deg off, at most twice per cell (the wall angle is noisy: it looped 7x)
-                if (in.walls.heading_ok && std::fabs(in.walls.heading_err) > 0.044f && std::fabs(in.walls.heading_err) < 0.14f && aligns_ < 2) {
-                    ++aligns_;
-                    C.turn(-in.walls.heading_err * 57.2958f);
-                    st = Align; t_state = t;
-                    return;
+                // square up to the walls: > 2.5 deg off, at most twice per cell (side walls, or flat front wall in open cells)
+                {
+                    bool h_ok = in.walls.heading_ok && std::fabs(in.walls.heading_err) < 0.14f;
+                    float h_err = in.walls.heading_err;
+                    if (!h_ok && in.tof) h_err = adas::front_wall_heading(*in.tof, h_ok);
+                    bool safe = true;
+                    if (h_ok && std::fabs(h_err) > 0.044f && aligns_ < 2 && sweep_on()) {
+                        // would this small spin swing a corner into a wall? then skip it: the leg steers it out
+                        sweep::Seg S[sweep::kMaxSegs];
+                        const int n = walls_now(S);
+                        const float now = sweep::clearance(S, n, x, y, th);
+                        const sweep::Pred p = sweep::predict_turn(S, n, x, y, th, -h_err);
+                        if (!sweep_ok(p, now)) { sweep_log("wall square-up", p, now, "skipped"); aligns_ = 2; safe = false; }
+                    }
+                    if (safe && h_ok && std::fabs(h_err) > 0.044f && aligns_ < 2) {
+                        ++aligns_;
+                        C.turn(-h_err * 57.2958f);
+                        st = Align; t_state = t;
+                        return;
+                    }
                 }
                 // Before moving: peek +-90 deg into any open left/right side corridor whose tile color is still unseen!
                 if (enable_side_peek && start_side_peek()) return;
                 decide(C, in);
                 return;
             case Peek: {
-                // Hold panned +-90 deg at tilt=38 deg (~220 mm reach = center of adjacent 250 mm cell!) for 0.28 s
-                if (t - t_state < 0.28f) return;
+                // Hold panned +-90 deg at tilt=38 deg (~220 mm reach = center of adjacent 250 mm cell!) until the pan has
+                // been on target for 0.15 s (+90 -> -90 takes ~0.5 s: a fixed 0.28 s left the right peek at -11 deg and
+                // filed nothing - 8 Dec review); at most 1.2 s
+                if (!in.cam_settled) peek_settle_t_ = t;
+                if (t - t_state < 1.2f && (t - t_state < 0.28f || !in.cam_settled || t - peek_settle_t_ < 0.15f)) return;
                 if (advance_side_peek()) return;
                 cam_pan_ = 0.0f;
                 cam_tilt_ = (in.walls.front && in.walls.front_mm < 220.0f) ? 54.0f : 40.0f;
@@ -321,7 +416,23 @@ public:
 #ifdef PB_T1_TRACE
                         std::fprintf(stderr, "[maze] t %.2f turn short by %.0f deg at (%d,%d): back off 30 mm, turn the rest\n", t, e * 57.3f, r, c);
 #endif
-                        C.move(-30.0f); turn_backing_ = true; turn_rest_deg_ = -e * 57.2958f; t_state = t;
+                        float bo = -30.0f;
+                        if (sweep_on()) {   // back off where the outline has room (rear corner vs jaws), checked with the rest turn
+                            sweep::Seg S[sweep::kMaxSegs];
+                            const int n = walls_now(S);
+                            const float now = sweep::clearance(S, n, x, y, th);
+                            float best = -1e9f;
+                            for (float cand : {-30.0f, 30.0f, -15.0f, 15.0f, 0.0f}) {
+                                sweep::Pred q = sweep::predict_move(S, n, x, y, th, cand);
+                                q = sweep::worse(q, sweep::predict_turn(S, n, x + cand * std::cos(th), y + cand * std::sin(th), th, -e));
+                                if (sweep_ok(q, now)) { bo = cand; best = q.min_clear; break; }
+                                if (q.min_clear > best) { best = q.min_clear; bo = cand; }
+                            }
+                            char buf[40]; std::snprintf(buf, sizeof buf, "turn-rest back-off %.0f mm", bo);
+                            sweep::Pred q; q.min_clear = best; sweep_log("turn short", q, now, buf);
+                        }
+                        if (std::fabs(bo) > 1.0f) C.move(bo); else C.turn(0.0f);
+                        turn_backing_ = true; turn_rest_deg_ = -e * 57.2958f; t_state = t;
                         return;
                     }
                     turn_retries_ = 0;
@@ -348,7 +459,7 @@ public:
                 // ONCE per leg: stop() restarts the braking move, so calling it every step near the wall meant the
                 // move never finished and the leg timed out (then got marked blocked)
                 if (!braked_ && !reverse && in.walls.front && in.walls.front_mm < kHalf + 2.0f + brake_mm(C)) { C.stop(); braked_ = true; }
-                if (!braked_ && reverse && in.tof->ok[sensing::B] && in.tof->mm[sensing::B] + 70.1f < 92.0f + brake_mm(C)) { C.stop(); braked_ = true; }
+                if (!braked_ && reverse && in.tof->ok[sensing::B] && in.tof->mm[sensing::B] + kBackSafe < 92.0f + brake_mm(C)) { C.stop(); braked_ = true; }
                 if (C.done()) {
                     // where did it really get to? cells actually driven, from the distance along the heading (a leg
                     // stopped early by a wall it didn't know about used to count as arrived: one cell off from then on)
@@ -383,7 +494,9 @@ public:
                     r += kDr[sd] * n; c += kDc[sd] * n;
                     if (n > 0) { aborts_ = 0; norev_r_ = norev_c_ = -1; }   // progress: the give-up count is per stuck stretch, not per run (it gave up
                                               // a whole maze after 7 aborts spread over 4 minutes)
-                    ++legs; arrive(); return;
+                    ++legs;
+                    if (n > 0) arrive(); else { st = Settle; t_state = t; }   // no new cell: keep the per-cell retry caps
+                    return;                                                  // (resetting them let a jammed robot retry for 90 s)
                 }
                 // stuck (wheels driven, not turning) or far too long: back to the cell it left, call that way blocked
                 // and plan again (PeraBots_UC recover_from_aborted_leg + loop guard; it used to give up: Failed)
@@ -391,7 +504,10 @@ public:
                     const bool was_stall = C.stall.stuck;
                     C.stall.t = 0.0f; C.stall.stuck = false;
                     (void)was_stall;
-                    if (++aborts_ > 6) { st = Failed; C.stop(); return; }
+                    // a stalled leg: avoid that move from here on (planner penalty), and never give up while the planner
+                    // still has a route - stopping ends the attempt anyway (15 s rule). It used to stop after 7 aborts.
+                    if (leg_dir_ >= 0 && m.ban[r][c][leg_dir_] < 3) ++m.ban[r][c][leg_dir_];
+                    if (++aborts_ > 6) aborts_ = 0;
 #ifdef PB_T1_TRACE
                     std::fprintf(stderr, "[maze] t %.2f leg (%d,%d)->(%d,%d) aborted (%s): back to the cell, way marked blocked\n",
                                  t, r, c, tr_, tc_, was_stall ? "stall" : "timeout");
@@ -401,7 +517,7 @@ public:
                     // from lateral drift — back up and re-align WITHOUT corrupting the map with a phantom wall!
                     const int r2 = r + kDr[leg_dir_], c2 = c + kDc[leg_dir_];
                     const float way_mm = reverse
-                        ? (in.tof->ok[sensing::B] ? in.tof->mm[sensing::B] + 70.1f : sensing::kFar)
+                        ? (in.tof->ok[sensing::B] ? in.tof->mm[sensing::B] + kBackSafe : sensing::kFar)
                         : (in.walls.front ? in.walls.front_mm : sensing::kFar);
                     const bool proven_open = (way_mm > 240.0f) || (Map::inside(r2, c2) && m.visited[r2][c2] && m.edge[r][c][leg_dir_] == Open);
                     if (!proven_open) {
@@ -471,6 +587,7 @@ private:
         const float mid = th + 0.5f * dh;
         x += dd * std::cos(mid); y += dd * std::sin(mid);
         th += dh;
+        sigma_ = std::fmin(25.0f, sigma_ + 0.03f * std::fabs(dd) + 2.5f * std::fabs(dh));   // dead reckoning drifts
     }
     float grid_th() const { return kPi2 - h * kPi2; }   // N = +90 deg, E = 0, S = -90, W = 180
 
@@ -491,13 +608,13 @@ private:
         if (peek_mask_ & 1U) {
             peek_mask_ &= ~1U;
             cam_pan_ = 90.0f; cam_tilt_ = 38.0f;
-            st = Peek; t_state = t;
+            st = Peek; t_state = t; peek_settle_t_ = t;
             return true;
         }
         if (peek_mask_ & 2U) {
             peek_mask_ &= ~2U;
             cam_pan_ = -90.0f; cam_tilt_ = 38.0f;
-            st = Peek; t_state = t;
+            st = Peek; t_state = t; peek_settle_t_ = t;
             return true;
         }
         return false;
@@ -522,14 +639,182 @@ private:
         if (m.seen[rr][cc][in.floor_ahead] < 60000) ++m.seen[rr][cc][in.floor_ahead];
     }
 
-    void arrive() { st = Settle; t_state = t; aligns_ = 0; centers_ = 0; doglegs_ = 0; turn_retries_ = 0; grid_fixes_ = 0; }
+    // Driver-like progress watch (rulebook 5.6: 15 s without meaningful progress ends the attempt). Progress = a new
+    // cell, or a real turn (gyro heading changed > 55 deg). Without progress for 6 s: a recovery ladder, each step a few
+    // seconds - 1) back out up to 100 mm the way it came and re-sense; 2) reverse a whole cell into the open cell
+    // behind and ban the move that failed; 3+) ban again and back out. One run sat 90 s jammed at a cell before this.
+    bool progress_watch(motion::Controller &C, const Inputs &in) {
+        if (st == Idle || st == Done || st == Failed || st == Enter || st == Exit) { pw_t_ = t; pw_r_ = r; pw_c_ = c; pw_th_ = th; return false; }
+        if (r != pw_r_ || c != pw_c_ || std::fabs(th - pw_th_) > 0.96f) {
+            if (r != pw_r_ || c != pw_c_) blk_level_ = 0;
+            pw_r_ = r; pw_c_ = c; pw_th_ = th; pw_t_ = t;
+            return false;
+        }
+        if (t - pw_t_ < tune().watch_s) return false;
+        ++blk_level_;
+        pw_t_ = t; pw_th_ = th;
+        if (last_d_ >= 0 && blk_level_ >= 2 && m.ban[r][c][last_d_] < 3) ++m.ban[r][c][last_d_];
+        C.stop();
+        const int back_d = (h + 2) & 3;
+        const float back_room = in.tof && in.tof->ok[sensing::B] ? in.tof->mm[sensing::B] + kBackSafe - 92.0f : 200.0f;
+        const float front_room = in.walls.front ? in.walls.front_mm - 110.0f : 200.0f;
+#ifdef PB_T1_TRACE
+        std::fprintf(stderr, "[maze] t %.2f no progress for 6 s at (%d,%d): recovery level %d (back room %.0f, front room %.0f)\n",
+                     t, r, c, blk_level_, back_room, front_room);
+#endif
+        if (blk_level_ == 2 && m.edge[r][c][back_d] == Open && Map::inside(r + kDr[back_d], c + kDc[back_d]) && back_room > kPitch - 40.0f) {
+            // reverse into the open cell behind (known free) as a normal 1-cell reverse leg
+            const float ux = std::cos(grid_th()), uy = std::sin(grid_th());
+            const float along_now = (x - c * kPitch) * ux + (y - r * kPitch) * uy;
+            reverse = true; leg_cells_ = 1; leg_dir_ = back_d;
+            tr_ = r + kDr[back_d]; tc_ = c + kDc[back_d];
+            C.move(-kPitch - along_now);
+            braked_ = false; leg_x0_ = c * kPitch; leg_y0_ = r * kPitch;
+            st = Leg; t_state = t;
+            return true;
+        }
+        // back out (or forward if the back is blocked), at most 100 mm, then re-sense / square up / re-centre
+        float mv = back_room > 25.0f ? -std::fmin(100.0f, back_room) : (front_room > 25.0f ? std::fmin(100.0f, front_room) : 0.0f);
+        aligns_ = 0; centers_ = 0; doglegs_ = 0; grid_fixes_ = 0; turn_retries_ = 0;
+        if (std::fabs(mv) > 1.0f) C.move(mv);
+        st = Align; t_state = t;
+        return true;
+    }
+    float pw_t_ = 0.0f, pw_th_ = 0.0f;
+    int pw_r_ = -1, pw_c_ = -1, blk_level_ = 0, last_d_ = -1;
+
+    void arrive() { st = Settle; t_state = t; aligns_ = 0; centers_ = 0; doglegs_ = 0; turn_retries_ = 0; grid_fixes_ = 0; squared_backed_ = false; shifts_ = 0; }
+
+    // ---- predictive swept-outline guard (sweep_guard.hpp) --------------------------------------------------------
+    // "If I make this motion from where I am, which part of me comes how close to which wall I know?" The whole outline
+    // (body, rear corners, wheels, jaws) is swept through the motion against the walls of the 3x3 cells around (r, c);
+    // Unknown edges count as walls. Margin = sweep_margin + sigma_ (how sure the pose is: 3 mm right after a sense
+    // with front/back AND side fixes, growing with distance and turning since).
+    bool sweep_on() const { return tune().sweep > 0.5f; }
+    float sweep_margin() const { return tune().sweep_margin + sigma_; }
+    int walls_now(sweep::Seg *s, int skip_dir = -1) const {
+        return sweep::local_walls<Map, kRows, kCols>(m, r, c, skip_dir, kPitch, x, y, sweep::reach() + 60.0f, s);
+    }
+    // a motion is acceptable if it keeps the margin, or (already closer than that) never gets closer than now
+    bool sweep_ok(const sweep::Pred &p, float now) const { return p.min_clear >= std::fmin(sweep_margin(), now - 1.0f); }
+    void sweep_log(const char *kind, const sweep::Pred &p, float now, const char *action) const {
+#ifdef PB_T1_TRACE
+        std::fprintf(stderr, "[sweep] t %.2f at (%d,%d) %s: now %.1f pred %.1f mm (%s, at %.0f) margin %.1f -> %s\n", t, r, c, kind, now,
+                     p.min_clear, sweep::part_name(p.part), p.part >= 0 ? p.at : 0.0f, sweep_margin(), action);
+#else
+        (void)kind; (void)p; (void)now; (void)action;
+#endif
+    }
+    // dog-leg (turn phi, move sgn*d, turn back, undo the along shift) then `then_dth` (a spin after it, 0 = none)
+    sweep::Pred predict_dogleg_full(const sweep::Seg *S, int n, float phi_deg, float sgn, float d, float then_dth) const {
+        const float phi = phi_deg * 0.0174533f;
+        sweep::Pred p = sweep::predict_turn(S, n, x, y, th, phi);
+        p = sweep::worse(p, sweep::predict_move(S, n, x, y, th + phi, sgn * d));
+        float qx = x + sgn * d * std::cos(th + phi), qy = y + sgn * d * std::sin(th + phi);
+        p = sweep::worse(p, sweep::predict_turn(S, n, qx, qy, th + phi, -phi));
+        const float back = -sgn * d * std::cos(phi);
+        p = sweep::worse(p, sweep::predict_move(S, n, qx, qy, th, back));
+        qx += back * std::cos(th); qy += back * std::sin(th);
+        if (then_dth != 0.0f) p = sweep::worse(p, sweep::predict_turn(S, n, qx, qy, th, then_dth));
+        return p;
+    }
+    // Make a spin / square-up of dth (rad) from here safe. Returns: 0 = safe as it is, 1 = a straight along-shift was
+    // started (re-sense, then decide again), 2 = a dog-leg was started, -1 = nothing found (caller decides).
+    // room_f / room_b: free travel ahead / behind (mm) by the ToF.
+    int make_spin_safe(motion::Controller &C, float dth, float room_f, float room_b, bool allow_dogleg, const char *kind) {
+        if (!sweep_on()) return 0;
+        sweep::Seg S[sweep::kMaxSegs];
+        const int n = walls_now(S);
+        const float now = sweep::clearance(S, n, x, y, th);
+        const sweep::Pred p0 = sweep::predict_turn(S, n, x, y, th, dth);
+        if (sweep_ok(p0, now)) return 0;
+        // the least bad plan seen, used when nothing keeps the margin but something is clearly better than the bare spin
+        float lb_clear = p0.min_clear + 3.0f; int lb_kind = 0; float lb_a = 0, lb_phi = 0, lb_d = 0; int lb_sg = 1;
+        // 1) a straight shift along the heading first (smallest that works), then the spin
+        if (shifts_ < 2) {
+            for (int k = 1; k <= 12; ++k)
+                for (int sg = -1; sg <= 1; sg += 2) {
+                    const float a = sg * 5.0f * k;
+                    if ((a > 0.0f && a > room_f) || (a < 0.0f && -a > room_b)) continue;
+                    sweep::Pred p = sweep::predict_move(S, n, x, y, th, a);
+                    p = sweep::worse(p, sweep::predict_turn(S, n, x + a * std::cos(th), y + a * std::sin(th), th, dth));
+                    if (!sweep_ok(p, now)) { if (p.min_clear > lb_clear) { lb_clear = p.min_clear; lb_kind = 1; lb_a = a; } continue; }
+                    ++shifts_;
+                    char buf[48]; std::snprintf(buf, sizeof buf, "shift %.0f mm first (pred %.1f)", a, p.min_clear);
+                    sweep_log(kind, p0, now, buf);
+                    C.move(a); st = Align; t_state = t;
+                    return 1;
+                }
+        }
+        // 2) a dog-leg (forward or reverse, 15-35 deg) that moves the axle across, then the spin
+        if (allow_dogleg && doglegs_ < 2) {
+            const float ux = std::cos(grid_th()), uy = std::sin(grid_th());
+            const float across = -(x - c * kPitch) * uy + (y - r * kPitch) * ux;
+            static constexpr float kPhis[3] = {25.0f, 15.0f, 35.0f};
+            for (float want : {std::fabs(across), std::fabs(across) * 0.6f})
+                for (float phm : kPhis)
+                    for (int sg = 1; sg >= -1; sg -= 2) {
+                        const float d = std::fmin(90.0f, want / std::sin(phm * 0.0174533f));
+                        if (d < 8.0f) continue;
+                        if ((sg > 0 && d > room_f) || (sg < 0 && d > room_b)) continue;
+                        const float phi = (across > 0.0f ? -phm : phm) * static_cast<float>(sg);
+                        const sweep::Pred p = predict_dogleg_full(S, n, phi, static_cast<float>(sg), d, dth);
+                        if (!sweep_ok(p, now)) {
+                            if (p.min_clear > lb_clear) { lb_clear = p.min_clear; lb_kind = 2; lb_phi = phi; lb_d = d; lb_sg = sg; }
+                            continue;
+                        }
+                        ++doglegs_;
+                        center_sign_ = static_cast<float>(sg); center_phi_ = phi; center_d_ = d;
+                        char buf[64]; std::snprintf(buf, sizeof buf, "dog-leg %s %.0f deg %.0f mm first (pred %.1f)", sg > 0 ? "fwd" : "rev", phi, d, p.min_clear);
+                        sweep_log(kind, p0, now, buf);
+                        C.turn(center_phi_); center_phase_ = 0; st = Center; t_state = t;
+                        return 2;
+                    }
+        }
+        if (lb_kind == 1) {
+            ++shifts_;
+            char buf[48]; std::snprintf(buf, sizeof buf, "least bad: shift %.0f mm (pred %.1f)", lb_a, lb_clear);
+            sweep_log(kind, p0, now, buf);
+            C.move(lb_a); st = Align; t_state = t;
+            return 1;
+        }
+        if (lb_kind == 2) {
+            ++doglegs_;
+            center_sign_ = static_cast<float>(lb_sg); center_phi_ = lb_phi; center_d_ = lb_d;
+            char buf[64]; std::snprintf(buf, sizeof buf, "least bad: dog-leg %.0f deg %.0f mm (pred %.1f)", lb_phi, lb_d, lb_clear);
+            sweep_log(kind, p0, now, buf);
+            C.turn(center_phi_); center_phase_ = 0; st = Center; t_state = t;
+            return 2;
+        }
+        sweep_log(kind, p0, now, "no safe plan");
+        return -1;
+    }
+    // start the dog-leg set up in center_*: only if its swept outline (and the spin after it, then_dth != 0) is safe
+    bool start_dogleg(motion::Controller &C, const char *kind, float then_dth) {
+        if (sweep_on()) {
+            sweep::Seg S[sweep::kMaxSegs];
+            const int n = walls_now(S);
+            const float now = sweep::clearance(S, n, x, y, th);
+            sweep::Pred p = predict_dogleg_full(S, n, center_phi_, center_sign_, center_d_, then_dth);
+            if (then_dth != 0.0f && !sweep_ok(p, now))   // the spin after it may still be fixed later: judge the leg alone
+                p = predict_dogleg_full(S, n, center_phi_, center_sign_, center_d_, 0.0f);
+            // the dog-leg IS the way off a wall: any turn near one brings a corner closer for a moment, so it is only
+            // vetoed for a predicted real overlap (16-run A/B 8 Dec: vetoing at the margin skipped 89 re-centrings,
+            // the robot stayed off-centre and touched twice as much on the legs)
+            if (p.min_clear < -2.0f && p.min_clear < now - 1.0f) { sweep_log(kind, p, now, "skipped"); return false; }
+        }
+        C.turn(center_phi_); center_phase_ = 0; st = Center; t_state = t;
+        return true;
+    }
+    float sigma_ = 10.0f;   // mm: pose uncertainty (see sweep_margin)
+    int shifts_ = 0;        // sweep along-shifts in this cell
 
     // read the four sides in maze directions, fix the position from the walls
     void sense(const Inputs &in) {
         m.visited[r][c] = true;
         const auto &w = in.walls;
         const float fwd = in.walls.front ? w.front_mm : sensing::kFar;
-        const float back = in.tof->ok[sensing::B] ? in.tof->mm[sensing::B] + 70.1f : sensing::kFar;
+        const float back = in.tof->ok[sensing::B] ? in.tof->mm[sensing::B] + kBackAxle : sensing::kFar;
         auto edge_of = [](float d) { return d < 175.0f ? Wall : (d > 215.0f ? Open : Unknown); };
         // A side wall is judged by the 70 deg sensor: it hits the wall level with the cell centre. The 90 deg side
         // sensor sits ~53 mm BEHIND the axle: stopped a little short, it saw the previous cell's wall and filed a
@@ -586,13 +871,20 @@ private:
         bool cok = false;
         const float ce = centre_err(w, cok);
         if (cok) across = ce;
+        {   // how sure the pose is now (sweep guard margin): both axes fixed / one / none
+            const int fixes = ((fwd_wall || back_wall) ? 1 : 0) + (cok ? 1 : 0);
+            const float s_new = fixes == 2 ? 3.0f : (fixes == 1 ? 6.0f : 10.0f);
+            sigma_ = s_new;
+        }
         x = cx + along * ux - across * uy;
         y = cy + along * uy + across * ux;
         // the wall angle only when plausible: at a corner / wall end the 70 and 90 deg sensors hit different walls
         // and the 'angle' came out up to 20 deg (the robot then drove diagonally into the wrong cells)
         // (8 Dec: also trusting up to 25 deg when both side walls agree was tried with the faster gyro re-track: 0/8)
-        const bool hok = w.heading_ok && std::fabs(w.heading_err) < 0.14f;
-        th = grid_th() + (hok ? w.heading_err : (th - grid_th()));
+        bool hok = w.heading_ok && std::fabs(w.heading_err) < 0.14f;
+        float herr = w.heading_err;
+        if (!hok && in.tof) herr = adas::front_wall_heading(*in.tof, hok);
+        th = grid_th() + (hok ? herr : (th - grid_th()));
 #ifdef PB_T1_TRACE
         std::fprintf(stderr, "[maze] t %.2f sense (%d,%d) h %d: front %.0f left %.0f right %.0f back %.0f -> edges N%d E%d S%d W%d, fix along %.0f across %.0f"
                      " | raw L %.0f FL70 %.0f R %.0f FR70 %.0f angL %d angR %d\n",
@@ -603,7 +895,6 @@ private:
     }
 
     void decide(motion::Controller &C, const Inputs &in) {
-        (void)in;
         // square up to the grid by the gyro before any leg or turn: a leg holds whatever heading the robot has, and
         // after a bump or a part-done spin that was 20-24 deg off (the wall angle can't fix that: it is only
         // trusted below 8 deg) - the leg then drove diagonally into a wall corner and stalled, again and again
@@ -613,14 +904,64 @@ private:
             while (e < -3.14159265f) e += 6.2831853f;
             if (std::fabs(e) > 0.06f && grid_fixes_ < 3) {
                 ++grid_fixes_;
+                // Am I centred? A big spin off-centre swings the body corners (83.5 mm behind the axle) into the walls:
+                // 42 % of all wall touches in the 8 Dec 16-run test were these square-up spins, mostly at one corner.
+                //  - small (< 10 deg) or centred: spin the whole correction (the corners barely move)
+                //  - off-centre: back out straight first (once per cell, if there is room behind), then turn in steps
+                //    of at most 15 deg (8 deg with no room at all), re-reading the walls after each step
+                const float ux = std::cos(grid_th()), uy = std::sin(grid_th());
+                const float along  =  (x - c * kPitch) * ux + (y - r * kPitch) * uy;
+                const float across = -(x - c * kPitch) * uy + (y - r * kPitch) * ux;
+                const bool centred = std::fabs(across) <= kSpinTol + 4.0f && std::fabs(along) <= kSpinTol + 4.0f;
+                const float back_room = in.tof && in.tof->ok[sensing::B] ? in.tof->mm[sensing::B] + kBackSafe - 92.0f : 200.0f;
+                const float front_room = in.walls.front ? in.walls.front_mm - 110.0f : 200.0f;
+                float turn = e;
+                const char *how = "full";
+                if (std::fabs(e) >= tune().square_big && !centred) {
+                    if (!squared_backed_ && back_room > 30.0f && (in.walls.front && in.walls.front_mm < 200.0f)) {
+                        squared_backed_ = true; --grid_fixes_;
 #ifdef PB_T1_TRACE
-                std::fprintf(stderr, "[maze] t %.2f at (%d,%d) %.0f deg off the grid: turn back square\n", t, r, c, e * 57.3f);
+                        std::fprintf(stderr, "[maze] t %.2f at (%d,%d) %.0f deg off, %.0f/%.0f mm off-centre: back out %.0f mm before squaring\n",
+                                     t, r, c, e * 57.3f, along, across, std::fmin(40.0f, back_room));
 #endif
-                C.turn(-e * 57.2958f);
+                        C.move(-std::fmin(40.0f, back_room)); st = Align; t_state = t;
+                        return;
+                    }
+                    const float step = (back_room > 25.0f || front_room > 25.0f) ? tune().square_step : 0.55f * tune().square_step;
+                    turn = e > step ? step : (e < -step ? -step : e);
+                    how = "stepped";
+                }
+#ifdef PB_T1_TRACE
+                std::fprintf(stderr, "[maze] t %.2f at (%d,%d) %.0f deg off the grid: turn back square (%s %.0f deg, off-centre %.0f/%.0f)\n",
+                             t, r, c, e * 57.3f, how, turn * 57.3f, along, across);
+#endif
+                if (sweep_on()) {
+                    // the swept outline: the whole turn, else the biggest safe part of it, else a shift / dog-leg first
+                    sweep::Seg S[sweep::kMaxSegs];
+                    const int n = walls_now(S);
+                    const float now = sweep::clearance(S, n, x, y, th);
+                    const sweep::Pred p = sweep::predict_turn(S, n, x, y, th, -turn);
+                    if (!sweep_ok(p, now)) {
+                        float part = 0.0f;
+                        for (float f : {0.66f, 0.4f, 0.2f})
+                            if (sweep_ok(sweep::predict_turn(S, n, x, y, th, -turn * f), now)) { part = f; break; }
+                        if (part > 0.0f) {
+                            sweep_log("grid square-up", p, now, part > 0.5f ? "2/3 of it" : (part > 0.3f ? "2/5 of it" : "1/5 of it"));
+                            turn *= part;
+                        } else {
+                            const int k = make_spin_safe(C, -turn, front_room, back_room, false, "grid square-up");
+                            if (k > 0) return;
+                            grid_fixes_ = 3;     // nothing safe: leave it to the leg's steering
+                            goto square_done;
+                        }
+                    }
+                }
+                C.turn(-turn * 57.2958f);
                 st = Align; t_state = t;
                 return;
             }
         }
+    square_done:
         // done exploring: every cell seen, or (PeraBots_UC) the majority can no longer change AND the shortest path
         // is settled (Trial 3 needs its turn counts): unknown walls as closed or as open give the same path
         int r1, l1, r2, l2;
@@ -647,15 +988,15 @@ private:
                     const float ux = std::cos(grid_th()), uy = std::sin(grid_th());
                     const float along  =  (x - c * kPitch) * ux + (y - r * kPitch) * uy;
                     const float across = -(x - c * kPitch) * uy + (y - r * kPitch) * ux;
-                    if (std::fabs(along) > kSpinTol && centers_ < 2) {
+                    if (std::fabs(along) > kSpinTol && centers_ < 2 && shifts_ == 0) {
                         const float step = -along;
                         const bool ok_dir = step > 0.0f ? (!in.walls.front || in.walls.front_mm > 105.0f + step)
-                                                        : (!in.tof->ok[sensing::B] || (in.tof->mm[sensing::B] + 70.1f) > 95.0f - step);
+                                                        : (!in.tof->ok[sensing::B] || (in.tof->mm[sensing::B] + kBackSafe) > 95.0f - step);
                         if (ok_dir) { ++centers_; C.move(step); st = Align; t_state = t; return; }
                     }
                     if (std::fabs(across) > kSpinTol && doglegs_ < 1) {
                         const bool fwd_ok  = !in.walls.front || in.walls.front_mm > 175.0f;
-                        const bool back_ok = !in.tof->ok[sensing::B] || (in.tof->mm[sensing::B] + 70.1f) > 155.0f;
+                        const bool back_ok = !in.tof->ok[sensing::B] || (in.tof->mm[sensing::B] + kBackSafe) > 155.0f;
                         if (fwd_ok || back_ok) {
                             ++doglegs_;
                             center_sign_ = fwd_ok ? 1.0f : -1.0f;
@@ -666,9 +1007,13 @@ private:
                             std::fprintf(stderr, "[maze] t %.2f exit cell: %.0f mm off the centre before the spin: dog-leg %s\n",
                                          t, across, center_sign_ > 0.0f ? "fwd" : "rev");
 #endif
-                            C.turn(center_phi_); center_phase_ = 0; st = Center; t_state = t;
-                            return;
+                            if (start_dogleg(C, "exit dog-leg", h == E ? 1.5708f : -1.5708f)) return;
                         }
+                    }
+                    {
+                        const float rf = in.walls.front ? in.walls.front_mm - 110.0f : 150.0f;
+                        const float rb = in.tof->ok[sensing::B] ? in.tof->mm[sensing::B] + kBackSafe - 92.0f : 150.0f;
+                        if (make_spin_safe(C, h == E ? 1.5708f : -1.5708f, rf, rb, true, "exit spin") > 0) return;
                     }
                     C.turn(h == E ? 90.0f : -90.0f); h = N; st = Turn; t_state = t; return;
                 }
@@ -685,8 +1030,7 @@ private:
 #ifdef PB_T1_TRACE
                         std::fprintf(stderr, "[maze] t %.2f exit: %.0f mm off the gap centre: dog-leg fwd\n", t, across);
 #endif
-                        C.turn(center_phi_); center_phase_ = 0; st = Center; t_state = t;
-                        return;
+                        if (start_dogleg(C, "exit gap dog-leg", 0.0f)) return;
                     }
                 }
                 C.move(h == N ? 200.0f : -200.0f);    // onto the exit tile (backwards if facing south: no 180 spin)
@@ -699,10 +1043,11 @@ private:
 #endif
             st = Failed; return;
         }
+        last_d_ = d;
         int rel = (d - h + 4) & 3;
         // a reversing leg already stalled from this cell (it reversed into the same snag 7 times and gave up the
         // maze): turn round in two 90s and drive forwards instead
-        if (rel == 2 && r == norev_r_ && c == norev_c_) rel = 1;
+        if (rel == 2 && r == norev_r_ && c == norev_c_) { rel = 1; d = (h + 1) & 3; }   // a real 90: h stays true
 #ifdef PB_T1_TRACE
         std::fprintf(stderr, "[maze] t %.2f at (%d,%d) h %d pos (%.0f,%.0f) th %.1f -> dir %d rel %d run %d target (%d,%d)%s\n", t, r, c,
                      static_cast<int>(h), x, y, th * 57.3f, d, rel, run, tr_, tc_, explored ? " [to exit]" : "");
@@ -715,11 +1060,11 @@ private:
                 const float ux = std::cos(grid_th()), uy = std::sin(grid_th());
                 const float along  =  (x - c * kPitch) * ux + (y - r * kPitch) * uy;
                 const float across = -(x - c * kPitch) * uy + (y - r * kPitch) * ux;
-                if (std::fabs(along) > kSpinTol && std::fabs(across) < 35.0f && centers_ < 2) {
+                if (std::fabs(along) > kSpinTol && std::fabs(across) < 35.0f && centers_ < 2 && shifts_ == 0) {
                     const float step = -along;
                     const bool ok_dir = step > 0.0f
                         ? (!in.walls.front || in.walls.front_mm > 105.0f + step)
-                        : (!in.tof->ok[sensing::B] || (in.tof->mm[sensing::B] + 70.1f) > 95.0f - step);
+                        : (!in.tof->ok[sensing::B] || (in.tof->mm[sensing::B] + kBackSafe) > 95.0f - step);
                     if (ok_dir) {
                         ++centers_;
 #ifdef PB_T1_TRACE
@@ -739,8 +1084,9 @@ private:
                 bool cok = false;
                 (void)centre_err(in.walls, cok);
                 const bool fwd_ok  = !in.walls.front || in.walls.front_mm > 175.0f;
-                const bool back_ok = !in.tof->ok[sensing::B] || (in.tof->mm[sensing::B] + 70.1f) > 155.0f;
-                if (((cok && std::fabs(across) > kSpinTol) || std::fabs(across) > kSpinTol + 8.0f) && doglegs_ < 1 && (fwd_ok || back_ok)) {
+                const bool back_ok = !in.tof->ok[sensing::B] || (in.tof->mm[sensing::B] + kBackSafe) > 155.0f;
+                if (((cok && std::fabs(across) > kSpinTol) || std::fabs(across) > kSpinTol + 8.0f) && doglegs_ < 1 && (fwd_ok || back_ok) &&
+                    shifts_ == 0) {
                     ++doglegs_;   // own count: an along-pull first used to block it (spun 39 mm off, into a wall)
                     center_sign_ = fwd_ok ? 1.0f : -1.0f;
                     // Moving forward: turn toward centre; reversing: turn the other way so reversing pulls the axle
@@ -753,11 +1099,15 @@ private:
                     std::fprintf(stderr, "[maze] t %.2f at (%d,%d) %.0f mm off the centre before a spin: dog-leg %s\n",
                                  t, r, c, across, center_sign_ > 0.0f ? "fwd" : "rev");
 #endif
-                    C.turn(center_phi_); center_phase_ = 0; st = Center; t_state = t;
-                    return;
+                    if (start_dogleg(C, "spin dog-leg", rel == 1 ? -1.5708f : 1.5708f)) return;
                 }
             }
             if (turned) { turned = false; }
+            {   // the spin itself: would the outline (rear corners, jaws) sweep into a known wall? shift / dog-leg first
+                const float rf = in.walls.front ? in.walls.front_mm - 110.0f : 150.0f;
+                const float rb = in.tof->ok[sensing::B] ? in.tof->mm[sensing::B] + kBackSafe - 92.0f : 150.0f;
+                if (make_spin_safe(C, rel == 1 ? -1.5708f : 1.5708f, rf, rb, true, "90 spin") > 0) return;
+            }
             C.turn(rel == 1 ? -90.0f : 90.0f);
             h = static_cast<Dir>(d);
             st = Turn; t_state = t;
@@ -771,7 +1121,7 @@ private:
         if (!reverse && in.walls.front && in.walls.front_mm < 180.0f && centers_ < 2) {
             const float ux = std::cos(grid_th()), uy = std::sin(grid_th());
             const float across = -(x - c * kPitch) * uy + (y - r * kPitch) * ux;
-            const bool back_ok = !in.tof->ok[sensing::B] || (in.tof->mm[sensing::B] + 70.1f) > 140.0f;
+            const bool back_ok = !in.tof->ok[sensing::B] || (in.tof->mm[sensing::B] + kBackSafe) > 140.0f;
             if (std::fabs(across) > 30.0f && back_ok) {
                 ++centers_;
                 center_sign_ = -1.0f;   // reverse away from the doorpost while shifting laterally to centre!
@@ -782,8 +1132,7 @@ private:
                 std::fprintf(stderr, "[maze] t %.2f at (%d,%d) %.0f mm off-center facing doorpost (front %.0f): dog-leg rev\n",
                              t, r, c, across, in.walls.front_mm);
 #endif
-                C.turn(center_phi_); center_phase_ = 0; st = Center; t_state = t;
-                return;
+                if (start_dogleg(C, "doorpost dog-leg", 0.0f)) return;
             }
         }
         // the leg: from where the axle is to the next cell centre along the heading
@@ -796,7 +1145,17 @@ private:
         const float ux = std::cos(grid_th()), uy = std::sin(grid_th());
         const float along_now = (x - c * kPitch) * ux + (y - r * kPitch) * uy;
         const float dist = (reverse ? -kPitch : kPitch) * static_cast<float>(run) - along_now;
-        C.move(dist);
+        if (adas_mlp_on() && in.tof) {
+            const auto o = adas_ml::infer(*in.tof, 0.0f, 0.0f, 0.0f, 150.0f);   // standing still at the cell
+            ml_risk_ = o.collision_risk;
+            const float f = o.collision_risk > 0.5f ? 1.0f - 0.7f * (o.collision_risk - 0.5f) : 1.0f;   // 1 .. 0.65
+            const float keep = C.P.v_max;
+            C.P.v_max = keep * f;
+            C.move(dist);                       // the speed profile reads v_max now
+            C.P.v_max = keep;
+        } else {
+            C.move(dist);
+        }
         braked_ = false; leg_x0_ = c * kPitch; leg_y0_ = r * kPitch;   // the leg counts from the cell centre
         st = Leg; t_state = t;
     }
@@ -810,14 +1169,27 @@ private:
         if (forwards && w.heading_ok && std::fabs(w.heading_err) < 0.14f) target = C.heading_rad() - w.heading_err;
         bool ok = false;
         float e = centre_err(w, ok);
-        if (ok) {
-            e = e > 30.0f ? 30.0f : (e < -30.0f ? -30.0f : e);
-            target += (forwards ? -0.004f : 0.002f) * e;
+        // ADAS doorway funnel: in open cells (no side walls), align to upcoming doorway posts via FL45/FR45!
+        if (!ok && forwards && in.tof) e = adas::doorway_funnel(*in.tof, kHalf, ok);
+        // TinyML residual steer (+-4 deg): only with no wall / doorway reference (it must not fight the centring)
+        if (!ok && forwards && in.tof && adas_mlp_on()) {
+            const float v = 0.5f * (C.v_est[0] + C.v_est[1]);
+            target += adas_ml::infer(*in.tof, 0.0f, v, 0.0f, 150.0f).steer_rad;
         }
+        if (ok) {
+            const float cap = tune().centre_cap;
+            e = e > cap ? cap : (e < -cap ? -cap : e);
+            target += (forwards ? -tune().centre_gain : 0.5f * tune().centre_gain) * e;
+        }
+        // ADAS swept-corridor lateral repulsion: bias smoothly away from encroaching FL45/FR45/FL70/FR70 posts
+        if (forwards && in.tof) target += adas::corridor_guard(*in.tof).steer_bias_rad * (tune().guard_gain / 0.0045f);
         const float dlt = target - C.move_heading();
         // at most ~5 deg from the leg's start heading (squared to the grid by the gyro before every leg): the wall angle
         // at a new cell's wall END is bogus, and steering on it in a closed loop turned the robot 15-22 deg into walls
-        C.steer(dlt > 0.25f ? 0.25f : (dlt < -0.25f ? -0.25f : dlt));
+        // +-6 deg from the leg's heading (was +-14): a bad wall-end angle swung one leg ~20 deg into the corner of cell
+        // (1,5) and wedged the robot there in several runs (8 Dec)
+        const float kLegSteerMax = tune().leg_steer_max;
+        C.steer(dlt > kLegSteerMax ? kLegSteerMax : (dlt < -kLegSteerMax ? -kLegSteerMax : dlt));
     }
 
     Map m;
@@ -826,6 +1198,9 @@ private:
     Dir h = N;
     bool reverse = false, turned = false, decided_logged_ = false, braked_ = false;
     int leg_cells_ = 1, leg_dir_ = 0, aborts_ = 0, aligns_ = 0;
+    bool squared_backed_ = false;   // backed out once in this cell before a big square-up
+    float ml_risk_ = 0.0f;         // TinyML collision risk at the last leg start
+    float peek_settle_t_ = 0.0f;   // last time the pan was NOT on target during a peek
     float leg_x0_ = 0.0f, leg_y0_ = 0.0f, turn_rest_deg_ = 0.0f, center_phi_ = 0.0f, center_d_ = 0.0f, center_sign_ = 1.0f;
     int norev_r_ = -1, norev_c_ = -1;   // cell where a reversing leg stalled
     int turn_retries_ = 0, centers_ = 0, doglegs_ = 0, center_phase_ = 0, weak_r_ = -1, weak_c_ = -1, weak_d_ = -1, grid_fixes_ = 0;
