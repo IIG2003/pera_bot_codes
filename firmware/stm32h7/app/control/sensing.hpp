@@ -83,6 +83,7 @@ struct Walls {
     bool both = false;
     float heading_err = 0;    // rad vs the walls (+ = turned left), when angle_ok on a side
     bool heading_ok = false;
+    bool angles_agree = false;  // both side walls give the same angle (within 3 deg): a trustworthy large correction
 };
 
 // wall_mm: a side reading (from the axle) below this counts as a wall. In the maze a centred robot sees its side
@@ -114,7 +115,10 @@ inline Walls walls(const TofFilter &t, float wall_mm = 180.0f) {
     if (t.ok[F]) { w.front_mm = t.mm[F] + (kTof[F].x - kAxleX); w.front = true; }
     w.both = w.left.wall && w.right.wall;
     if (w.both) w.centre_err = 0.5f * (w.right.dist - w.left.dist);
-    if (w.left.angle_ok && w.right.angle_ok) { w.heading_err = 0.5f * (w.left.angle + w.right.angle); w.heading_ok = true; }
+    if (w.left.angle_ok && w.right.angle_ok) {
+        w.heading_err = 0.5f * (w.left.angle + w.right.angle); w.heading_ok = true;
+        w.angles_agree = std::fabs(w.left.angle - w.right.angle) < 0.05f;
+    }
     else if (w.left.angle_ok) { w.heading_err = w.left.angle; w.heading_ok = true; }
     else if (w.right.angle_ok) { w.heading_err = w.right.angle; w.heading_ok = true; }
     return w;

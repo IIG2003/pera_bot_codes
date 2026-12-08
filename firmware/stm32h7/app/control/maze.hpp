@@ -381,6 +381,8 @@ public:
 #endif
                     }
                     r += kDr[sd] * n; c += kDc[sd] * n;
+                    if (n > 0) { aborts_ = 0; norev_r_ = norev_c_ = -1; }   // progress: the give-up count is per stuck stretch, not per run (it gave up
+                                              // a whole maze after 7 aborts spread over 4 minutes)
                     ++legs; arrive(); return;
                 }
                 // stuck (wheels driven, not turning) or far too long: back to the cell it left, call that way blocked
@@ -406,6 +408,7 @@ public:
                         m.edge[r][c][leg_dir_] = Wall;
                         if (Map::inside(r2, c2)) m.edge[r2][c2][(leg_dir_ + 2) & 3] = Wall;
                     }
+                    if (reverse) { norev_r_ = r; norev_c_ = c; }   // a reversing leg stalled: from here turn and drive forwards
                     const float ux = std::cos(grid_th()), uy = std::sin(grid_th());
                     C.move(-((x - c * kPitch) * ux + (y - r * kPitch) * uy));   // back to where the leg started
                     st = Align; t_state = t;                                       // (Align: wait, then Settle)
@@ -587,6 +590,7 @@ private:
         y = cy + along * uy + across * ux;
         // the wall angle only when plausible: at a corner / wall end the 70 and 90 deg sensors hit different walls
         // and the 'angle' came out up to 20 deg (the robot then drove diagonally into the wrong cells)
+        // (8 Dec: also trusting up to 25 deg when both side walls agree was tried with the faster gyro re-track: 0/8)
         const bool hok = w.heading_ok && std::fabs(w.heading_err) < 0.14f;
         th = grid_th() + (hok ? w.heading_err : (th - grid_th()));
 #ifdef PB_T1_TRACE
@@ -637,7 +641,54 @@ private:
         if (d < 0 && !explored) d = plan(m, r, c, h, true, tr_, tc_, &run, /*allow_unknown=*/true);   // exit through Unknown doorway!
         if (d < 0) {
             if (r == kExitR && c == kExitC) {          // leave north (turn first if needed)
-                if (h == E || h == W) { C.turn(h == E ? 90.0f : -90.0f); h = N; st = Turn; t_state = t; return; }
+                if (h == E || h == W) {
+                    // the exit cell is a corner: centre before this spin like any other (it was skipped here, and a
+                    // robot 33 mm off spun into the corner, jammed and retried for 40 s)
+                    const float ux = std::cos(grid_th()), uy = std::sin(grid_th());
+                    const float along  =  (x - c * kPitch) * ux + (y - r * kPitch) * uy;
+                    const float across = -(x - c * kPitch) * uy + (y - r * kPitch) * ux;
+                    if (std::fabs(along) > kSpinTol && centers_ < 2) {
+                        const float step = -along;
+                        const bool ok_dir = step > 0.0f ? (!in.walls.front || in.walls.front_mm > 105.0f + step)
+                                                        : (!in.tof->ok[sensing::B] || (in.tof->mm[sensing::B] + 70.1f) > 95.0f - step);
+                        if (ok_dir) { ++centers_; C.move(step); st = Align; t_state = t; return; }
+                    }
+                    if (std::fabs(across) > kSpinTol && doglegs_ < 1) {
+                        const bool fwd_ok  = !in.walls.front || in.walls.front_mm > 175.0f;
+                        const bool back_ok = !in.tof->ok[sensing::B] || (in.tof->mm[sensing::B] + 70.1f) > 155.0f;
+                        if (fwd_ok || back_ok) {
+                            ++doglegs_;
+                            center_sign_ = fwd_ok ? 1.0f : -1.0f;
+                            center_phi_ = (across > 0.0f ? -25.0f : 25.0f) * center_sign_;
+                            center_d_ = std::fabs(across) / std::sin(25.0f * 0.0174533f);
+                            if (center_d_ > 80.0f) center_d_ = 80.0f;
+#ifdef PB_T1_TRACE
+                            std::fprintf(stderr, "[maze] t %.2f exit cell: %.0f mm off the centre before the spin: dog-leg %s\n",
+                                         t, across, center_sign_ > 0.0f ? "fwd" : "rev");
+#endif
+                            C.turn(center_phi_); center_phase_ = 0; st = Center; t_state = t;
+                            return;
+                        }
+                    }
+                    C.turn(h == E ? 90.0f : -90.0f); h = N; st = Turn; t_state = t; return;
+                }
+                // centre on the 238 mm exit gap first (a robot 30-70 mm east caught the exit post with its right jaw,
+                // stalled, and Trial 3 started from the wrong place): one forward dog-leg, the gap ahead is open
+                if (h == N && doglegs_ < 1) {
+                    const float across = -(x - c * kPitch);        // facing north: + = left (west) of the centre line
+                    if (std::fabs(across) > 15.0f) {
+                        ++doglegs_;
+                        center_sign_ = 1.0f;
+                        center_phi_ = across > 0.0f ? -25.0f : 25.0f;
+                        center_d_ = std::fabs(across) / std::sin(25.0f * 0.0174533f);
+                        if (center_d_ > 120.0f) center_d_ = 120.0f;
+#ifdef PB_T1_TRACE
+                        std::fprintf(stderr, "[maze] t %.2f exit: %.0f mm off the gap centre: dog-leg fwd\n", t, across);
+#endif
+                        C.turn(center_phi_); center_phase_ = 0; st = Center; t_state = t;
+                        return;
+                    }
+                }
                 C.move(h == N ? 200.0f : -200.0f);    // onto the exit tile (backwards if facing south: no 180 spin)
                 st = Exit; t_state = t;
                 return;
@@ -648,7 +699,10 @@ private:
 #endif
             st = Failed; return;
         }
-        const int rel = (d - h + 4) & 3;
+        int rel = (d - h + 4) & 3;
+        // a reversing leg already stalled from this cell (it reversed into the same snag 7 times and gave up the
+        // maze): turn round in two 90s and drive forwards instead
+        if (rel == 2 && r == norev_r_ && c == norev_c_) rel = 1;
 #ifdef PB_T1_TRACE
         std::fprintf(stderr, "[maze] t %.2f at (%d,%d) h %d pos (%.0f,%.0f) th %.1f -> dir %d rel %d run %d target (%d,%d)%s\n", t, r, c,
                      static_cast<int>(h), x, y, th * 57.3f, d, rel, run, tr_, tc_, explored ? " [to exit]" : "");
@@ -773,6 +827,7 @@ private:
     bool reverse = false, turned = false, decided_logged_ = false, braked_ = false;
     int leg_cells_ = 1, leg_dir_ = 0, aborts_ = 0, aligns_ = 0;
     float leg_x0_ = 0.0f, leg_y0_ = 0.0f, turn_rest_deg_ = 0.0f, center_phi_ = 0.0f, center_d_ = 0.0f, center_sign_ = 1.0f;
+    int norev_r_ = -1, norev_c_ = -1;   // cell where a reversing leg stalled
     int turn_retries_ = 0, centers_ = 0, doglegs_ = 0, center_phase_ = 0, weak_r_ = -1, weak_c_ = -1, weak_d_ = -1, grid_fixes_ = 0;
     bool turn_backing_ = false;
     uint8_t peek_mask_ = 0;
