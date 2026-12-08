@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KATI 3D scan map</title>
+<meta name="claude:search" content="An interactive 3D point-cloud map of a small maze robot's simulated runs, like a lidar scan: distance-sensor hits and camera views shown as separate layers that can be combined. Pick a run, toggle layers and individual sensors, orbit the scene and replay how the map filled in over time.">
+<style>
+/* VOICE: clinical, an engineer's scan viewer at night.
+   IDEA: a lidar survey printout - points on black, one colour per instrument.
+   PICTURE: the 3D cloud itself fills the first screen.
+   COLOUR and TYPE: near-black ground, cyan-to-amber per sensor, camera in true surface colours; Inter Tight + Inter.
+   LAYOUT: viewer full width, controls in one strip under it, stats beside. */
+@import url('https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;600&family=Inter:wght@400;500;600&display=swap');
+:root{color-scheme:dark;--bg:#0b0d10;--panel:#14171c;--line:#262b33;--ink:#e8ecf1;--dim:#8a94a3;--acc:#5ee6c8}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+header{padding:20px max(4vw,16px) 10px;display:flex;flex-wrap:wrap;gap:10px 28px;align-items:end;justify-content:space-between}
+h1{font:300 clamp(26px,3.4vw,40px)/1.05 'Inter Tight',Inter,sans-serif;margin:0;text-wrap:balance}
+h1 b{font-weight:600}
+.sub{color:var(--dim);margin:6px 0 0;max-width:68ch}
+.runs{display:flex;flex-wrap:wrap;gap:6px}
+.runs button,.chip{font:500 14px Inter,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 14px;min-height:44px;cursor:pointer}
+.runs button[aria-pressed=true]{border-color:var(--acc);background:#11302a}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.fig{position:relative;height:min(68vh,720px);min-height:360px;margin:0 max(4vw,16px);border:1px solid var(--line);border-radius:12px;overflow:hidden;background:radial-gradient(ellipse at 50% 40%,#151a21,#07080a)}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.load{position:absolute;inset:0;display:grid;place-items:center;color:var(--dim)}
+.hud{position:absolute;left:12px;top:10px;font-size:13px;color:var(--dim);pointer-events:none;text-shadow:0 1px 2px #000}
+.hud b{color:var(--ink);font-weight:600}
+.time{display:flex;gap:12px;align-items:center;padding:12px max(4vw,16px)}
+.time input{flex:1;accent-color:var(--acc);height:44px}
+.time output{font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--dim);min-width:9ch;text-align:right}
+.grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:16px;padding:4px max(4vw,16px) 40px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.box h2{font:600 15px Inter,sans-serif;margin:0 0 10px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:8px 12px}
+.chip i{width:12px;height:12px;border-radius:3px;display:inline-block}
+.chip[aria-pressed=false]{opacity:.42}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.presets button{font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td{padding:6px 0;border-bottom:1px solid var(--line);vertical-align:top}
+td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.note{color:var(--dim);font-size:13px;margin:10px 0 0}
+@media(max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}.fig{height:58vh}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1><b>KATI</b> 3D scan map</h1>
+    <p class="sub">What the robot's 8 distance sensors and its camera saw in the last maze run of each version, replayed from the simulator and built up like a lidar map. Drag to orbit, scroll or pinch to zoom.</p>
+  </div>
+  <div class="runs" id="runs" role="group" aria-label="Run"></div>
+</header>
+<div class="fig" id="fig"><div class="load" id="load">Loading the scan data…</div><div class="hud" id="hud"></div></div>
+<div class="time">
+  <button class="chip" id="play" aria-label="Play">▶ Play</button>
+  <input type="range" id="t" min="0" max="1000" value="1000" aria-label="Time into the run">
+  <output id="tout">—</output>
+</div>
+<div class="grid">
+  <div class="box">
+    <h2>Layers</h2>
+    <div class="row presets" id="presets">
+      <button class="chip" data-p="tof">Distance sensors only</button>
+      <button class="chip" data-p="cam">Camera only</button>
+      <button class="chip" data-p="both">Combined</button>
+    </div>
+    <div class="chips" id="layers"></div>
+    <h2 style="margin-top:16px">Distance sensors (VL53L0X)</h2>
+    <div class="chips" id="sensors"></div>
+    <p class="note">The distance sensors scan a flat slice 45 mm above the floor. The camera points are what the lens looked at, in the colour of the surface: black floor, white lines, blue and green tiles, walls. "Robot's map" is the wall map the firmware built: orange = wall it believed, grey = still unknown.</p>
+  </div>
+  <div class="box">
+    <h2 id="rname">Run</h2>
+    <table id="stats"></table>
+    <p class="note">The sensors are re-cast from the recorded robot pose the same way the simulator casts them: a 9-ray, 25° cone per distance sensor, nearest hit, floor and far matte-black hits dropped, merged on a 5 mm grid.</p>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const SENS = [['Front', '#ff5a5a'], ['Front-left 45°', '#ffa94d'], ['Front-right 45°', '#ffd43b'], ['Left 70°', '#69db7c'],
+              ['Right 70°', '#38d9a9'], ['Left 90°', '#4dabf7'], ['Right 90°', '#9775fa'], ['Back', '#f783ac']];
+const LAYERS = [['tof', 'Distance sensors', '#5ee6c8'], ['cam', 'Camera', '#f1f3f5'], ['path', 'Robot path', '#ffe066'],
+                ['belief', "Robot's map", '#ff922b'], ['truth', 'True walls', '#868e96']];
+const on = {tof: true, cam: true, path: true, belief: false, truth: true};
+const sOn = SENS.map(() => true);
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+
+const fig = $('fig');
+const renderer = new THREE.WebGLRenderer({antialias: true});
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+fig.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const cam = new THREE.PerspectiveCamera(45, 1, 0.01, 50);
+cam.up.set(0, 0, 1);
+const ctl = new THREE.OrbitControls(cam, renderer.domElement);
+ctl.enableDamping = true;
+scene.add(new THREE.AmbientLight(0xffffff, 0.9));
+
+let index = null, cur = -1, data = null, tmax = 1, tnow = 1e9, playing = false;
+const groups = {};
+const cache = {};
+
+function resize() {
+  const w = fig.clientWidth, h = fig.clientHeight;
+  renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
+}
+const ro = new ResizeObserver(resize); ro.observe(fig);
+
+function clearGroups() { for (const k in groups) { scene.remove(groups[k]); delete groups[k]; } }
+
+function points(arr, colorOf, size) {   // arr: flat [x,y,z,v,t]*n sorted by t
+  const n = arr.length / 5, pos = new Float32Array(n * 3), col = new Float32Array(n * 3), t = new Float32Array(n);
+  const c = new THREE.Color();
+  for (let i = 0; i < n; i++) {
+    pos[3 * i] = arr[5 * i] / 1000; pos[3 * i + 1] = arr[5 * i + 1] / 1000; pos[3 * i + 2] = arr[5 * i + 2] / 1000;
+    colorOf(arr[5 * i + 3], c); col[3 * i] = c.r; col[3 * i + 1] = c.g; col[3 * i + 2] = c.b; t[i] = arr[5 * i + 4] / 10;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const p = new THREE.Points(g, new THREE.PointsMaterial({size, vertexColors: true, sizeAttenuation: true}));
+  p.userData.t = t;
+  return p;
+}
+function box(x, y, z, sx, sy, sz, color, opacity, wire) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz),
+    new THREE.MeshBasicMaterial({color, transparent: opacity < 1, opacity, wireframe: !!wire, depthWrite: opacity >= 1}));
+  m.position.set(x, y, z); return m;
+}
+
+function build() {
+  clearGroups();
+  const d = data;
+  // ToF: one Points per sensor
+  const tg = new THREE.Group(); tg.userData.sub = [];
+  for (let s = 0; s < 8; s++) {
+    const a = [];
+    for (let i = 0; i < d.tof.length; i += 5) if (d.tof[i + 3] === s) a.push(d.tof[i], d.tof[i + 1], d.tof[i + 2], s, d.tof[i + 4]);
+    const p = points(a, (v, c) => c.set(SENS[v][1]), 0.012);
+    tg.add(p); tg.userData.sub.push(p);
+  }
+  groups.tof = tg;
+  // camera: surface colours; the black floor shown dark grey so the coverage is visible
+  groups.cam = points(d.cam, (v, c) => { if (v < 0x202020) c.setRGB(0.16, 0.17, 0.19); else c.setHex(v); }, 0.007);
+  // path + robot marker
+  const pg = new THREE.Group();
+  const tp = d.track.map(r => new THREE.Vector3(r[0] / 1000, r[1] / 1000, 0.004));
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(tp), new THREE.LineBasicMaterial({color: 0xffe066}));
+  line.userData.t = Float32Array.from(d.track.map(r => r[3] / 10));
+  pg.add(line);
+  const bot = new THREE.Group();
+  bot.add(box(-0.032, 0, 0.03, 0.1025, 0.09, 0.05, 0xffe066, 0.55));
+  bot.add(box(0.05, 0.005, 0.03, 0.065, 0.084, 0.03, 0xffffff, 0.45));
+  pg.add(bot); pg.userData = {line, bot};
+  groups.path = pg;
+  // robot's believed wall map
+  const bg = new THREE.Group();
+  for (const [r, c, ...e] of d.belief) {
+    const cx = (d.maze0[0] + c * d.pitch) / 1000, cy = (d.maze0[1] + r * d.pitch) / 1000, h = d.pitch / 2000;
+    const seg = [[0, cx, cy + h, true], [1, cx + h, cy, false], [2, cx, cy - h, true], [3, cx - h, cy, false]];
+    for (const [k, x, y, horiz] of seg) {
+      if (e[k] === 1) continue;
+      const wall = e[k] === 2;
+      bg.add(box(x, y, wall ? 0.05 : 0.01, horiz ? 0.25 : 0.012, horiz ? 0.012 : 0.25, wall ? 0.1 : 0.02, wall ? 0xff922b : 0x868e96, wall ? 0.5 : 0.6));
+    }
+  }
+  groups.belief = bg;
+  // true walls (wireframe)
+  const wg = new THREE.Group();
+  for (const [x, y, z, sx, sy, sz] of index.walls) wg.add(box(x / 1000, y / 1000, z / 1000, 2 * sx / 1000, 2 * sy / 1000, 2 * sz / 1000, 0x5c636e, 0.35, true));
+  groups.truth = wg;
+  for (const k in groups) scene.add(groups[k]);
+  tmax = Math.max(1, d.duration);
+  apply();
+}
+
+function upto(t, T) { let lo = 0, hi = T.length; while (lo < hi) { const m = (lo + hi) >> 1; if (T[m] <= t) lo = m + 1; else hi = m; } return lo; }
+function apply() {
+  if (!data) return;
+  const t = Math.min(tnow, tmax);
+  for (const k in groups) groups[k].visible = !!on[k];
+  groups.tof.userData.sub.forEach((p, s) => { p.visible = sOn[s]; p.geometry.setDrawRange(0, upto(t, p.userData.t)); });
+  groups.cam.geometry.setDrawRange(0, upto(t, groups.cam.userData.t));
+  const {line, bot} = groups.path.userData;
+  const k = Math.max(1, upto(t, line.userData.t));
+  line.geometry.setDrawRange(0, k);
+  const r = data.track[Math.min(k, data.track.length) - 1];
+  bot.position.set(r[0] / 1000, r[1] / 1000, 0); bot.rotation.z = r[2] * Math.PI / 180;
+  $('tout').textContent = `${t.toFixed(1)} s`;
+  let nt = 0; groups.tof.userData.sub.forEach((p, s) => { if (sOn[s]) nt += p.geometry.drawRange.count === Infinity ? 0 : p.geometry.drawRange.count; });
+  $('hud').innerHTML = `<b>${esc(data.name)}</b> · ${t.toFixed(1)} s · ${on.tof ? nt.toLocaleString() + ' sensor points' : 'sensors hidden'} · ${on.cam ? groups.cam.geometry.drawRange.count.toLocaleString() + ' camera points' : 'camera hidden'}`;
+}
+
+function stats() {
+  const r = index.runs[cur];
+  $('rname').textContent = r.name;
+  const rows = [['Simulator run', r.run], ['Maze result', r.result], ['Wall-touch samples', r.touches],
+                ['Distance-sensor points', r.tof_points.toLocaleString()], ['Camera points', r.cam_points.toLocaleString()],
+                ['Run length', `${data.duration.toFixed(0)} s`]];
+  $('stats').innerHTML = rows.map(([a, b]) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join('');
+}
+
+async function load(i) {
+  cur = i;
+  [...$('runs').children].forEach((b, k) => b.setAttribute('aria-pressed', k === i));
+  $('load').style.display = 'grid'; $('load').textContent = 'Loading the scan data…';
+  if (!cache[i]) {
+    const res = await fetch(index.runs[i].file);
+    const reader = res.body.getReader(); const chunks = []; let got = 0;
+    for (;;) { const {done, value} = await reader.read(); if (done) break; chunks.push(value); got += value.length; $('load').textContent = `Loading the scan data… ${(got / 1e6).toFixed(1)} MB`; }
+    cache[i] = JSON.parse(new TextDecoder().decode(await new Blob(chunks).arrayBuffer()));
+  }
+  data = cache[i];
+  $('load').style.display = 'none';
+  build(); stats();
+}
+
+function chips() {
+  $('layers').innerHTML = LAYERS.map(([k, n, c]) => `<button class="chip" data-k="${k}" aria-pressed="${on[k]}"><i style="background:${c}"></i>${n}</button>`).join('');
+  $('sensors').innerHTML = SENS.map(([n, c], s) => `<button class="chip" data-s="${s}" aria-pressed="${sOn[s]}"><i style="background:${c}"></i>${n}</button>`).join('');
+}
+$('layers').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; on[b.dataset.k] = !on[b.dataset.k]; chips(); apply(); });
+$('sensors').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const s = +b.dataset.s; sOn[s] = !sOn[s]; chips(); apply(); });
+$('presets').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  on.tof = b.dataset.p !== 'cam'; on.cam = b.dataset.p !== 'tof'; chips(); apply();
+});
+$('t').addEventListener('input', e => { tnow = e.target.value / 1000 * tmax; playing = false; $('play').textContent = '▶ Play'; apply(); });
+$('play').addEventListener('click', () => {
+  playing = !playing; $('play').textContent = playing ? '❚❚ Pause' : '▶ Play';
+  if (playing && tnow >= tmax) tnow = 0;
+});
+
+let last = performance.now();
+function frame(now) {
+  const dt = (now - last) / 1000; last = now;
+  if (playing && data) {
+    tnow = Math.min(tmax, tnow + dt * tmax / 40);       // the whole run in ~40 s
+    $('t').value = Math.round(tnow / tmax * 1000);
+    if (tnow >= tmax) { playing = false; $('play').textContent = '▶ Play'; }
+    apply();
+  }
+  ctl.update(); renderer.render(scene, cam);
+  requestAnimationFrame(frame);
+}
+
+(async () => {
+  try {
+    index = await (await fetch('runs.json')).json();
+    $('runs').innerHTML = index.runs.map((r, i) => `<button aria-pressed="false" data-i="${i}">${esc(r.name)}</button>`).join('');
+    $('runs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) load(+b.dataset.i); });
+    chips();
+    // look at the maze from the south-west, above
+    cam.position.set(0.6, -0.2, 1.9); ctl.target.set(1.25, 1.85, 0); ctl.update();
+    resize();
+    await load(0);
+    requestAnimationFrame(frame);
+  } catch (err) {
+    $('load').textContent = 'Could not load the scan data: ' + err.message;
+  }
+})();
+}
+</script>
+</body>
+</html>
