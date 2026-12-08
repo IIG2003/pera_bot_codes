@@ -26,9 +26,9 @@ inline constexpr float kMaxRange = 600.0f;                 // beyond this a VL53
 
 struct Grid {
     int8_t v[kH][kW]{};
-    uint32_t updates = 0;
+    uint32_t updates = 0, corner_returns = 0;   // readings filed as cone-edge (corner) returns
 
-    void clear() { for (auto &row : v) for (auto &e : row) e = 0; updates = 0; }
+    void clear() { for (auto &row : v) for (auto &e : row) e = 0; updates = 0; corner_returns = 0; }
     static bool to_cell(float x, float y, int &gx, int &gy) {
         gx = static_cast<int>(std::floor((x - kX0) / kRes)); gy = static_cast<int>(std::floor((y - kY0) / kRes));
         return gx >= 0 && gy >= 0 && gx < kW && gy < kH;
@@ -43,17 +43,42 @@ struct Grid {
         const float sx = x + (s.x - robot::kAxleX) * c - s.y * sn, sy = y + (s.x - robot::kAxleX) * sn + s.y * c;
         const float a = th + s.yaw_deg * 0.0174533f, dx = std::cos(a), dy = std::sin(a);
         const float r = mm < kMaxRange ? mm : kMaxRange;
-        for (float d = 0.0f; d < r - 12.0f; d += kRes * 0.8f) {
-            int gx, gy;
-            if (!to_cell(sx + d * dx, sy + d * dy, gx, gy)) break;
-            int8_t &e = v[gy][gx];
-            if (e > kMin) e = static_cast<int8_t>(e + kFree < kMin ? kMin : e + kFree);
+        // The VL53L0X sees a ~25 deg cone and reports the NEAREST thing in it, but where in the cone is unknown.
+        //  - free space: carved along the centre and +-6 deg (not the cone's +-12 deg edges: that erased real walls)
+        //  - corner rule: if the centre-line point lies in space already known FREE, the return can only have come
+        //    from the cone's edge - a wall end / corner off to the side (the "triangle" of ghosts inside corners on
+        //    the 3D map). The hit goes to the edge (+-12 / +-6 deg) that points at a wall or unseen space.
+        //  - otherwise the reading is "something at this range somewhere across the cone": votes along the arc,
+        //    most in the middle; true walls collect votes from many places, stray arc ends do not.
+        // Offline on 3 runs (true pose, same readings) vs hits on the centre line: squares > 20 mm off a real wall
+        // 17-19 % -> 3-4 %, > 40 mm 6-7 % -> 0.1-0.5 %, real wall covered 64 % -> 73 %.
+        static constexpr float kFreeOff[3] = {0.0f, 0.105f, -0.105f};
+        for (float off : kFreeOff) {
+            const float ca = std::cos(a + off), sa = std::sin(a + off);
+            for (float d = 0.0f; d < r - 12.0f; d += kRes * 0.8f) {
+                int gx, gy;
+                if (!to_cell(sx + d * ca, sy + d * sa, gx, gy)) break;
+                int8_t &e = v[gy][gx];
+                if (e > kMin) e = static_cast<int8_t>(e + kFree < kMin ? kMin : e + kFree);
+            }
         }
         if (hit && mm < kMaxRange) {
-            int gx, gy;
-            if (to_cell(sx + mm * dx, sy + mm * dy, gx, gy)) {
+            auto bump = [&](float off, int w) {
+                int gx, gy;
+                if (!to_cell(sx + mm * std::cos(a + off), sy + mm * std::sin(a + off), gx, gy)) return;
                 int8_t &e = v[gy][gx];
-                e = static_cast<int8_t>(e + kHit > kMax ? kMax : e + kHit);
+                e = static_cast<int8_t>(e + w > kMax ? kMax : e + w);
+            };
+            if (at(sx + mm * dx, sy + mm * dy) <= -20) {
+                static constexpr float kEdge[4] = {0.209f, -0.209f, 0.105f, -0.105f};
+                float best_off = 0.0f; int best = -1000;
+                for (float off : kEdge) {
+                    const int e = at(sx + mm * std::cos(a + off), sy + mm * std::sin(a + off));
+                    if (e > best) { best = e; best_off = off; }
+                }
+                if (best > -20) { bump(best_off, kHit); ++corner_returns; }
+            } else {
+                bump(0.0f, 6); bump(0.105f, 4); bump(-0.105f, 4); bump(0.209f, 3); bump(-0.209f, 3);
             }
         }
         ++updates;

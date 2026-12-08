@@ -106,6 +106,7 @@ struct Map {
 
 // Shortest route (in legs, + 0.5 per turn) over known-open edges from (r, c) facing h to the nearest cell that
 // is unvisited (or to the exit cell when goal_exit). Returns the first direction to drive, or -1 if none.
+inline constexpr float kExitBias = 0.6f;   // legs of route a cell may cost extra per cell it lies further from the exit
 inline int plan(const Map &m, int r0, int c0, int h0, bool goal_exit, int &tr, int &tc, int *run = nullptr, bool allow_unknown = false) {
     constexpr int kN = kRows * kCols * 4;
     float cost[kN];
@@ -120,15 +121,20 @@ inline int plan(const Map &m, int r0, int c0, int h0, bool goal_exit, int &tr, i
         int u = -1;
         float cu = 1e9f;
         for (int i = 0; i < kN; ++i) if (!done[i] && cost[i] < cu) { cu = cost[i]; u = i; }
-        if (u < 0 || cu >= best_cost) break;
+        if (u < 0 || cu >= best_cost + kExitBias * static_cast<float>(kRows + kCols)) break;
         done[u] = true;
         const int h = u & 3, cell = u >> 2, r = cell / kCols, c = cell % kCols;
         const bool goal = goal_exit ? (r == kExitR && c == kExitC) : !m.visited[r][c];
-        if (goal && cu < best_cost) {
-            // explore near the entrance first a little (less backtracking at the end)
-            best = u; best_cost = cu;
+        // exploring: among the unvisited cells, the ones FAR from the exit count as nearer (kExitBias per cell of
+        // distance). Pure nearest-first left side pockets near the start behind and came back for them at the end
+        // (8 Dec run: 127-190 s of a 230 s maze was that walk back). The robot ends exploring near the exit instead.
+        // Offline, nearest-first vs this on the arena maze and 60 random ones: 109.5 -> 107.5 and 71.5 -> 68.3 legs.
+        const float score = goal_exit ? cu : cu - kExitBias * static_cast<float>(std::abs(r - kExitR) + std::abs(c - kExitC));
+        if (goal && score < best_cost) {
+            best = u; best_cost = score;
             continue;
         }
+        if (goal) continue;
         for (int d = 0; d < 4; ++d) {
             if (m.edge[r][c][d] != Open && !(allow_unknown && m.edge[r][c][d] == Unknown)) continue;
             const int r2 = r + kDr[d], c2 = c + kDc[d];
@@ -344,7 +350,7 @@ public:
         odometry(C);
         // the occupancy grid: every fresh ToF frame (~30 Hz), not while spinning fast (the beams would smear)
         if (in.tof && st != Idle && st != Done && st != Failed && t - grid_t_ >= 0.033f &&
-            std::fabs(th - th_before) < 1.2f * motion::kDt) {
+            std::fabs(th - th_before) < 0.5f * motion::kDt) {   // < 0.5 rad/s: a heading error smears walls into fans
             grid_t_ = t;
             grid_.insert_all(*in.tof, x, y, th);
         }
@@ -358,6 +364,17 @@ public:
         }
 #endif
 #ifdef PB_SIM
+        // SIM_MAZE_SLIP=<s>: at <s> s into the maze, in Settle, the robot's idea of its cell jumps one cell east (or west
+        // at the east edge) - the 8 Dec failure (a leg miscounted), made on purpose to test the re-localization
+        {
+            static const float slip_t = std::getenv("SIM_MAZE_SLIP") ? static_cast<float>(std::atof(std::getenv("SIM_MAZE_SLIP"))) : -1.0f;
+            if (slip_t > 0.0f && !slipped_ && t >= slip_t && st == Settle) {
+                slipped_ = true;
+                const int dc = c + 1 < kCols ? 1 : -1;
+                std::fprintf(stderr, "[maze] t %.2f SIM SLIP: believed cell (%d,%d) -> (%d,%d) (the robot does not move)\n", t, r, c, r, c + dc);
+                c += dc; x += dc * kPitch;
+            }
+        }
         if (t - grid_dump_t_ >= 5.0f || ((st == Done || st == Failed) && grid_dump_t_ < t - 0.5f)) { grid_dump_t_ = t; grid_.dump("maze_grid.bin"); }
 #endif
         file_tile(in);
@@ -884,6 +901,7 @@ private:
         if (++conflicts_ < needed) return;
         conflicts_ = 0;
         // 1) the occupancy grid: would the readings fit the walls seen so far better one cell over? (scan matching)
+        grid_now_ = -1.0f;
         if (in.tof && grid_.updates > 300) {
             int u0 = 0;
             const float now = grid_.mismatch(*in.tof, x, y, th, u0);
@@ -898,7 +916,12 @@ private:
                             if (u >= 4 && e < best) { best = e; bdr = dr; bdc = dc; bfx = fx; bfy = fy; }
                         }
                 }
-            if ((bdr || bdc) && best < 0.55f * now && best < 22.0f) {
+#ifdef PB_T1_TRACE
+            std::fprintf(stderr, "[grid] t %.2f at (%d,%d): readings vs grid here %.1f mm (%d sensors), best one cell over (%+d,%+d) %.1f mm, grid updates %lu\n",
+                         t, r, c, now, u0, bdr, bdc, best, static_cast<unsigned long>(grid_.updates));
+#endif
+            grid_now_ = now;
+            if ((bdr || bdc) && best < 0.75f * now && best < 25.0f) {
 #ifdef PB_T1_TRACE
                 std::fprintf(stderr, "[maze] t %.2f map vs sensors at (%d,%d): the grid fits %.0f mm better one cell over -> re-localized to (%d,%d) (mismatch %.0f -> %.0f mm)\n",
                              t, r, c, now - best, r + bdr, c + bdc, now, best);
@@ -920,6 +943,10 @@ private:
                     if (obs[d] == m.edge[rr][cc][d]) ++match; else ++bad;
                 }
                 if (bad || match < 3) continue;
+                if (grid_now_ > 0.0f && in.tof) {   // the grid must not say the readings fit worse there than here
+                    int u = 0;
+                    if (grid_.mismatch(*in.tof, x + (cc - c) * kPitch, y + (rr - r) * kPitch, th, u) > grid_now_) continue;
+                }
                 if (match > best_score) { best_score = match; best_r = rr; best_c = cc; n_best = 1; }
                 else if (match == best_score) ++n_best;
             }
@@ -935,9 +962,23 @@ private:
             return;
         }
         const uint8_t e = wall_ahead ? Wall : Open;
-        m.edge[r][c][h] = e;
         const int r2 = r + kDr[h], c2 = c + kDc[h];
+        const uint8_t old1 = m.edge[r][c][h], old2 = Map::inside(r2, c2) ? m.edge[r2][c2][(h + 2) & 3] : 0;
+        m.edge[r][c][h] = e;
         if (Map::inside(r2, c2)) m.edge[r2][c2][(h + 2) & 3] = e;
+        // a wall that leaves no way on (neither to unexplored cells nor to the exit) is a bad trade: the 16-run test
+        // had one maze end "no route" this way. Then the map stays and the recovery ladder handles the stop.
+        if (e == Wall) {
+            int tr = 0, tc = 0;
+            if (plan(m, r, c, h, false, tr, tc, nullptr, true) < 0 && plan(m, r, c, h, true, tr, tc, nullptr, true) < 0) {
+                m.edge[r][c][h] = old1;
+                if (Map::inside(r2, c2)) m.edge[r2][c2][(h + 2) & 3] = old2;
+#ifdef PB_T1_TRACE
+                std::fprintf(stderr, "[maze] t %.2f map vs sensors at (%d,%d): believing the wall would leave no route -> map kept\n", t, r, c);
+#endif
+                return;
+            }
+        }
 #ifdef PB_T1_TRACE
         std::fprintf(stderr, "[maze] t %.2f map vs sensors at (%d,%d): a %s ahead the map denies, 3 times, no other cell fits (%d candidates) -> believe the sensors\n",
                      t, r, c, wall_ahead ? "wall" : "clear way", n_best);
@@ -950,6 +991,8 @@ public:
     const maze_grid::Grid &grid() const { return grid_; }
 private:
     float grid_t_ = -1.0f, rv_t_ = -1.0f, grid_dump_t_ = -10.0f;
+    bool slipped_ = false;
+    float grid_now_ = -1.0f;   // readings-vs-grid mismatch at the believed pose in the last check (-1 = no grid yet)
     float sigma_ = 10.0f;   // mm: pose uncertainty (see sweep_margin)
     int shifts_ = 0;        // sweep along-shifts in this cell
 
