@@ -106,7 +106,10 @@ struct Map {
 
 // Shortest route (in legs, + 0.5 per turn) over known-open edges from (r, c) facing h to the nearest cell that
 // is unvisited (or to the exit cell when goal_exit). Returns the first direction to drive, or -1 if none.
-inline constexpr float kExitBias = 0.6f;   // legs of route a cell may cost extra per cell it lies further from the exit
+// exit bias: OFF by default - 8 Dec 16-run test with it (+ no reversing into unseen cells): 12/16, 369 touches, 274 s
+// vs 15/16, 319, 255 s without. Offline it saved 2-4 % of driving, but the new order changed how tiles were seen.
+inline float exit_bias();
+#define kExitBias (exit_bias())
 inline int plan(const Map &m, int r0, int c0, int h0, bool goal_exit, int &tr, int &tc, int *run = nullptr, bool allow_unknown = false) {
     constexpr int kN = kRows * kCols * 4;
     float cost[kN];
@@ -257,6 +260,8 @@ struct Tune {
     float sweep         = 0.0f;     // 1 = predictive swept-outline guard on maze motions (sweep_guard.hpp); OFF: 8 Dec 16-run A/B guard on 11/16 654 touches vs off 15/16 319
     float sweep_margin  = 5.0f;     // mm: predicted gap kept to every known wall, on top of the pose uncertainty
     float arm_margin    = 0.0f;     // mm: gap kept between the arm / jaws and what the 3 front ToF see (0 = off)
+    float exit_bias     = 0.0f;     // legs per cell: explore cells far from the exit first (0 = nearest first)
+    float no_rev_unseen = 0.0f;     // 1 = never reverse into a cell not yet seen (turn to face it)
 };
 inline Tune load_tune() {
     Tune p;
@@ -271,6 +276,7 @@ inline Tune load_tune() {
             else if (k == "centre_cap") p.centre_cap = v; else if (k == "guard_gain") p.guard_gain = v;
             else if (k == "mlp") p.mlp = v; else if (k == "sweep") p.sweep = v;
             else if (k == "sweep_margin") p.sweep_margin = v; else if (k == "arm_margin") p.arm_margin = v;
+            else if (k == "exit_bias") p.exit_bias = v; else if (k == "no_rev_unseen") p.no_rev_unseen = v;
             q += n; if (*q == ',') ++q; else break;
         }
         std::fprintf(stderr, "[tune] leg_steer_max %.3f spin_margin %.1f square_big %.3f square_step %.3f watch_s %.1f centre_gain %.4f centre_cap %.0f guard_gain %.4f mlp %.0f sweep %.0f sweep_margin %.1f\n",
@@ -281,6 +287,7 @@ inline Tune load_tune() {
     return p;
 }
 inline const Tune &tune() { static const Tune p = load_tune(); return p; }
+inline float exit_bias() { return tune().exit_bias; }
 inline float spin_tol() { const float v = 119.0f - robot::kSpinRadiusMm - tune().spin_margin; return v < 10.0f ? 10.0f : v; }
 #define kSpinTol (spin_tol())
 inline bool adas_mlp_on() {
@@ -961,27 +968,13 @@ private:
             pw_r_ = r; pw_c_ = c;
             return;
         }
-        const uint8_t e = wall_ahead ? Wall : Open;
-        const int r2 = r + kDr[h], c2 = c + kDc[h];
-        const uint8_t old1 = m.edge[r][c][h], old2 = Map::inside(r2, c2) ? m.edge[r2][c2][(h + 2) & 3] : 0;
-        m.edge[r][c][h] = e;
-        if (Map::inside(r2, c2)) m.edge[r2][c2][(h + 2) & 3] = e;
-        // a wall that leaves no way on (neither to unexplored cells nor to the exit) is a bad trade: the 16-run test
-        // had one maze end "no route" this way. Then the map stays and the recovery ladder handles the stop.
-        if (e == Wall) {
-            int tr = 0, tc = 0;
-            if (plan(m, r, c, h, false, tr, tc, nullptr, true) < 0 && plan(m, r, c, h, true, tr, tc, nullptr, true) < 0) {
-                m.edge[r][c][h] = old1;
-                if (Map::inside(r2, c2)) m.edge[r2][c2][(h + 2) & 3] = old2;
+        // 2) neither: do NOT rewrite the map (8 Dec 16-run test: when the robot was really in another cell, believing
+        //    the sensors filed a false wall and the maze answer came out wrong in 2 runs). Only steer the planner away
+        //    from that move, like the recovery ladder does; the map, and so the answer, stays as observed.
+        if (wall_ahead && m.ban[r][c][h] < 3) ++m.ban[r][c][h];
 #ifdef PB_T1_TRACE
-                std::fprintf(stderr, "[maze] t %.2f map vs sensors at (%d,%d): believing the wall would leave no route -> map kept\n", t, r, c);
-#endif
-                return;
-            }
-        }
-#ifdef PB_T1_TRACE
-        std::fprintf(stderr, "[maze] t %.2f map vs sensors at (%d,%d): a %s ahead the map denies, 3 times, no other cell fits (%d candidates) -> believe the sensors\n",
-                     t, r, c, wall_ahead ? "wall" : "clear way", n_best);
+        std::fprintf(stderr, "[maze] t %.2f map vs sensors at (%d,%d): a %s ahead the map denies, %d times, no other cell fits (%d candidates) -> avoid that move (map kept)\n",
+                     t, r, c, wall_ahead ? "wall" : "clear way", needed, n_best);
 #endif
     }
     int conflicts_ = 0, cf_r_ = -1, cf_c_ = -1;
@@ -1241,6 +1234,10 @@ private:
         // a reversing leg already stalled from this cell (it reversed into the same snag 7 times and gave up the
         // maze): turn round in two 90s and drive forwards instead
         if (rel == 2 && r == norev_r_ && c == norev_c_) { rel = 1; d = (h + 1) & 3; }   // a real 90: h stays true
+        // never back INTO a cell not yet seen: the camera looks forward, so a tile under a reversing robot is never
+        // seen (8 Dec: with the exit-biased order the robot reversed into the blue dead end (0,3) and every run
+        // counted 2 blue instead of 3). Turn to face it instead (two 90s, re-planned in between).
+        if (tune().no_rev_unseen > 0.5f && rel == 2 && Map::inside(r + kDr[d], c + kDc[d]) && !m.visited[r + kDr[d]][c + kDc[d]]) { rel = 1; d = (h + 1) & 3; }
 #ifdef PB_T1_TRACE
         std::fprintf(stderr, "[maze] t %.2f at (%d,%d) h %d pos (%.0f,%.0f) th %.1f -> dir %d rel %d run %d target (%d,%d)%s\n", t, r, c,
                      static_cast<int>(h), x, y, th * 57.3f, d, rel, run, tr_, tc_, explored ? " [to exit]" : "");
