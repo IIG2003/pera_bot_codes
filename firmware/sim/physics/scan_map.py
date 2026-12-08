@@ -63,6 +63,14 @@ def main(out, specs):
         start_m = re.search(r'\[mission\] \S start at (\d+) ms', log)
         t0 = int(start_m.group(1)) / 1000.0 if start_m else 0.0
         tof, cam, track = {}, {}, []
+        # wall touches: [contact] t <sim s> robot <geom> touches <geom>; located below from the pose at that time
+        contacts = [(float(a), b, c) for a, b, c in re.findall(r'\[contact\] t ([\d.]+) robot (\S+) touches (\S+)', log)]
+        ci, hits = 0, []
+        wl, wr = m.body('wheel_left').id, m.body('wheel_right').id
+        robot_geoms = [g for g in range(m.ngeom) if (m.geom(g).name or '').startswith('col_') or
+                       (m.geom_bodyid[g] in (wl, wr) and m.geom_contype[g] != 0)]
+        gname = lambda g: m.geom(g).name or ('col_wheel_l' if m.geom_bodyid[g] == wl else 'col_wheel_r')
+        fromto = np.zeros(6)
         n = 0
         with open(run / 'trace.txt') as f:
             for line in f:
@@ -78,6 +86,36 @@ def main(out, specs):
                 d.qpos[:] = [float(x) for x in v[1:]]
                 mujoco.mj_kinematics(m, d)
                 ts = max(0, int(round((t - t0) * 10)))
+                while ci < len(contacts) and contacts[ci][0] <= t:
+                    _, rg, wg = contacts[ci]; ci += 1
+                    try:
+                        w = m.geom(wg).id
+                    except Exception:
+                        continue
+                    cand = [m.geom(rg).id] if rg != '?' and rg in {gname(g) for g in robot_geoms} else robot_geoms
+                    best, pt, who = 1e9, None, rg
+                    for g in cand:
+                        dist = mujoco.mj_geomDistance(m, d, g, w, 0.05, fromto)
+                        if dist < best:
+                            best, pt, who = dist, 0.5 * (fromto[:3] + fromto[3:]), gname(g)
+                    if pt is not None:
+                        # which part of the robot: the contact point in the robot's own frame (axle at x = +8 mm)
+                        R0 = d.xmat[robot].reshape(3, 3)
+                        lx, ly, _ = (R0.T @ (pt - d.xpos[robot])) * 1000
+                        if who in ('col_jaw_l', 'col_jaw_r', 'col_boom_lo', 'col_boom_hi', 'col_pedestal'):
+                            part = 5 if ly >= 5 else 6
+                        elif who in ('col_wheel_l', 'col_wheel_r'):
+                            part = 7 if who.endswith('l') else 8
+                        elif who in ('col_mast', 'col_arch'):
+                            part = 9
+                        elif lx < -50 and abs(ly) > 20:
+                            part = 0 if ly > 0 else 1
+                        elif lx > 20:
+                            part = 4 if abs(ly) < 30 else (5 if ly > 0 else 6)
+                        else:
+                            part = 2 if ly > 0 else 3
+                        hits.append([round(pt[0] * 1000), round(pt[1] * 1000), round(pt[2] * 1000), ts, who, wg, part,
+                                     round(float(lx)), round(float(ly))])
                 if n % 12 == 0:
                     p = d.xpos[robot]
                     R = d.xmat[robot].reshape(3, 3)
@@ -134,12 +172,28 @@ def main(out, specs):
         tsof = [[k[0] * VOX + 2, k[1] * VOX + 2, k[2] * VOX + 2, s, t] for k, (s, t) in tof.items()]
         csof = [[k[0] * VOX + 2, k[1] * VOX + 2, k[2] * VOX + 2, c, t] for k, (c, t) in cam.items()]
         tsof.sort(key=lambda r: r[4]); csof.sort(key=lambda r: r[4])
-        doc = {'name': name, 'run': path, 'result': res.group(1) if res else 'no maze result (did not finish)',
+        # sections by where the robot is: Trial 1 south of the maze, the maze, Trial 3 north of it
+        def first(cond):
+            for r_ in track:
+                if cond(r_):
+                    return r_[3] / 10
+            return None
+        t_maze = first(lambda r_: r_[1] > MAZE0[1] - 130)
+        t_t3 = first(lambda r_: r_[1] > MAZE0[1] + 3 * PITCH + 330)   # past the exit tile: on the way to the board
+        dur = track[-1][3] / 10 if track else 0
+        sections = []
+        if t_maze is None or t_maze > 5:
+            sections.append(['Trial 1: obstacle field', 0, t_maze if t_maze is not None else dur])
+        if t_maze is not None:
+            sections.append(['Trial 2: maze', t_maze if t_maze > 5 else 0, t_t3 if t_t3 is not None else dur])
+        if t_t3 is not None:
+            sections.append(['Trial 3: board', t_t3, dur])
+        doc = {'name': name, 'sections': sections, 'hits': hits, 'run': path, 'result': res.group(1) if res else 'no maze result (did not finish)',
                'touches': touches, 'duration': track[-1][3] / 10 if track else 0,
                'tof': [int(x) for r in tsof for x in r], 'cam': [int(x) for r in csof for x in r], 'track': track,
                'belief': [[r, c, *e] for (r, c), e in sorted(belief.items())], 'maze0': MAZE0, 'pitch': PITCH}
         (out / f'run_{i}.json').write_text(json.dumps(doc, separators=(',', ':')))
-        index.append({'file': f'run_{i}.json', 'name': name, 'run': path, 'tof_points': len(tsof), 'cam_points': len(csof),
+        index.append({'file': f'run_{i}.json', 'name': name, 'run': path, 'sections': [x[0] for x in sections], 'tof_points': len(tsof), 'cam_points': len(csof),
                       'touches': touches, 'result': doc['result']})
         print(f'{name}: {len(tsof)} ToF points, {len(csof)} camera points, {len(track)} path samples', flush=True)
     (out / 'runs.json').write_text(json.dumps({'runs': index, 'walls': walls}, separators=(',', ':')))
