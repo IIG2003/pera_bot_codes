@@ -247,6 +247,8 @@ inline constexpr float kBackAxle = robot::kAxleX - robot::kTof[sensing::B].x;
 inline constexpr float kBackSafe = kBackAxle - 15.5f;
 // Tunable maze parameters (8 Dec grid search, sim/train/tune_maze.py). The defaults are the firmware's values; the
 // simulator can override them with SIM_MAZE_PARAMS="key=value,key=value" (never on the robot).
+// Defaults = the hand-tuned set. The 8 Dec search winner (leg_steer_max 0.35, centre_gain 0.003, guard_gain 0, mlp 0) lost the
+// 9 Dec Modal A/B, 32 maze runs each: 22/32 correct, 1040 touches vs 27/32, 666 with these.
 struct Tune {
     float leg_steer_max = 0.25f;    // rad: leg heading target at most this far from the leg's heading (0.105 tested 8 Dec: worse)
     float spin_margin   = 8.0f;     // mm: kept clear of the walls when deciding "centred enough to spin"
@@ -255,7 +257,7 @@ struct Tune {
     float watch_s       = 6.0f;     // s: no progress this long -> recovery ladder
     float centre_gain   = 0.004f;   // rad/mm: steering toward the corridor centre on a leg
     float centre_cap    = 30.0f;    // mm: centre error used at most
-    float guard_gain    = 0.0045f;  // rad/mm: ADAS lane-keep repulsion from close posts
+    float guard_gain    = 0.0045f; // rad/mm: ADAS lane-keep repulsion from close posts
     float mlp           = 1.0f;     // 1 = TinyML assist on
     float sweep         = 0.0f;     // 1 = predictive swept-outline guard on maze motions (sweep_guard.hpp); OFF: 8 Dec 16-run A/B guard on 11/16 654 touches vs off 15/16 319
     float sweep_margin  = 5.0f;     // mm: predicted gap kept to every known wall, on top of the pose uncertainty
@@ -264,6 +266,19 @@ struct Tune {
     float no_rev_unseen = 0.0f;     // 1 = never reverse into a cell not yet seen (turn to face it)
     float reloc         = 0.0f;     // 1 = map-vs-sensor check (re-localize / avoid the move). OFF: 8 Dec 16 runs with it
                                     //     (+ camera vote): 11/16, 1215 touches, 335 triggers vs 15/16, 319 without
+    float sq_flip       = 1.0f;     // guard rail 1: a square-up that stalled (< 1/3 done) is not repeated: square to the
+                                    //     neighbouring grid heading the other way instead (9 Dec: 72 % of touches were
+                                    //     the same stalled square-up re-sent 10-30 times against a wall post).
+                                    //     KEPT: 9 Dec Modal 32+32 same seeds: loop touches 170 -> 5, all touches
+                                    //     857 -> 459, correct 25/32 both
+    float kept_ban      = 0.0f;     // guard rail 2: a leg stopped at once by a wall where the map says "proven open",
+                                    //     twice at the same cell + direction -> the planner avoids that move (ban; map
+                                    //     kept). OFF: 9 Dec Modal 32+32: fired 720x but restarts only 1001 -> 870 - the
+                                    //     edges are truly open: the robot is a cell off, the ban only moves the loop
+    float kept_recentre = 0.0f;     // guard rail 2c (OFF until its A/B: pose fix alone 9 Dec 26/32 805 vs 26/32 664; + side-step untested): same trigger; if the map has a wall on one side and that side's 90 + 70
+                                    //     deg sensors agree on 110-240 mm, take the sideways position from them (centring
+                                    //     drops side readings > 70 mm off as 'a post'). 9 Dec offline, 71 such stops in 8
+                                    //     Mac batches: ~20 were the robot 90-124 mm sideways, believing it was centred
 };
 inline Tune load_tune() {
     Tune p;
@@ -279,7 +294,8 @@ inline Tune load_tune() {
             else if (k == "mlp") p.mlp = v; else if (k == "sweep") p.sweep = v;
             else if (k == "sweep_margin") p.sweep_margin = v; else if (k == "arm_margin") p.arm_margin = v;
             else if (k == "exit_bias") p.exit_bias = v; else if (k == "no_rev_unseen") p.no_rev_unseen = v;
-            else if (k == "reloc") p.reloc = v;
+            else if (k == "reloc") p.reloc = v; else if (k == "sq_flip") p.sq_flip = v;
+            else if (k == "kept_ban") p.kept_ban = v; else if (k == "kept_recentre") p.kept_recentre = v;
             q += n; if (*q == ',') ++q; else break;
         }
         std::fprintf(stderr, "[tune] leg_steer_max %.3f spin_margin %.1f square_big %.3f square_step %.3f watch_s %.1f centre_gain %.4f centre_cap %.0f guard_gain %.4f mlp %.0f sweep %.0f sweep_margin %.1f\n",
@@ -299,7 +315,7 @@ inline bool adas_mlp_on() {
     static const bool on = !(std::getenv("SIM_ADAS_MLP") && std::getenv("SIM_ADAS_MLP")[0] == '0');
     return on && tune().mlp > 0.5f;
 #else
-    return true;
+    return tune().mlp > 0.5f;   // the robot follows the same default as the simulator (was always on)
 #endif
 #else
     return false;
@@ -548,6 +564,21 @@ public:
                             m.edge[rw][cw][sd] = Wall;
                             if (Map::inside(r3, c3)) m.edge[r3][c3][(sd + 2) & 3] = Wall;
                         }
+                        // guard rail 2: the map says this way is open (crossed before) but the robot is stopped by
+                        // something right ahead, again: don't restart the same leg - make the planner try another way
+                        if (already_crossed && n == 0 && std::fabs(moved) < 40.0f) {
+                            if (kept_r_ == rw && kept_c_ == cw && kept_d_ == sd) {
+                                if (tune().kept_ban > 0.5f && m.ban[rw][cw][sd] < 3) {
+                                    ++m.ban[rw][cw][sd];
+#ifdef PB_T1_TRACE
+                                    std::fprintf(stderr, "[maze] t %.2f (%d,%d) dir %d: stopped again where the map says open - avoid that move (ban %d)\n",
+                                                 t, rw, cw, sd, m.ban[rw][cw][sd]);
+#endif
+                                }
+                                if (tune().kept_recentre > 0.5f && !reverse && in.tof) kept_recentre(in);
+                            }
+                            kept_r_ = rw; kept_c_ = cw; kept_d_ = sd;
+                        }
 #ifdef PB_T1_TRACE
                         std::fprintf(stderr, "[maze] t %.2f leg stopped after %d of %d cells (moved %.0f mm): %s\n",
                                      t, n, leg_cells_, moved, already_crossed ? "proven open (kept)" : "wall filed");
@@ -557,6 +588,14 @@ public:
                     if (n > 0) { aborts_ = 0; norev_r_ = norev_c_ = -1; }   // progress: the give-up count is per stuck stretch, not per run (it gave up
                                               // a whole maze after 7 aborts spread over 4 minutes)
                     ++legs;
+                    if (sidestep_) {                        // guard rail 2c: side-step back to the corridor centre
+                        sidestep_ = false;
+#ifdef PB_T1_TRACE
+                        std::fprintf(stderr, "[maze] t %.2f at (%d,%d) side-step %.0f mm (turn %.0f, drive, turn back)\n", t, r, c, center_d_, center_phi_);
+#endif
+                        C.turn(center_phi_); center_phase_ = 0; st = Center; t_state = t;
+                        return;
+                    }
                     if (n > 0) arrive(); else { st = Settle; t_state = t; }   // no new cell: keep the per-cell retry caps
                     return;                                                  // (resetting them let a jammed robot retry for 90 s)
                 }
@@ -627,6 +666,51 @@ private:
         }
         return false;
     }
+    // guard rail 2c: stopped twice by something right ahead where the map says open. Most often (offline, 9 Dec) the robot
+    // was 90-124 mm sideways - half into the side opening - while it believed it was centred: the one side wall it saw
+    // read 160-200 mm instead of ~66, and centring drops readings that far off as 'a post'. Here, with the map saying
+    // that side IS a wall and the side + 70 deg sensors agreeing, the reading is believed: the pose moves sideways and
+    // the usual off-centre handling (doorpost dog-leg, re-centring) takes it from there.
+    void kept_recentre(const Inputs &in) {
+        const auto &tf = *in.tof;
+        const float off = std::fabs(robot::kTof[sensing::R].y);       // side sensor to the centre line, ~53 mm
+        float best = 0.0f; bool found = false;
+        for (int side = 0; side < 2; ++side) {                      // 0 right, 1 left
+            const int d = side == 0 ? (h + 1) & 3 : (h + 3) & 3;
+            const int s90 = side == 0 ? sensing::R : sensing::L, s70 = side == 0 ? sensing::FR70 : sensing::FL70;
+            const int o90 = side == 0 ? sensing::L : sensing::R;
+            if (m.edge[r][c][d] != Wall || !tf.ok[s90] || !tf.ok[s70]) continue;
+            const float a = tf.mm[s90], b = tf.mm[s70];
+            if (a < 110.0f || a > 240.0f || std::fabs(a - b) > 40.0f) continue;
+            if (tf.ok[o90] && tf.mm[o90] < 150.0f) continue;             // a wall close on the other side too: not this case
+            const float e = a + off - kHalf;                              // how far from the centre, away from that wall
+            const float across_new = side == 0 ? e : -e;                  // + = left of the heading
+            if (found) return;                                            // both sides qualify: ambiguous, leave it
+            best = across_new; found = true;
+        }
+        if (!found) return;
+        const float ux = std::cos(grid_th()), uy = std::sin(grid_th());
+        const float along  =  (x - c * kPitch) * ux + (y - r * kPitch) * uy;
+        const float across = -(x - c * kPitch) * uy + (y - r * kPitch) * ux;
+#ifdef PB_T1_TRACE
+        std::fprintf(stderr, "[maze] t %.2f (%d,%d) stopped again where the map says open: side wall says %.0f mm off-centre (thought %.0f) - re-centre\n",
+                     t, r, c, best, across);
+#endif
+        x = c * kPitch + along * ux - best * uy;
+        y = r * kPitch + along * uy + best * ux;
+        ++recentres_;
+        // and step back into the corridor: the usual doorpost dog-leg is capped at 2 per cell and ~36 mm sideways
+        // (9 Dec Modal: the pose fix alone fired 76x and the restarts went on) - turn 90 toward the centre, drive the
+        // offset (the jaws end ~35 mm off that wall), turn back
+        if (std::fabs(best) > 40.0f) {
+            center_phi_ = best > 0.0f ? -90.0f : 90.0f;
+            center_sign_ = 1.0f;
+            center_d_ = std::fmin(140.0f, std::fabs(best));
+            sidestep_ = true;
+        }
+    }
+    int recentres_ = 0;
+    bool sidestep_ = false;
     static float centre_err(const sensing::Walls &w, bool &ok) {
         ok = true;
         if (w.both) return w.centre_err;
@@ -745,7 +829,7 @@ private:
     float pw_t_ = 0.0f, pw_th_ = 0.0f;
     int pw_r_ = -1, pw_c_ = -1, blk_level_ = 0, last_d_ = -1;
 
-    void arrive() { st = Settle; t_state = t; aligns_ = 0; centers_ = 0; doglegs_ = 0; turn_retries_ = 0; grid_fixes_ = 0; squared_backed_ = false; shifts_ = 0; }
+    void arrive() { st = Settle; t_state = t; aligns_ = 0; centers_ = 0; doglegs_ = 0; turn_retries_ = 0; grid_fixes_ = 0; squared_backed_ = false; shifts_ = 0; sq_flips_ = 0; sq_cmd_ = 0.0f; }
 
     // ---- predictive swept-outline guard (sweep_guard.hpp) --------------------------------------------------------
     // "If I make this motion from where I am, which part of me comes how close to which wall I know?" The whole outline
@@ -1092,6 +1176,31 @@ private:
             float e = th - grid_th();
             while (e > 3.14159265f) e -= 6.2831853f;
             while (e < -3.14159265f) e += 6.2831853f;
+            // guard rail 1: was the last square-up in this cell stalled (the robot turned < 1/3 of it)? Then the same
+            // turn would only press the same corner into the same wall again: square to the grid heading on the
+            // OTHER side (< 60 deg away), the planner spins to the wanted one from there, square and re-centred.
+            if (tune().sq_flip > 0.5f && sq_cmd_ != 0.0f && sq_r_ == r && sq_c_ == c && std::fabs(e) > 0.52f) {
+                float done = th - sq_th0_;
+                while (done > 3.14159265f) done -= 6.2831853f;
+                while (done < -3.14159265f) done += 6.2831853f;
+                const bool stalled = done * sq_cmd_ < std::fabs(sq_cmd_) * std::fabs(sq_cmd_) / 3.0f;
+                if (stalled && sq_flips_ < 2) {
+                    const int h_new = e < 0.0f ? (h + 1) & 3 : (h + 3) & 3;
+                    const float e_new = e < 0.0f ? e + kPi2 : e - kPi2;
+                    if (std::fabs(e_new) < 1.05f) {
+                        ++sq_flips_;
+#ifdef PB_T1_TRACE
+                        std::fprintf(stderr, "[maze] t %.2f at (%d,%d) square-up stalled (%.0f of %.0f deg): square to h %d the other way (%.0f deg)\n",
+                                     t, r, c, done * 57.3f, sq_cmd_ * 57.3f, h_new, -e_new * 57.3f);
+#endif
+                        h = static_cast<decltype(h)>(h_new);
+                        sq_cmd_ = -e_new; sq_th0_ = th;
+                        C.turn(-e_new * 57.2958f);
+                        st = Align; t_state = t;
+                        return;
+                    }
+                }
+            }
             if (std::fabs(e) > 0.06f && grid_fixes_ < 3) {
                 ++grid_fixes_;
                 // Am I centred? A big spin off-centre swings the body corners (83.5 mm behind the axle) into the walls:
@@ -1147,6 +1256,7 @@ private:
                     }
                 }
                 C.turn(-turn * 57.2958f);
+                sq_cmd_ = -turn; sq_th0_ = th; sq_r_ = r; sq_c_ = c;
                 st = Align; t_state = t;
                 return;
             }
@@ -1410,6 +1520,9 @@ private:
     bool reverse = false, turned = false, decided_logged_ = false, braked_ = false;
     int leg_cells_ = 1, leg_dir_ = 0, aborts_ = 0, aligns_ = 0;
     bool squared_backed_ = false;   // backed out once in this cell before a big square-up
+    float sq_cmd_ = 0.0f, sq_th0_ = 0.0f;   // guard rail 1: the last square-up turn (rad, + = CCW) and the heading before it
+    int sq_r_ = -1, sq_c_ = -1, sq_flips_ = 0;
+    int kept_r_ = -1, kept_c_ = -1, kept_d_ = -1;   // guard rail 2: the last "stopped where the map says open"
     float ml_risk_ = 0.0f;         // TinyML collision risk at the last leg start
     float peek_settle_t_ = 0.0f;   // last time the pan was NOT on target during a peek
     float leg_x0_ = 0.0f, leg_y0_ = 0.0f, turn_rest_deg_ = 0.0f, center_phi_ = 0.0f, center_d_ = 0.0f, center_sign_ = 1.0f;

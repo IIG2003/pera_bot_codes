@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>KATI – battery, BMS and buck wiring</title>
+<style>
+  :root { --bg:#fafaf7; --ink:#1d1d1b; --mute:#6b6b66; --line:#d9d8d2;
+          --pos:#d0312d; --gnd:#1d1d1b; --mid:#e07b00; --v5:#7a3db8; --sig:#2a6fdb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161615; --ink:#ecebe6; --mute:#9b9a94; --line:#3a3936; --gnd:#ecebe6; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  main { max-width:1240px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { font-size:24px; margin:0 0 4px; }
+  .sub { color:var(--mute); margin:0 0 18px; }
+  .legend { display:flex; flex-wrap:wrap; gap:18px; margin:0 0 12px; font-size:13px; }
+  .legend span { display:inline-flex; align-items:center; gap:7px; }
+  .legend i { width:26px; height:4px; border-radius:2px; display:inline-block; }
+  .card { border:1px solid var(--line); border-radius:10px; padding:14px; background:color-mix(in srgb, var(--bg) 92%, var(--ink) 8%); }
+  svg { width:100%; height:auto; display:block; }
+  svg text { fill:var(--ink); font-family:system-ui,-apple-system,sans-serif; }
+  .box { fill:var(--bg); stroke:var(--ink); stroke-width:1.6; }
+  .t { font-size:15px; font-weight:600; }
+  .s { font-size:12px; fill:var(--mute); }
+  .pin { font-size:12px; font-weight:600; }
+  .w { fill:none; stroke-width:3.2; stroke-linejoin:round; stroke-linecap:round; }
+  .pos { stroke:var(--pos); } .gnd { stroke:var(--gnd); } .mid { stroke:var(--mid); } .v5 { stroke:var(--v5); } .sig { stroke:var(--sig); }
+  .dot { stroke:none; }
+  .warn { fill:none; stroke:var(--mid); stroke-width:1.4; stroke-dasharray:5 4; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:18px; margin-top:20px; }
+  @media (max-width:860px) { .grid2 { grid-template-columns:1fr; } }
+  h2 { font-size:17px; margin:0 0 8px; }
+  ol, ul { margin:0; padding-left:20px; } li { margin:4px 0; }
+  table { border-collapse:collapse; width:100%; font-size:14px; }
+  td, th { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); }
+  th { color:var(--mute); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  td:last-child { font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .bad { border-left:3px solid var(--pos); padding-left:28px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>KATI power wiring: 2S 18650 → 2S BMS → switch → XL4015 5 V buck</h1>
+  <p class="sub">Motors take the battery voltage (7.4 V) directly through the TB6612. Everything that needs 5 V comes from the buck. All grounds are joined.</p>
+
+  <div class="legend">
+    <span><i style="background:var(--pos)"></i>Battery + (7.4 V, up to 8.4 V full)</span>
+    <span><i style="background:var(--mid)"></i>Middle tap (between the cells, ~3.7 V)</span>
+    <span><i style="background:var(--v5)"></i>5 V from the buck</span>
+    <span><i style="background:var(--gnd)"></i>Ground / −</span>
+    <span><i style="background:var(--sig)"></i>Motor outputs</span>
+  </div>
+
+  <div class="card">
+  <svg viewBox="0 0 1250 640" role="img" aria-label="Wiring diagram: two 18650 cells in series to a 2S BMS, then fuse and switch to an XL4015 buck converter and the TB6612 motor driver; the buck's 5 V output feeds the STM32, servos and ESP32-CAM; all grounds joined on one rail.">
+
+    <!-- ===== CELLS ===== -->
+    <rect class="box" x="60" y="90" width="90" height="170" rx="10"/>
+    <text class="t" x="105" y="170" text-anchor="middle">Cell 2</text>
+    <text class="s" x="105" y="188" text-anchor="middle">18650</text>
+    <text class="pin" x="105" y="108" text-anchor="middle">+</text>
+    <text class="pin" x="105" y="252" text-anchor="middle">−</text>
+
+    <rect class="box" x="60" y="330" width="90" height="170" rx="10"/>
+    <text class="t" x="105" y="410" text-anchor="middle">Cell 1</text>
+    <text class="s" x="105" y="428" text-anchor="middle">18650</text>
+    <text class="pin" x="105" y="348" text-anchor="middle">+</text>
+    <text class="pin" x="105" y="492" text-anchor="middle">−</text>
+
+    <!-- ===== BMS ===== -->
+    <rect class="box" x="260" y="150" width="170" height="280" rx="8"/>
+    <text class="t" x="345" y="270" text-anchor="middle">2S BMS</text>
+    <text class="s" x="345" y="288" text-anchor="middle">20 A</text>
+    <text class="pin" x="270" y="214">B+</text>
+    <text class="pin" x="270" y="299">BM</text>
+    <text class="pin" x="270" y="394">B−</text>
+    <text class="pin" x="420" y="204" text-anchor="end">P+</text>
+    <text class="pin" x="420" y="374" text-anchor="end">P−</text>
+
+    <!-- cell wiring -->
+    <path class="w pos" d="M105 90 V60 H215 V210 H260"/>
+    <path class="w mid" d="M105 260 V330"/>
+    <path class="w mid" d="M105 295 H260"/>
+    <circle class="dot" cx="105" cy="295" r="5" fill="var(--mid)"/>
+    <path class="w gnd" d="M105 500 V530 H215 V390 H260"/>
+    <text class="s" x="160" y="52">Cell 2 + → B+</text>
+    <text class="s" x="118" y="286">series link → BM</text>
+    <text class="s" x="118" y="548">Cell 1 − → B−  (solder this first)</text>
+
+    <!-- ===== FUSE + SWITCH ===== -->
+    <path class="w pos" d="M430 200 H480"/>
+    <rect class="box" x="480" y="188" width="60" height="24" rx="12"/>
+    <text class="pin" x="510" y="205" text-anchor="middle">FUSE</text>
+    <text class="s" x="510" y="178" text-anchor="middle">3–5 A</text>
+    <path class="w pos" d="M540 200 H590"/>
+    <!-- switch symbol -->
+    <circle cx="595" cy="200" r="4" fill="var(--pos)"/>
+    <line x1="595" y1="200" x2="642" y2="180" stroke="var(--pos)" stroke-width="3.2" stroke-linecap="round"/>
+    <circle cx="645" cy="200" r="4" fill="var(--pos)"/>
+    <text class="s" x="620" y="170" text-anchor="middle">power switch</text>
+    <path class="w pos" d="M645 200 H780"/>
+    <circle class="dot" cx="700" cy="200" r="5" fill="var(--pos)"/>
+    <text class="s" x="740" y="190" text-anchor="middle">7.4 V</text>
+
+    <!-- ===== BUCK ===== -->
+    <rect class="box" x="780" y="160" width="170" height="160" rx="8"/>
+    <text class="t" x="865" y="235" text-anchor="middle">XL4015 buck</text>
+    <text class="s" x="865" y="253" text-anchor="middle">set OUT to 5.0–5.1 V</text>
+    <text class="s" x="865" y="269" text-anchor="middle">before connecting loads</text>
+    <text class="pin" x="790" y="204">IN+</text>
+    <text class="pin" x="940" y="204" text-anchor="end">OUT+</text>
+    <text class="pin" x="810" y="312" text-anchor="middle">IN−</text>
+    <text class="pin" x="920" y="312" text-anchor="middle">OUT−</text>
+
+    <!-- ===== TB6612 ===== -->
+    <path class="w pos" d="M700 200 V380 H580 V420"/>
+    <rect class="box" x="510" y="420" width="180" height="125" rx="8"/>
+    <text class="t" x="600" y="468" text-anchor="middle">TB6612FNG</text>
+    <text class="s" x="600" y="486" text-anchor="middle">motor driver</text>
+    <text class="pin" x="580" y="438" text-anchor="middle">VM</text>
+    <text class="pin" x="580" y="537" text-anchor="middle">GND</text>
+    <path class="w sig" d="M690 450 H750"/>
+    <path class="w sig" d="M690 490 H750"/>
+    <text class="s" x="756" y="454">A01/A02 → left N20</text>
+    <text class="s" x="756" y="494">B01/B02 → right N20</text>
+    <text class="s" x="600" y="508" text-anchor="middle">VCC + STBY = 3.3 V (STM32)</text>
+
+    <!-- ===== 5 V LOADS ===== -->
+    <path class="w v5" d="M950 200 H1000 V450"/>
+    <path class="w v5" d="M1000 270 H1030"/>
+    <path class="w v5" d="M1000 360 H1030"/>
+    <path class="w v5" d="M1000 450 H1030"/>
+    <circle class="dot" cx="1000" cy="270" r="5" fill="var(--v5)"/>
+    <circle class="dot" cx="1000" cy="360" r="5" fill="var(--v5)"/>
+    <text class="s" x="975" y="190" text-anchor="middle">5 V rail</text>
+
+    <rect class="box" x="1030" y="240" width="170" height="60" rx="8"/>
+    <text class="t" x="1115" y="267" text-anchor="middle">STM32H743</text>
+    <text class="s" x="1115" y="285" text-anchor="middle">5V pin (makes its own 3.3 V)</text>
+
+    <rect class="box" x="1030" y="330" width="170" height="60" rx="8"/>
+    <text class="t" x="1115" y="357" text-anchor="middle">Servos ×4</text>
+    <text class="s" x="1115" y="375" text-anchor="middle">red = 5 V, brown = GND</text>
+
+    <rect class="box" x="1030" y="420" width="170" height="60" rx="8"/>
+    <text class="t" x="1115" y="447" text-anchor="middle">ESP32-CAM</text>
+    <text class="s" x="1115" y="465" text-anchor="middle">+ 470 µF across 5V–GND</text>
+
+    <!-- ===== GROUND RAIL ===== -->
+    <path class="w gnd" d="M430 370 H470 V580 H1225"/>
+    <path class="w gnd" d="M580 545 V580"/>
+    <path class="w gnd" d="M810 320 V580"/>
+    <path class="w gnd" d="M920 320 V580"/>
+    <path class="w gnd" d="M1200 270 H1225 V580"/>
+    <path class="w gnd" d="M1200 360 H1225"/>
+    <path class="w gnd" d="M1200 450 H1225"/>
+    <circle class="dot" cx="580" cy="580" r="5" fill="var(--gnd)"/>
+    <circle class="dot" cx="810" cy="580" r="5" fill="var(--gnd)"/>
+    <circle class="dot" cx="920" cy="580" r="5" fill="var(--gnd)"/>
+    <circle class="dot" cx="1225" cy="360" r="5" fill="var(--gnd)"/>
+    <circle class="dot" cx="1225" cy="450" r="5" fill="var(--gnd)"/>
+    <text class="t" x="825" y="608" text-anchor="middle">COMMON GROUND: BMS P−, TB6612, buck IN− and OUT−, STM32, servos, ESP32-CAM</text>
+
+    <!-- charger note -->
+    <rect class="warn" x="250" y="440" width="190" height="62" rx="8"/>
+    <text class="s" x="345" y="462" text-anchor="middle">CHARGE on P+ / P− only</text>
+    <text class="s" x="345" y="478" text-anchor="middle">with a 2S 8.4 V Li-ion charger</text>
+    <text class="s" x="345" y="494" text-anchor="middle">(switch off)</text>
+  </svg>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h2>Order of work</h2>
+      <ol>
+        <li><b>Check the cells:</b> each 3.0–4.2 V, and both <b>within 0.05 V</b> of each other. Charge a low cell alone first. Don't use a cell under ~2.5 V.</li>
+        <li><b>Cells → BMS</b> in this order: <b>B−</b> (Cell 1 −), then <b>BM</b> (the link between the cells), then <b>B+</b> (Cell 2 +).</li>
+        <li><b>Check the BMS output:</b> P− to P+ ≈ 7.4 V. If it reads 0 V, wake the BMS by connecting the charger for a second.</li>
+        <li><b>P+ → fuse → switch</b>, then split to buck IN+ and TB6612 VM. <b>P−</b> goes to the ground rail.</li>
+        <li><b>Set the buck</b> with nothing on its output: turn the trimmer until OUT reads <b>5.0–5.1 V</b>. The XL4015 needs many turns.</li>
+        <li>Switch off. Connect the <b>5 V loads</b> (STM32 5V pin, servos, ESP32-CAM with its 470 µF capacitor) and their grounds.</li>
+        <li><b>First power-on:</b> wheels off the table. Re-measure the 5 V rail with the servos moving; it should stay above 4.8 V.</li>
+      </ol>
+    </div>
+    <div class="card">
+      <h2>What the meter should read</h2>
+      <table>
+        <tr><th>Between</th><th>Expected</th></tr>
+        <tr><td>B− and BM (Cell 1)</td><td>3.0–4.2 V</td></tr>
+        <tr><td>BM and B+ (Cell 2)</td><td>3.0–4.2 V</td></tr>
+        <tr><td>P− and P+ (pack)</td><td>6.0–8.4 V (7.4 V nominal)</td></tr>
+        <tr><td>After the switch, on</td><td>same as the pack</td></tr>
+        <tr><td>Buck OUT+ and OUT−</td><td>5.0–5.1 V</td></tr>
+        <tr><td>5 V rail with servos moving</td><td>≥ 4.8 V</td></tr>
+        <tr><td>ESP32-CAM 5V pin during Wi-Fi</td><td>≥ 4.6 V</td></tr>
+      </table>
+      <h2 style="margin-top:16px">Don't</h2>
+      <ul class="bad">
+        <li>Reverse + and − on the BMS or the buck input: check with the meter before every first connection.</li>
+        <li>Put 7.4 V on the 5 V rail: the STM32, ESP32-CAM and servos would be damaged.</li>
+        <li>Power the motors from the buck: VM takes the battery voltage.</li>
+        <li>Charge from USB 5 V or straight on the cells: use a 2S 8.4 V charger on P+ and P−.</li>
+        <li>Leave any ground unconnected: every module's GND goes to the common rail.</li>
+      </ul>
+    </div>
+  </div>
+  <p class="sub" style="margin-top:18px">Pad names vary between BMS boards: BM may be printed as B1 or BM, and some boards put P− and B− next to each other. Check yours against a photo before soldering. If you use 2 × MP1584 bucks instead of one XL4015, wire them the same way, each with its own input from the switch.</p>
+</main>
+</body>
+</html>

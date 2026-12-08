@@ -83,6 +83,8 @@ def run_one(mission: str, seed: int, limit: float, params: str, slowdown: float,
         r['slow_loops'] = txt.count('SLOW LOOP')
         r['recoveries'] = txt.count('recovery level')
         r['slowdown'] = round(slowdown, 2)
+        # the maze decisions + touches (no 10 Hz [rv] lines), for per-situation counts (sim/cloud/ab_events.py)
+        r['events'] = '\n'.join(ln for ln in txt.splitlines() if ln.startswith(('[maze]', '[contact]', '[t1]', '[full]', '[t3]')))
         if mission == 'A':
             keep = ('[full]', '[maze-result]', '[t3]', '[t3-result]', '[mission]', 'RESET')
             r['story'] = [ln for ln in txt.splitlines() if ln.startswith(keep) or 'RESET' in ln][:80]

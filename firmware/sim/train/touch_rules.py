@@ -126,7 +126,7 @@ def main(labels):
         print(f'  {FEAT[k]:16s} {imp.importances_mean[k]:.3f}')
 
 
-if __name__ == "__main__" and (len(sys.argv) < 2 or sys.argv[1] != "--stack"):
+if __name__ == "__main__" and (len(sys.argv) < 2 or sys.argv[1] not in ("--stack", "--save")):
     main(sys.argv[1:])
 
 
@@ -179,3 +179,25 @@ def compare_stack(labels):
 
 if __name__ == '__main__' and len(sys.argv) > 1 and sys.argv[1] == '--stack':
     compare_stack(sys.argv[2:])
+
+
+def save_dataset(path, labels):
+    """X, y, run ids -> compressed .npz (for training elsewhere, e.g. sim/cloud/modal_train.py)."""
+    X, y, g = [], [], []
+    runs = 0
+    for lab in labels:
+        for dr in sorted((ROOT / 'sim' / 'out' / 'regress' / lab).glob('seed*')):
+            if not (dr / 'firmware.log').exists():
+                continue
+            rows, contacts = load(dr)
+            if len(rows) < 50:
+                continue
+            Xi, yi, _ = features(rows, contacts)
+            X += Xi; y += yi; g += [runs] * len(yi); runs += 1
+    np.savez_compressed(path, X=np.array(X, np.float32), y=np.array(y, np.int8), g=np.array(g, np.int16),
+                        feat=np.array(FEAT))
+    print(f'{path}: {runs} runs, {len(y)} samples, {int(np.sum(y))} before a touch')
+
+
+if __name__ == '__main__' and len(sys.argv) > 2 and sys.argv[1] == '--save':
+    save_dataset(sys.argv[2], sys.argv[3:])

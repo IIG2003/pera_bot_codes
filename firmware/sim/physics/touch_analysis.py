@@ -69,6 +69,7 @@ def main(labels):
             log = (d / 'firmware.log').read_text(errors='replace').splitlines()
             T, Q, *_ = sr.parse(d / 'trace.txt', d / 'firmware.log', m.nq)
             motion, cell, phase = None, None, 'trial 1'
+            sq_prev, sq_chain = None, 0     # the same square-up re-sent in the same cell = a stalled square-up loop
             for ln in log:
                 if ln.startswith('[full] corridor') or ln.startswith('[maze]'):
                     phase = 'maze'
@@ -79,6 +80,15 @@ def main(labels):
                     if mm: cell = (int(mm.group(1)), int(mm.group(2)))
                     mo = motion_of(ln)
                     if mo: motion = mo
+                    msq = re.search(r'at \((\d),(\d)\) (-?\d+) deg off the grid: turn back square', ln)
+                    if msq:
+                        cur = (msq.group(1), msq.group(2), int(msq.group(3)))
+                        sq_chain = sq_chain + 1 if (sq_prev and sq_prev[:2] == cur[:2] and abs(sq_prev[2] - cur[2]) <= 6 and abs(cur[2]) >= 20) else 0
+                        sq_prev = cur
+                    elif ' -> dir ' in ln and ' rel 0 ' in ln and 'leg stopped' not in ln:
+                        pass
+                    if re.search(r'sense \((\d),(\d)\)', ln) and sq_prev and cell and (str(cell[0]), str(cell[1])) != sq_prev[:2]:
+                        sq_prev, sq_chain = None, 0
                 if ln.startswith('[sweep]'):
                     ms = re.search(r'\) (.+?): now .* -> (.+)$', ln)
                     if ms:
@@ -106,7 +116,8 @@ def main(labels):
                 k = int(np.argmin(dx * dx + dy * dy))
                 rows.append({'run': f'{lab}/{d.name}', 'phase': phase, 'part': part[k], 'motion': motion if phase == 'maze' else phase,
                              'cell': list(cell) if (phase == 'maze' and cell) else None, 'wall': g,
-                             'xy': [round(float(W[k, 0])), round(float(W[k, 1]))]})
+                             'xy': [round(float(W[k, 0])), round(float(W[k, 1]))], 't': t,
+                             'sq_loop': bool(phase == 'maze' and sq_chain >= 1)})
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / 'touches.json').write_text(json.dumps(rows))
     maze = [r for r in rows if r['phase'] == 'maze']
