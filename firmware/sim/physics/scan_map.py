@@ -24,6 +24,47 @@ HERE = Path(__file__).resolve().parent
 MAZE0 = (220.0, 1455.0)
 PITCH = 250.0
 VOX = 5.0
+# ToF poses (robot_geometry.hpp, PB_DESIGN 4): x, y in the base frame (axle at x = +8), yaw deg
+TOF = [(29.1, 0, 0), (25.2, 29.8, 45), (25.2, -29.8, -45), (-20.5, 46.5, 70), (-20.5, -46.5, -70), (-46.0, 47.1, 90),
+       (-46.0, -47.1, -90), (-77.6, 0, 180)]
+GRID_W, GRID_H, GRID_RES, GRID_X0, GRID_Y0 = 228, 104, 10.0, -140.0, -140.0   # maze_grid.hpp
+
+
+def robot_view(log, t0):
+    """What the robot itself believed: its own pose (maze frame) and its 8 readings placed from THAT pose."""
+    pts, path = {}, []
+    for ms, mx, my, th, r, c, *mm in (ln.split()[1:] for ln in log.splitlines() if ln.startswith('[rv] ')):
+        ms, mx, my, th = int(ms), float(mx), float(my), float(th)
+        ts = max(0, int(round((ms / 1000.0 - t0) * 10)))
+        wx, wy = MAZE0[0] + mx, MAZE0[1] + my
+        path.append([round(wx), round(wy), round(math.degrees(th)), ts, int(r), int(c)])
+        for i, v in enumerate(mm[:8]):
+            v = float(v)
+            if v < 0 or v > 1200:
+                continue
+            sx, sy, yaw = TOF[i]
+            ax, ay = sx - 8.0, sy
+            a = th + math.radians(yaw)
+            px = wx + ax * math.cos(th) - ay * math.sin(th) + v * math.cos(a)
+            py = wy + ax * math.sin(th) + ay * math.cos(th) + v * math.sin(a)
+            key = (int(px // VOX), int(py // VOX), i)
+            if key not in pts:
+                pts[key] = ts
+    rv = sorted([[k[0] * VOX + 2, k[1] * VOX + 2, 45, k[2], t] for k, t in pts.items()], key=lambda q: q[4])
+    return [int(x) for q in rv for x in q], path
+
+
+def robot_grid(path):
+    """The robot's own occupancy grid (maze_grid.bin, int8 log-odds): occupied and clearly free squares."""
+    if not path.exists():
+        return [], []
+    g = np.frombuffer(path.read_bytes(), dtype=np.int8).reshape(GRID_H, GRID_W)
+    occ, free = [], []
+    for gy, gx in zip(*np.nonzero(g >= 35)):
+        occ += [round(MAZE0[0] + GRID_X0 + (gx + 0.5) * GRID_RES), round(MAZE0[1] + GRID_Y0 + (gy + 0.5) * GRID_RES), int(g[gy, gx])]
+    for gy, gx in zip(*np.nonzero(g <= -20)):
+        free += [round(MAZE0[0] + GRID_X0 + (gx + 0.5) * GRID_RES), round(MAZE0[1] + GRID_Y0 + (gy + 0.5) * GRID_RES)]
+    return occ, free
 
 
 def tof_dirs():
@@ -188,13 +229,26 @@ def main(out, specs):
             sections.append(['Trial 2: maze', t_maze if t_maze > 5 else 0, t_t3 if t_t3 is not None else dur])
         if t_t3 is not None:
             sections.append(['Trial 3: board', t_t3, dur])
-        doc = {'name': name, 'sections': sections, 'hits': hits, 'run': path, 'result': res.group(1) if res else 'no maze result (did not finish)',
+        rv, rv_path = robot_view(log, t0)
+        if rv_path and track:   # the firmware's ms clock and the trace clock differ by a fraction of a second: align
+            tr = np.array(track, dtype=float); rp = np.array([q[:4] for q in rv_path], dtype=float)
+            def err(lag):
+                idx = np.clip(np.searchsorted(tr[:, 3], rp[:, 3] + lag), 0, len(tr) - 1)
+                return np.median(np.hypot(tr[idx, 0] - rp[:, 0], tr[idx, 1] - rp[:, 1]))
+            lag = min(range(-30, 31), key=err)
+            for q in rv_path:
+                q[3] += lag
+            for k in range(4, len(rv), 5):
+                rv[k] = max(0, rv[k] + lag)
+        g_occ, g_free = robot_grid(run / 'maze_grid.bin')
+        doc = {'name': name, 'sections': sections, 'hits': hits, 'rv': rv, 'rv_path': rv_path, 'grid_occ': g_occ, 'grid_free': g_free, 'run': path, 'result': res.group(1) if res else 'no maze result (did not finish)',
                'touches': touches, 'duration': track[-1][3] / 10 if track else 0,
                'tof': [int(x) for r in tsof for x in r], 'cam': [int(x) for r in csof for x in r], 'track': track,
                'belief': [[r, c, *e] for (r, c), e in sorted(belief.items())], 'maze0': MAZE0, 'pitch': PITCH}
         (out / f'run_{i}.json').write_text(json.dumps(doc, separators=(',', ':')))
         index.append({'file': f'run_{i}.json', 'name': name, 'run': path, 'sections': [x[0] for x in sections], 'tof_points': len(tsof), 'cam_points': len(csof),
-                      'touches': touches, 'result': doc['result']})
+                      'touches': touches, 'result': doc['result'],
+                      'robot_view': bool(rv_path), 'grid': bool(g_occ)})
         print(f'{name}: {len(tsof)} ToF points, {len(csof)} camera points, {len(track)} path samples', flush=True)
     (out / 'runs.json').write_text(json.dumps({'runs': index, 'walls': walls}, separators=(',', ':')))
 

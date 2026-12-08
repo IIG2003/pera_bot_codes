@@ -25,6 +25,7 @@
 #include "motion_ctrl.hpp"
 #include "sensing.hpp"
 #include "sweep_guard.hpp"
+#include "maze_grid.hpp"
 
 namespace maze {
 
@@ -214,6 +215,9 @@ struct Inputs {
     float cam_pan_deg  = 0.0f;       // actual Mars Rover Mast horizontal pan (+90 left, -90 right)
     float cam_tilt_deg = 44.0f;      // actual Mars Rover Mast vertical tilt (deg down from horizon)
     bool  cam_settled  = true;       // true when pan servo is within ~4 deg of target (prevents blur mis-filing)
+    // camera wall finder, left / centre / right of the view: 0 unknown, 1 wall at cam_wall_mm (from the axle), 2 clear
+    float   cam_wall_mm[3] = {0.0f, 0.0f, 0.0f};
+    uint8_t cam_wall_st[3] = {0, 0, 0};
 };
 
 // How far off the cell centre the robot may spin: the half-cell (119 mm to a wall face) minus the spin radius, less
@@ -246,6 +250,7 @@ struct Tune {
     float mlp           = 1.0f;     // 1 = TinyML assist on
     float sweep         = 0.0f;     // 1 = predictive swept-outline guard on maze motions (sweep_guard.hpp); OFF: 8 Dec 16-run A/B guard on 11/16 654 touches vs off 15/16 319
     float sweep_margin  = 5.0f;     // mm: predicted gap kept to every known wall, on top of the pose uncertainty
+    float arm_margin    = 0.0f;     // mm: gap kept between the arm / jaws and what the 3 front ToF see (0 = off)
 };
 inline Tune load_tune() {
     Tune p;
@@ -259,7 +264,7 @@ inline Tune load_tune() {
             else if (k == "watch_s") p.watch_s = v; else if (k == "centre_gain") p.centre_gain = v;
             else if (k == "centre_cap") p.centre_cap = v; else if (k == "guard_gain") p.guard_gain = v;
             else if (k == "mlp") p.mlp = v; else if (k == "sweep") p.sweep = v;
-            else if (k == "sweep_margin") p.sweep_margin = v;
+            else if (k == "sweep_margin") p.sweep_margin = v; else if (k == "arm_margin") p.arm_margin = v;
             q += n; if (*q == ',') ++q; else break;
         }
         std::fprintf(stderr, "[tune] leg_steer_max %.3f spin_margin %.1f square_big %.3f square_step %.3f watch_s %.1f centre_gain %.4f centre_cap %.0f guard_gain %.4f mlp %.0f sweep %.0f sweep_margin %.1f\n",
@@ -298,6 +303,7 @@ public:
     }
     void start(motion::Controller &C) {
         m.init();
+        grid_.clear(); grid_t_ = -1.0f; rv_t_ = -1.0f; conflicts_ = 0; cf_r_ = cf_c_ = -1;
         decided_logged_ = false; aborts_ = 0; leg_cells_ = 1;
         weak_r_ = weak_c_ = weak_d_ = -1; norev_r_ = norev_c_ = -1; turn_backing_ = false; turn_rest_deg_ = 0.0f;   // per run
         pw_t_ = 0.0f; pw_r_ = pw_c_ = -1; blk_level_ = 0; last_d_ = -1;
@@ -334,7 +340,26 @@ public:
 
     void step(motion::Controller &C, const Inputs &in) {
         t += motion::kDt;
+        const float th_before = th;
         odometry(C);
+        // the occupancy grid: every fresh ToF frame (~30 Hz), not while spinning fast (the beams would smear)
+        if (in.tof && st != Idle && st != Done && st != Failed && t - grid_t_ >= 0.033f &&
+            std::fabs(th - th_before) < 1.2f * motion::kDt) {
+            grid_t_ = t;
+            grid_.insert_all(*in.tof, x, y, th);
+        }
+#ifdef PB_T1_TRACE
+        // the robot's view, for the 3D viewer: its own pose and its 8 readings, 10 times a second (sim ms clock)
+        if (in.tof && st != Idle && t - rv_t_ >= 0.1f) {
+            rv_t_ = t;
+            std::fprintf(stderr, "[rv] %lu %d %d %.3f %d %d", static_cast<unsigned long>(ms), static_cast<int>(x), static_cast<int>(y), th, r, c);
+            for (int i = 0; i < 8; ++i) std::fprintf(stderr, " %d", in.tof->ok[i] ? static_cast<int>(in.tof->mm[i]) : -1);
+            std::fprintf(stderr, "\n");
+        }
+#endif
+#ifdef PB_SIM
+        if (t - grid_dump_t_ >= 5.0f || ((st == Done || st == Failed) && grid_dump_t_ < t - 0.5f)) { grid_dump_t_ = t; grid_.dump("maze_grid.bin"); }
+#endif
         file_tile(in);
         if (progress_watch(C, in)) return;
         switch (st) {
@@ -404,6 +429,16 @@ public:
                 return;
             case Turn:
                 cam_pan_ = 0.0f; cam_tilt_ = 40.0f;
+                if (!C.done() && tune().arm_margin > 0.0f && !turn_backing_) {
+                    int side = 0;
+                    const float g = arm_gap(in, side);
+                    if (g < 0.4f * tune().arm_margin) {
+#ifdef PB_T1_TRACE
+                        std::fprintf(stderr, "[arm] t %.2f turn: %s %.0f mm from the jaws: stop the turn\n", t, side > 0 ? "left" : "right", g);
+#endif
+                        C.stop();
+                    }
+                }
                 if (C.done()) {
                     if (turn_backing_) { turn_backing_ = false; C.turn(turn_rest_deg_); t_state = t; return; }
                     // did it really turn? (a spin that hits a wall stops part-way and the controller still calls it
@@ -806,6 +841,115 @@ private:
         C.turn(center_phi_); center_phase_ = 0; st = Center; t_state = t;
         return true;
     }
+    // Arm safety envelope: the 3 front ToF (front, 45 left, 45 right) sit ~55 mm BEHIND the jaw tips, so a raw
+    // reading says little about the arm. Each hit is put in the robot frame and measured against the arm / jaw box
+    // (robot::kOutline[2], axle frame): the gap between what is seen and the arm itself. side: +1 = left, -1 = right.
+    float arm_gap(const Inputs &in, int &side) const {
+        float best = 1e9f;
+        side = 0;
+        if (!in.tof) return best;
+        const float x0 = robot::kOutline[2][0], x1 = robot::kOutline[2][1], y0 = robot::kOutline[2][2], y1 = robot::kOutline[2][3];
+        for (int i : {sensing::F, sensing::FL45, sensing::FR45}) {
+            if (!in.tof->ok[i] || in.tof->mm[i] > 400.0f) continue;
+            float wx, wy;
+            sensing::hit(i, in.tof->mm[i], wx, wy);
+            const float xr = wx - robot::kAxleX;
+            const float dx = xr < x0 ? x0 - xr : (xr > x1 ? xr - x1 : 0.0f);
+            const float dy = wy < y0 ? y0 - wy : (wy > y1 ? wy - y1 : 0.0f);
+            if (xr < x0) continue;                       // beside / behind the arm: the body's business, not the arm's
+            const float g = std::hypot(dx, dy);
+            if (g < best) { best = g; side = wy >= 0.5f * (y0 + y1) ? 1 : -1; }
+        }
+        return best;
+    }
+    // The sensors versus the map. A wall seen close ahead (front + a 45 deg sensor agree) where the map says "open", or
+    // a long clear view where it says "wall", 3 senses in a row in the same cell: the map or the robot's idea of WHERE it
+    // is must be wrong. (8 Dec full run: one slipped leg left the robot a cell off; the map said north was open, the
+    // front ToF saw a wall at 106 mm, and it braked and retried 905 times for 470 s, rubbing its jaws on a wall end.)
+    //  1) re-localize: the visited cell within 2 cells whose known walls match all four sides seen now (only one)
+    //  2) else believe the sensors: that side becomes a wall / open and the planner routes around it
+    void check_map_vs_sensors(const Inputs &in, float fwd, const uint8_t obs[4]) {
+        // three independent votes for "a wall right ahead": the front ToF, a 45 deg ToF lined up with it, the camera
+        // (looking straight ahead, settled: where the floor ends). Two make a wall; all three settle it at once.
+        const bool cam_ahead = in.cam_settled && std::fabs(in.cam_pan_deg) < 8.0f;
+        const bool cam_wall = cam_ahead && in.cam_wall_st[1] == 1 && in.cam_wall_mm[1] < 190.0f;
+        const bool cam_clear = cam_ahead && (in.cam_wall_st[1] == 2 || (in.cam_wall_st[1] == 1 && in.cam_wall_mm[1] > 330.0f));
+        const int votes = (fwd < 160.0f ? 1 : 0) + (fwd < 180.0f && front_confirmed(in, fwd) ? 1 : 0) + (cam_wall ? 1 : 0);
+        const bool wall_ahead = votes >= 2;
+        const bool clear_ahead = in.walls.front && fwd > 420.0f && !cam_wall;   // a real long reading, not a dropout
+        const int needed = (votes == 3 || (clear_ahead && cam_clear)) ? 1 : 3;
+        const bool conflict = (wall_ahead && m.edge[r][c][h] == Open) || (clear_ahead && m.edge[r][c][h] == Wall);
+        if (!conflict) { if (r != cf_r_ || c != cf_c_) conflicts_ = 0; return; }
+        if (r != cf_r_ || c != cf_c_) { conflicts_ = 0; cf_r_ = r; cf_c_ = c; }
+        if (++conflicts_ < needed) return;
+        conflicts_ = 0;
+        // 1) the occupancy grid: would the readings fit the walls seen so far better one cell over? (scan matching)
+        if (in.tof && grid_.updates > 300) {
+            int u0 = 0;
+            const float now = grid_.mismatch(*in.tof, x, y, th, u0);
+            float best = now; int bdr = 0, bdc = 0; float bfx = 0, bfy = 0;
+            for (int dr = -1; dr <= 1; ++dr)
+                for (int dc = -1; dc <= 1; ++dc) {
+                    if ((!dr && !dc) || !Map::inside(r + dr, c + dc)) continue;
+                    for (float fx = -15.0f; fx <= 15.0f; fx += 15.0f)
+                        for (float fy = -15.0f; fy <= 15.0f; fy += 15.0f) {
+                            int u = 0;
+                            const float e = grid_.mismatch(*in.tof, x + dc * kPitch + fx, y + dr * kPitch + fy, th, u);
+                            if (u >= 4 && e < best) { best = e; bdr = dr; bdc = dc; bfx = fx; bfy = fy; }
+                        }
+                }
+            if ((bdr || bdc) && best < 0.55f * now && best < 22.0f) {
+#ifdef PB_T1_TRACE
+                std::fprintf(stderr, "[maze] t %.2f map vs sensors at (%d,%d): the grid fits %.0f mm better one cell over -> re-localized to (%d,%d) (mismatch %.0f -> %.0f mm)\n",
+                             t, r, c, now - best, r + bdr, c + bdc, now, best);
+#endif
+                x += bdc * kPitch + bfx; y += bdr * kPitch + bfy;
+                r += bdr; c += bdc;
+                m.visited[r][c] = true;
+                pw_r_ = r; pw_c_ = c;
+                return;
+            }
+        }
+        int best_r = -1, best_c = -1, n_best = 0, best_score = -1;
+        for (int rr = r - 2; rr <= r + 2; ++rr)
+            for (int cc = c - 2; cc <= c + 2; ++cc) {
+                if (!Map::inside(rr, cc) || (rr == r && cc == c) || !m.visited[rr][cc]) continue;
+                int match = 0, bad = 0;
+                for (int d = 0; d < 4; ++d) {
+                    if (obs[d] == Unknown || m.edge[rr][cc][d] == Unknown) continue;
+                    if (obs[d] == m.edge[rr][cc][d]) ++match; else ++bad;
+                }
+                if (bad || match < 3) continue;
+                if (match > best_score) { best_score = match; best_r = rr; best_c = cc; n_best = 1; }
+                else if (match == best_score) ++n_best;
+            }
+        if (n_best == 1) {
+#ifdef PB_T1_TRACE
+            std::fprintf(stderr, "[maze] t %.2f map vs sensors at (%d,%d): a %s ahead the map denies, 3 times -> re-localized to (%d,%d) (%d sides match)\n",
+                         t, r, c, wall_ahead ? "wall" : "clear way", best_r, best_c, best_score);
+#endif
+            x += (best_c - c) * kPitch; y += (best_r - r) * kPitch;
+            r = best_r; c = best_c;
+            m.visited[r][c] = true;
+            pw_r_ = r; pw_c_ = c;
+            return;
+        }
+        const uint8_t e = wall_ahead ? Wall : Open;
+        m.edge[r][c][h] = e;
+        const int r2 = r + kDr[h], c2 = c + kDc[h];
+        if (Map::inside(r2, c2)) m.edge[r2][c2][(h + 2) & 3] = e;
+#ifdef PB_T1_TRACE
+        std::fprintf(stderr, "[maze] t %.2f map vs sensors at (%d,%d): a %s ahead the map denies, 3 times, no other cell fits (%d candidates) -> believe the sensors\n",
+                     t, r, c, wall_ahead ? "wall" : "clear way", n_best);
+#endif
+    }
+    int conflicts_ = 0, cf_r_ = -1, cf_c_ = -1;
+public:
+    maze_grid::Grid grid_;          // the dense map of every ToF reading (maze_grid.hpp); KATIGRID.BIN on the SD card
+    uint32_t ms = 0;                // HAL tick, set by the caller each step (logs)
+    const maze_grid::Grid &grid() const { return grid_; }
+private:
+    float grid_t_ = -1.0f, rv_t_ = -1.0f, grid_dump_t_ = -10.0f;
     float sigma_ = 10.0f;   // mm: pose uncertainty (see sweep_margin)
     int shifts_ = 0;        // sweep along-shifts in this cell
 
@@ -832,14 +976,20 @@ private:
             if (e70 == e90) return e70;
             return e70 != Unknown ? e70 : Unknown;
         };
+        uint8_t obs[4];   // what the sensors say right now, in maze directions (the map keeps its first answer)
         {
             uint8_t ef = edge_of(fwd);
             if (ef == Wall && !front_confirmed(in, fwd)) ef = Unknown;
+            obs[h] = ef;
             m.set(r, c, h, ef);
         }
-        m.set(r, c, (h + 1) & 3, side_of(sensing::R, sensing::FR70));
-        m.set(r, c, (h + 3) & 3, side_of(sensing::L, sensing::FL70));
-        m.set(r, c, (h + 2) & 3, edge_of(back));
+        obs[(h + 1) & 3] = side_of(sensing::R, sensing::FR70);
+        obs[(h + 3) & 3] = side_of(sensing::L, sensing::FL70);
+        obs[(h + 2) & 3] = edge_of(back);
+        m.set(r, c, (h + 1) & 3, obs[(h + 1) & 3]);
+        m.set(r, c, (h + 3) & 3, obs[(h + 3) & 3]);
+        m.set(r, c, (h + 2) & 3, obs[(h + 2) & 3]);
+        check_map_vs_sensors(in, fwd, obs);
         // the cell ahead shows a coloured tile and its far wall is where it should be: tiles lie only in dead ends
         // (rulebook), so it IS one - closed on its other three sides. File it without driving in (PeraBots_UC
         // peek_at_dead_end_ahead; there the 30 deg ToF proved the walls, here the tile does).
@@ -1183,6 +1333,23 @@ private:
         }
         // ADAS swept-corridor lateral repulsion: bias smoothly away from encroaching FL45/FR45/FL70/FR70 posts
         if (forwards && in.tof) target += adas::corridor_guard(*in.tof).steer_bias_rad * (tune().guard_gain / 0.0045f);
+        // arm safety envelope: something closer than 2x the margin to the jaws -> half speed and steer away from it
+        if (forwards && tune().arm_margin > 0.0f) {
+            int side = 0;
+            const float g = arm_gap(in, side), M = tune().arm_margin;
+            if (g < 2.0f * M) {
+                float push = 0.004f * (2.0f * M - g);
+                if (push > 0.12f) push = 0.12f;
+                target -= static_cast<float>(side) * push;      // seen on the left -> steer right
+                if (C.move_scale > 0.5f) {
+                    C.move_scale = 0.5f;
+#ifdef PB_T1_TRACE
+                    std::fprintf(stderr, "[arm] t %.2f leg: %s %.0f mm from the jaws (margin %.0f): half speed, steer away\n", t,
+                                 side > 0 ? "left" : "right", g, M);
+#endif
+                }
+            } else if (C.move_scale < 1.0f && g > 3.0f * M) C.move_scale = 1.0f;
+        }
         const float dlt = target - C.move_heading();
         // at most ~5 deg from the leg's start heading (squared to the grid by the gyro before every leg): the wall angle
         // at a new cell's wall END is bogus, and steering on it in a closed loop turned the robot 15-22 deg into walls

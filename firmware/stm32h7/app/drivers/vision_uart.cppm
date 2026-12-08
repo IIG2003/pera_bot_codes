@@ -50,10 +50,13 @@ struct Packet {
     int16_t    line_angle  = 0;
     int16_t    gap_deg     = 0; // Best passable >= 18 cm corridor angle (-35..+35 deg, + = CCW left)
     int16_t    gap_cm      = 0; // Bottleneck clear depth along best corridor (0..90 cm)
+    // camera wall finder, left / centre / right: angle of the wall's foot below the image centre (0.1 deg);
+    // 9999 = floor clear to the top of the view, -9999 = unknown (older camera firmware, no floor reference)
+    int16_t    wall_a10[3]  = {-9999, -9999, -9999};
 };
 
 namespace detail {
-inline char     line_buf[96]{};
+inline char     line_buf[128]{};
 inline uint8_t  line_len = 0;
 inline bool     ota_magic_a5 = false;
 
@@ -197,6 +200,7 @@ inline bool poll(Packet &out, HostCmds &cmds) {
                 }
                 out.gap_deg = (*p != '\0') ? detail::parse_i16(p) : 0;
                 out.gap_cm  = (*p != '\0') ? detail::parse_i16(p) : 0;
+                for (int k = 0; k < 3; ++k) out.wall_a10[k] = (*p != '\0') ? detail::parse_i16(p) : static_cast<int16_t>(-9999);
                 out.rx_count++;
                 updated = true;
             } else if (std::strncmp(detail::line_buf, "$IRTOG", 6) == 0) {

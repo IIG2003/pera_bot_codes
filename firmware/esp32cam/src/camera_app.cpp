@@ -404,10 +404,11 @@ void vision_task_core0(void *) {
         if (!perabots::wireless::ota_active())
 #endif
         {
-            Serial2.printf("$PB,%s,%d,%d,%s,%d,%d,%s,%d,%d\n",
+            Serial2.printf("$PB,%s,%d,%d,%s,%d,%d,%s,%d,%d,%d,%d,%d\n",
                            r.stage, static_cast<int>(r.obj_dx), static_cast<int>(r.obj_dist_cm),
                            r.path_state, static_cast<int>(r.line_err), static_cast<int>(r.line_angle),
-                           r.floor_color, static_cast<int>(r.gap_deg), static_cast<int>(r.gap_cm));
+                           r.floor_color, static_cast<int>(r.gap_deg), static_cast<int>(r.gap_cm),
+                           static_cast<int>(r.wall_a10[0]), static_cast<int>(r.wall_a10[1]), static_cast<int>(r.wall_a10[2]));
         }
 
         if (g_mb_rgb565 && fb->len <= g_buf_cap &&

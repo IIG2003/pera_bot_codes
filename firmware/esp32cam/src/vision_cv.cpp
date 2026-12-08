@@ -143,6 +143,7 @@ Result run_classical_cv(const uint8_t *buf, int w, int h,
 
     uint8_t  grid[kGridH][kGridW] = {};
     uint8_t  dark_grid[kGridH][kGridW] = {}; // 1 = matte-black obstacle / dark cell (for 20-ray IPM gap finder)
+    uint8_t  lum_grid[kGridH][kGridW] = {};  // mean brightness per cell (maze wall finder)
     uint32_t total_px = 0;
     uint32_t tot_c[5] = {};
     uint32_t raw_r = 0, raw_g = 0, raw_b = 0, roi_cnt = 0;
@@ -159,6 +160,7 @@ Result run_classical_cv(const uint8_t *buf, int w, int h,
 
             uint16_t cc[5] = {};
             uint16_t cell_n = 0;
+            uint32_t cell_lum = 0;
             uint16_t cell_dark = 0;
             const bool in_center = (gx >= 5 && gx < 15 && gy >= 4 && gy < 11);
             const bool in_floor  = (gx >= 6 && gx < 14 && gy >= 10 && gy < kGridH);
@@ -187,6 +189,7 @@ Result run_classical_cv(const uint8_t *buf, int w, int h,
                     const uint8_t mx = (r > g) ? ((r > b) ? r : b) : ((g > b) ? g : b);
                     const uint8_t mn = (r < g) ? ((r < b) ? r : b) : ((g < b) ? g : b);
                     if (mx < 75U) ++cell_dark;
+                    cell_lum += (static_cast<uint32_t>(r) * 77U + static_cast<uint32_t>(g) * 150U + static_cast<uint32_t>(b) * 29U) >> 8;
                     if (in_floor) {
                         ++fl_total;
                         if (cid == 1U)      ++fl_red;
@@ -215,6 +218,7 @@ Result run_classical_cv(const uint8_t *buf, int w, int h,
             if (cell_n > 0 && (cell_dark * 100U >= cell_n * 38U)) {
                 dark_grid[gy][gx] = 1U;
             }
+            lum_grid[gy][gx] = cell_n ? static_cast<uint8_t>(cell_lum / cell_n) : 0U;
         }
     }
 
@@ -403,6 +407,40 @@ Result run_classical_cv(const uint8_t *buf, int w, int h,
     }
     res.gap_deg = best_deg;
     res.gap_cm  = best_cm;
+
+    // Maze wall finder: the floor right ahead (bottom-centre cells, not a coloured tile) is the reference; walking up
+    // each column, the first two cells in a row that differ from it by > 55 in brightness (and are no tile colour)
+    // are a wall: its foot is that cell's lower edge. Per sector the median foot of the columns that found one, when
+    // at least half did; none found = clear to the top of the view. Works for walls lighter OR darker than the floor.
+    {
+        uint32_t ref = 0, nref = 0;
+        for (int gy = kGridH - 2; gy < kGridH; ++gy)
+            for (int gx = 8; gx < 12; ++gx)
+                if (grid[gy][gx] == 0U) { ref += lum_grid[gy][gx]; ++nref; }
+        static constexpr int kSec[4] = {0, 7, 13, kGridW};
+        for (int s = 0; s < 3; ++s) {
+            if (nref < 3U) { res.wall_a10[s] = Result::kWallUnknown; continue; }
+            const int fl = static_cast<int>(ref / nref);
+            int foot[kGridW]; int nf = 0, ncol = 0;
+            for (int gx = kSec[s]; gx < kSec[s + 1]; ++gx) {
+                ++ncol;
+                for (int gy = kGridH - 2; gy >= 1; --gy) {
+                    auto wallish = [&](int yy) {
+                        const int d = static_cast<int>(lum_grid[yy][gx]) - fl;
+                        const uint8_t id = grid[yy][gx];
+                        return (d > 55 || d < -55) && id != 1U && id != 2U && id != 4U;
+                    };
+                    if (wallish(gy) && wallish(gy - 1)) { foot[nf++] = gy; break; }
+                }
+            }
+            if (nf * 2 < ncol) { res.wall_a10[s] = Result::kWallClear; continue; }
+            for (int i = 1; i < nf; ++i) for (int j = i; j > 0 && foot[j] < foot[j - 1]; --j) { const int q = foot[j]; foot[j] = foot[j - 1]; foot[j - 1] = q; }
+            const int gy = foot[nf / 2];
+            // lower edge of that cell, as an angle below the image centre (51.9 deg vertical field of view)
+            const float yfrac = static_cast<float>(gy + 1) / static_cast<float>(kGridH);
+            res.wall_a10[s] = static_cast<int16_t>((yfrac - 0.5f) * 519.0f);
+        }
+    }
     return res;
 }
 

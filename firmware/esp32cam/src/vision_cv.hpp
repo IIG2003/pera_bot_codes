@@ -39,6 +39,12 @@ struct Result {
     // Perspective & Barrel-Curvature-Corrected Free-Space Gap Finder (Trial 1: fits >= 18 cm robot width!)
     int16_t  gap_deg = 0;  // Best steering angle (-35..+35 deg, + = Left CCW, - = Right CW)
     int16_t  gap_cm  = 0;  // Bottleneck clear depth along best >= 18 cm corridor (0..90 cm; 0 = blocked)
+    // Wall boundary per sector (left / centre / right third of the image): where the floor ends and a wall begins,
+    // as the angle BELOW the image centre in 0.1 deg (+ = lower in the image). The STM32 turns it into a distance
+    // with the mast's actual tilt (H = 158.5 mm): d = H / tan(tilt + angle). kWallClear = floor all the way to the
+    // top of the view in that sector, kWallUnknown = no usable floor reference (e.g. a wall as dark as the floor).
+    static constexpr int16_t kWallClear = 9999, kWallUnknown = -9999;
+    int16_t  wall_a10[3] = {kWallUnknown, kWallUnknown, kWallUnknown};
 };
 
 struct WbGains {

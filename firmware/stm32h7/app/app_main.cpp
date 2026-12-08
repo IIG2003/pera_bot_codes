@@ -230,6 +230,40 @@ static uint8_t floor_at_cam(float pan_deg, float tilt_deg, bool &valid) {
     return fc == vision::FloorColor::Blue ? 1U : (fc == vision::FloorColor::Green ? 2U : 0U);
 }
 
+// Camera wall finder (ESP32 vision_cv, left / centre / right thirds of the view): how far ahead the floor ends in a
+// wall, from the axle along each sector's direction. st: 0 = unknown, 1 = wall at mm[s], 2 = clear as far as the view
+// reaches. The camera reports the wall foot's angle below the image centre; with the mast's actual tilt and its
+// height (158.5 mm) that is a floor distance. Simulator: the same from a ray to the walls, kept to what the view sees.
+static void cam_walls(float pan_deg, float tilt_deg, float mm[3], uint8_t st[3]) {
+    static constexpr float kH = 158.5f, kHalfV = 25.95f, kRel[3] = {24.0f, 0.0f, -24.0f};
+    const float lens_x = 15.5f + 18.5f * std::cos(pan_deg * 0.0174533f) - 8.0f;   // lens ahead of the axle (mm)
+#ifdef PB_SIM
+    static const bool rendered = std::getenv("SIM_CAM") && std::strcmp(std::getenv("SIM_CAM"), "render") == 0;
+    if (phys::active() && !rendered) {
+        for (int s = 0; s < 3; ++s) {
+            const double d_m = phys::cam_scan_ray(pan_deg, kRel[s], 0.9);
+            if (d_m <= 0.0) { st[s] = 0U; mm[s] = 0.0f; continue; }          // own arm in front of the lens
+            const float d = static_cast<float>(d_m * 1000.0);
+            const float dep = std::atan2(kH, d) * 57.2958f;                  // wall foot below the horizon (deg)
+            if (d_m >= 0.89 || dep < tilt_deg - kHalfV) { st[s] = 2U; mm[s] = 0.0f; continue; }   // beyond the view
+            st[s] = 1U; mm[s] = lens_x + d * (0.97f + 0.06f * static_cast<float>((HAL_GetTick() * 2654435761U >> 16) & 255U) / 255.0f);
+        }
+        return;
+    }
+#endif
+    static uint32_t last_rx = 0U, last_ms = 0U;
+    if (g_pkt.rx_count != last_rx) { last_rx = g_pkt.rx_count; last_ms = HAL_GetTick(); }
+    const bool fresh = g_pkt.rx_count != 0U && HAL_GetTick() - last_ms < 250U;
+    for (int s = 0; s < 3; ++s) {
+        const int a = g_pkt.wall_a10[s];
+        if (!fresh || a == -9999) { st[s] = 0U; mm[s] = 0.0f; continue; }
+        if (a == 9999) { st[s] = 2U; mm[s] = 0.0f; continue; }
+        const float dep = tilt_deg + 0.1f * static_cast<float>(a);
+        if (dep < 3.0f) { st[s] = 2U; mm[s] = 0.0f; continue; }
+        st[s] = 1U; mm[s] = lens_x + kH / std::tan(dep * 0.0174533f);
+    }
+}
+
 static float g_mc_gyro_hd = 0.0f;   // driver heading at the last control step
 static bool  g_mc_paused = false;   // the loop paused (>50 ms) before this control step
 static motion::Sensors mc_sensors() {
@@ -505,6 +539,8 @@ static void mc_task_step() {
         in.cam_pan_deg = cur_pan;
         in.cam_tilt_deg = cur_tilt;
         in.cam_settled = servo::at_target(servo::Channel::CamPan, 4.0f);
+        cam_walls(cur_pan, cur_tilt, in.cam_wall_mm, in.cam_wall_st);
+        g_maze.ms = HAL_GetTick();
         g_maze.step(g_mc, in);
         // Actively drive both Pan & Tilt Mars Rover Mast servos for +-90 deg side-corridor color peeking!
         servo::set_target(servo::Channel::CamPan,  g_maze.cam_pan_cmd());
@@ -520,6 +556,13 @@ static void mc_task_step() {
                 last_save = HAL_GetTick();
                 kati_mem::g_blob.map = g_maze.map();
                 (void)kati_mem::save(kati_mem::g_blob);
+                if (kati_mem::enabled()) {   // the occupancy grid too: what the robot has seen, for the 3D viewer
+                    FIL f; UINT n = 0U;
+                    if (f_open(&f, "KATIGRID.BIN", FA_CREATE_ALWAYS | FA_WRITE) == FR_OK) {
+                        (void)f_write(&f, &g_maze.grid().v, sizeof g_maze.grid().v, &n);
+                        (void)f_close(&f);
+                    }
+                }
             }
         }
         if (g_maze.state() == maze::Runner::Done) {

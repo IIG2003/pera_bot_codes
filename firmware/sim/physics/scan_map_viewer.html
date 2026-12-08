@@ -66,6 +66,11 @@ td:last-child{text-align:right;font-variant-numeric:tabular-nums}
 <div class="grid">
   <div class="box">
     <h2>Layers</h2>
+    <div class="row presets" id="views">
+      <button class="chip" data-v="truth">Truth (simulator)</button>
+      <button class="chip" data-v="robot">Robot's view</button>
+      <button class="chip" data-v="both">Both overlaid</button>
+    </div>
     <div class="row presets" id="presets">
       <button class="chip" data-p="tof">Distance sensors only</button>
       <button class="chip" data-p="cam">Camera only</button>
@@ -74,7 +79,7 @@ td:last-child{text-align:right;font-variant-numeric:tabular-nums}
     <div class="chips" id="layers"></div>
     <h2 style="margin-top:16px">Distance sensors (VL53L0X)</h2>
     <div class="chips" id="sensors"></div>
-    <p class="note">Collisions: each glowing ball is a spot the robot touched; it grows and turns from amber to red to magenta the more touches it collects (touch samples are logged twice a second while in contact). During playback the touching part of the robot flashes red, and each part stays tinted by how often it has touched so far. The distance sensors scan a flat slice 45 mm above the floor. The camera points are what the lens looked at, in the colour of the surface: black floor, white lines, blue and green tiles, walls. "Robot's map" is the wall map the firmware built: orange = wall it believed, grey = still unknown.</p>
+    <p class="note">Robot's view: the same sensor readings placed from where the robot THOUGHT it was (cyan path, ghost outline), and its own stored occupancy grid (red columns = squares it believes are walls, taller = more sure; faint teal = floor it has seen is free). Where this disagrees with the truth, the robot's position was off. Collisions: each glowing ball is a spot the robot touched; it grows and turns from amber to red to magenta the more touches it collects (touch samples are logged twice a second while in contact). During playback the touching part of the robot flashes red, and each part stays tinted by how often it has touched so far. The distance sensors scan a flat slice 45 mm above the floor. The camera points are what the lens looked at, in the colour of the surface: black floor, white lines, blue and green tiles, walls. "Robot's map" is the wall map the firmware built: orange = wall it believed, grey = still unknown.</p>
   </div>
   <div class="box">
     <h2 id="rname">Run</h2>
@@ -89,8 +94,12 @@ td:last-child{text-align:right;font-variant-numeric:tabular-nums}
 const SENS = [['Front', '#ff5a5a'], ['Front-left 45°', '#ffa94d'], ['Front-right 45°', '#ffd43b'], ['Left 70°', '#69db7c'],
               ['Right 70°', '#38d9a9'], ['Left 90°', '#4dabf7'], ['Right 90°', '#9775fa'], ['Back', '#f783ac']];
 const LAYERS = [['tof', 'Distance sensors', '#5ee6c8'], ['cam', 'Camera', '#f1f3f5'], ['hits', 'Collisions', '#ff3b3b'], ['path', 'Robot path', '#ffe066'],
-                ['belief', "Robot's map", '#ff922b'], ['truth', 'True walls', '#868e96']];
-const on = {tof: true, cam: true, hits: true, path: true, belief: false, truth: true};
+                ['belief', "Robot's cell map", '#ff922b'], ['rv', "Robot's view: readings + its path", '#22b8cf'],
+                ['grid', "Robot's grid (stored map)", '#ff8787'], ['truth', 'True walls', '#868e96']];
+const on = {tof: true, cam: true, hits: true, path: true, belief: false, rv: false, grid: false, truth: true};
+const VIEWS = {truth: {tof: 1, cam: 1, hits: 1, path: 1, belief: 0, rv: 0, grid: 0, truth: 1},
+               robot: {tof: 0, cam: 0, hits: 0, path: 0, belief: 1, rv: 1, grid: 1, truth: 0},
+               both:  {tof: 1, cam: 0, hits: 1, path: 1, belief: 0, rv: 1, grid: 1, truth: 1}};
 const PART = {col_base: 'base / rear corners', col_deck: 'deck', col_canopy: 'canopy', col_pedestal: 'arm pedestal', col_mast: 'camera mast',
               col_jaw_l: 'left jaw', col_jaw_r: 'right jaw', col_boom_lo: 'arm boom', col_boom_hi: 'arm boom', col_arch: 'camera arch',
               col_wheel_l: 'left wheel', col_wheel_r: 'right wheel'};
@@ -216,6 +225,43 @@ function build() {
   });
   hg.userData.parts = (d.hits || []).map(h => [h[3] / 10, h[6]]);
   groups.hits = hg;
+  // the robot's view: its 8 readings placed from where IT thought it was, and that believed path + a ghost robot
+  const rg = new THREE.Group(); rg.userData.sub = [];
+  const rvp = d.rv || [];
+  for (let s = 0; s < 8; s++) {
+    const a = [];
+    for (let i = 0; i < rvp.length; i += 5) if (rvp[i + 3] === s) a.push(rvp[i], rvp[i + 1], rvp[i + 2], s, rvp[i + 4]);
+    const p = points(a, (v, c) => c.set(SENS[v][1]).lerp(new THREE.Color(0x22b8cf), 0.45), 0.011);
+    rg.add(p); rg.userData.sub.push(p);
+  }
+  const rpath = (d.rv_path || []);
+  const rl = new THREE.Line(new THREE.BufferGeometry().setFromPoints(rpath.length ? rpath.map(r => new THREE.Vector3(r[0] / 1000, r[1] / 1000, 0.006)) : [new THREE.Vector3()]),
+                            new THREE.LineBasicMaterial({color: 0x22b8cf}));
+  rl.userData.t = Float32Array.from(rpath.length ? rpath.map(r => r[3] / 10) : [0]);
+  rg.add(rl);
+  const ghost = new THREE.Group();
+  ghost.add(box(-0.0212, 0, 0.04, 0.1112, 0.0963, 0.05, 0x22b8cf, 0.35, true));
+  ghost.add(box(0.0595, 0.005, 0.03, 0.065, 0.084, 0.03, 0x22b8cf, 0.35, true));
+  rg.add(ghost); rg.userData.line = rl; rg.userData.ghost = ghost;
+  groups.rv = rg;
+  // the robot's own occupancy grid (what it stores): occupied squares as short red columns, clearly free floor faint
+  const gg = new THREE.Group();
+  const occ = d.grid_occ || [], fr = d.grid_free || [];
+  if (occ.length) {
+    const n = occ.length / 3, im = new THREE.InstancedMesh(new THREE.BoxGeometry(0.0095, 0.0095, 1), new THREE.MeshBasicMaterial({color: 0xffffff}), n);
+    const mtx = new THREE.Matrix4(), col = new THREE.Color();
+    for (let i = 0; i < n; i++) {
+      const v = occ[3 * i + 2], h = 0.02 + 0.08 * Math.min(1, (v - 35) / 65);
+      mtx.makeScale(1, 1, h); mtx.setPosition(occ[3 * i] / 1000, occ[3 * i + 1] / 1000, h / 2);
+      im.setMatrixAt(i, mtx); im.setColorAt(i, col.setHex(0xff8787).lerp(new THREE.Color(0xc92a2a), Math.min(1, (v - 35) / 65)));
+    }
+    gg.add(im);
+  }
+  if (fr.length) {
+    const a = []; for (let i = 0; i < fr.length; i += 2) a.push(fr[i], fr[i + 1], 1, 0, 0);
+    gg.add(points(a, (v, c) => c.setRGB(0.05, 0.32, 0.3), 0.009));
+  }
+  groups.grid = gg;
   for (const k in groups) scene.add(groups[k]);
   tmax = Math.max(1, d.duration);
   sections(); apply();
@@ -258,6 +304,13 @@ function apply() {
       else { b.material.color.copy(b.userData.base).lerp(cB, f); b.material.opacity = cnt[i] ? Math.max(b.userData.op, 0.5 + 0.4 * f) : b.userData.op; }
     });
   }
+  groups.rv.userData.sub.forEach((p, s) => { p.visible = sOn[s]; range(p.geometry, p.userData.t, t); });
+  {
+    const rl = groups.rv.userData.line, rk = Math.max(1, upto(t, rl.userData.t));
+    range(rl.geometry, rl.userData.t, t);
+    const rp = data.rv_path || [];
+    if (rp.length) { const q = rp[Math.min(rk, rp.length) - 1]; groups.rv.userData.ghost.position.set(q[0] / 1000, q[1] / 1000, 0); groups.rv.userData.ghost.rotation.z = q[2] * Math.PI / 180; }
+  }
   const {line, bot} = groups.path.userData;
   const k = Math.max(1, upto(t, line.userData.t));
   range(line.geometry, line.userData.t, t);
@@ -278,7 +331,8 @@ function stats() {
   $('rname').textContent = r.name;
   const rows = [['Simulator run', r.run], ['Maze result', r.result], ['Wall-touch samples', r.touches],
                 ['Distance-sensor points', r.tof_points.toLocaleString()], ['Camera points', r.cam_points.toLocaleString()],
-                ['Run length', `${data.duration.toFixed(0)} s`], ['Parts of the mission', (data.sections || []).map(x => x[0].split(':')[0]).join(', ') || '—']];
+                ['Run length', `${data.duration.toFixed(0)} s`],
+                ["Robot's view logged", (data.rv_path || []).length ? 'yes' : 'no (older firmware)'], ["Robot's grid saved", (data.grid_occ || []).length ? `${(data.grid_occ.length / 3).toLocaleString()} wall squares` : 'no (older firmware)'], ['Parts of the mission', (data.sections || []).map(x => x[0].split(':')[0]).join(', ') || '—']];
   const by = {};
   const PN = ['rear-left corner', 'rear-right corner', 'body left side', 'body right side', 'front', 'left jaw / arm', 'right jaw / arm', 'left wheel', 'right wheel', 'camera mast'];
   for (const h of data.hits || []) { const k = PN[h[6]] || PART[h[4]] || h[4]; by[k] = (by[k] || 0) + 1; }
@@ -307,6 +361,10 @@ function chips() {
 }
 $('layers').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; on[b.dataset.k] = !on[b.dataset.k]; chips(); apply(); });
 $('sensors').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const s = +b.dataset.s; sOn[s] = !sOn[s]; chips(); apply(); });
+$('views').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  Object.assign(on, Object.fromEntries(Object.entries(VIEWS[b.dataset.v]).map(([k, v]) => [k, !!v]))); chips(); apply();
+});
 $('presets').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   on.tof = b.dataset.p !== 'cam'; on.cam = b.dataset.p !== 'tof'; chips(); apply();
