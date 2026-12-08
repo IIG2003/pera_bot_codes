@@ -327,6 +327,27 @@ public:
                         return;
                     }
                 }
+                // Boxed in (after a brake or a stall next to a cube): if neither a 90 deg turn left nor right fits
+                // here with 6 mm to spare, back straight out first (the way it came is free), up to twice, and only
+                // then plan. 8 Dec: planning from here returned "no route", the fallback forgot the cube it had just
+                // seen, and the next plan turned on the spot into it (right jaw, 3 stalls in 10 s).
+                if (backouts_ < 2 && backout_on()) {
+                    const int keep = P.margin_cells;
+                    P.margin_cells = 1;
+                    const bool turn_room = P.sweep_clear(ax, ay, h, h + 1.5708f) || P.sweep_clear(ax, ay, h, h - 1.5708f);
+                    P.margin_cells = keep;
+                    const float back_room = tof_ok_b ? tof_b - 40.0f : 120.0f;
+                    if (!turn_room && back_room > 25.0f) {
+                        const float d = back_room > 80.0f ? 80.0f : back_room;
+                        ++backouts_;
+#ifdef PB_T1_TRACE
+                        std::fprintf(stderr, "[t1] t %.2f no room to turn at (%.0f,%.0f) hd %.0f: back straight out %.0f mm first (%d)\n",
+                                     t, ax, ay, h * 57.3f, d, backouts_);
+#endif
+                        C.move(-d); st = BackOff; t_state = t;
+                        return;
+                    }
+                }
                 if (before_plan) before_plan();   // motors off: planning blocks the control loop for a while
                 n = P.plan_route(ax, ay, h, kGoalX, kStageY, route, true, 1.5707963f);
                 if (n <= 0) n = P.plan_route(ax, ay, h, kGoalX, kGoalY, route);   // no staging route: straight to Red B
@@ -342,7 +363,8 @@ public:
                     //  1. forget what was LEARNED within 20 cm (drift and phantoms near the robot box it in)
                     //  2. drive reactively toward the goal a little (turn toward it if the turn fits, or creep on)
                     //  3. same failure spot again and again: stamp it a dead end so the routes go elsewhere
-                    if (fails_in_row == 2) { P.forget_near(ax, ay, 220.0f); t_state = t; return; }
+                    // (the cube right next to the robot is usually REAL: forget only after backing out was tried)
+                    if (fails_in_row == 2 && (backouts_ >= 2 || !backout_on())) { P.forget_near(ax, ay, 220.0f); t_state = t; return; }
                     // Fast escape well under the 15 s no-progress rulebook limit:
                     if (fails_in_row == 5 || fails_in_row == 11) { P.forget_near(ax, ay, 3000.0f); t_state = t; return; }
                     if (fails_in_row == 3 || fails_in_row == 6 || fails_in_row % 4 == 0) {
@@ -373,7 +395,7 @@ public:
                     t_state = t;
                     return;
                 }
-                fails_in_row = 0;
+                fails_in_row = 0; backouts_ = 0;
                 leg = 0;
                 plan_ver_ = P.map_version();
                 begin_leg(C, P);
@@ -426,8 +448,16 @@ public:
                 // 0 back away -> 1 look +25 deg -> 2 look -25 deg -> 3 back to the old heading -> plan
                 if (!C.done() && t - t_state < 3.0f) return;
                 const float now = C.heading_rad();
-                if (rec_phase_ == 0) { C.turn(25.0f); }
-                else if (rec_phase_ == 1) { C.turn(-50.0f); }
+                // the look-around turns only where they fit (a stalled robot is next to something by definition)
+                auto fits = [&](float dth) {
+                    const float ax = x + kAxle * std::cos(h), ay = y + kAxle * std::sin(h);
+                    const int keep = P.margin_cells; P.margin_cells = 0;
+                    const bool ok = P.sweep_clear(ax, ay, h, h + dth);
+                    P.margin_cells = keep; return ok;
+                };
+                const bool chk = backout_on();   // SIM_T1_BACKOUT=0: the old behaviour, for A/B tests
+                if (rec_phase_ == 0) { if (!chk || fits(0.436f)) C.turn(25.0f); else { rec_phase_ = 2; t_state = t; return; } }
+                else if (rec_phase_ == 1) { if (!chk || fits(-0.873f)) C.turn(-50.0f); }
                 else if (rec_phase_ == 2) { C.turn((rec_h_ - now) * 57.2958f); }
                 else {
                     const float ax = x + kAxle * std::cos(h), ay = y + kAxle * std::sin(h);
@@ -661,6 +691,15 @@ private:
     uint32_t plan_ver_ = 0;   // map version the current route was planned on
     int guard_id_ = -1;       // the sensor that last tripped the guard (trace)
     int stalls_ = 0, rec_phase_ = 0;   // stall recoveries; Recover step
+    int backouts_ = 0;                 // straight back-outs before planning since the last good plan
+    static bool backout_on() {
+#ifdef PB_SIM
+        static const bool on = !(std::getenv("SIM_T1_BACKOUT") && std::getenv("SIM_T1_BACKOUT")[0] == '0');
+        return on;
+#else
+        return true;
+#endif
+    }
     float rec_h_ = 0.0f;              // heading before the recovery
     bool tof_ok_b = false, tof_ok_f = false, localized = false, use_localize = false;
     sensing::TofFilter last_tf{};

@@ -54,7 +54,8 @@ def bench() -> float:
 
 
 @app.function(image=image, cpu=2.0, timeout=1800, max_containers=120)
-def run_one(mission: str, seed: int, limit: float, params: str, slowdown: float, mlp: str = '1', t_mac: float = 0.0) -> dict:
+def run_one(mission: str, seed: int, limit: float, params: str, slowdown: float, mlp: str = '1', t_mac: float = 0.0,
+            env_extra: str = '') -> dict:
     """One seeded run of `mission` with SIM_MAZE_PARAMS = params; returns regress.py's result for it.
     t_mac > 0: measure THIS container's CPU with the benchmark first and use 4 * t_mac / t_here (containers land on
     different hardware: one shared factor left some runs too slow - SLOW LOOPs in Trial 1)."""
@@ -64,6 +65,9 @@ def run_one(mission: str, seed: int, limit: float, params: str, slowdown: float,
                      for _ in range(2))
         slowdown = 4.0 * t_mac / t_here
     env = dict(os.environ, SIM_MAZE_PARAMS=params, SIM_CPU_SLOWDOWN=f'{slowdown:.3f}', SIM_ADAS_MLP=mlp, SIM_CPU_CLOCK='wall')
+    for kv in filter(None, env_extra.split(';')):   # e.g. "SIM_T1_BACKOUT=0;SIM_MAZE_SLIP=80"
+        k, _, v = kv.partition('=')
+        env[k.strip()] = v.strip()
     cmd = ['python', 'sim/physics/regress.py', '--bin', '/proj/sim/bin/stm32_sim_d4', '--mission', mission,
            '--runs', '1', '--seed0', str(seed), '--jobs', '1', '--limit', str(limit), '--label', label]
     t0 = time.time()

@@ -262,6 +262,8 @@ struct Tune {
     float arm_margin    = 0.0f;     // mm: gap kept between the arm / jaws and what the 3 front ToF see (0 = off)
     float exit_bias     = 0.0f;     // legs per cell: explore cells far from the exit first (0 = nearest first)
     float no_rev_unseen = 0.0f;     // 1 = never reverse into a cell not yet seen (turn to face it)
+    float reloc         = 0.0f;     // 1 = map-vs-sensor check (re-localize / avoid the move). OFF: 8 Dec 16 runs with it
+                                    //     (+ camera vote): 11/16, 1215 touches, 335 triggers vs 15/16, 319 without
 };
 inline Tune load_tune() {
     Tune p;
@@ -277,6 +279,7 @@ inline Tune load_tune() {
             else if (k == "mlp") p.mlp = v; else if (k == "sweep") p.sweep = v;
             else if (k == "sweep_margin") p.sweep_margin = v; else if (k == "arm_margin") p.arm_margin = v;
             else if (k == "exit_bias") p.exit_bias = v; else if (k == "no_rev_unseen") p.no_rev_unseen = v;
+            else if (k == "reloc") p.reloc = v;
             q += n; if (*q == ',') ++q; else break;
         }
         std::fprintf(stderr, "[tune] leg_steer_max %.3f spin_margin %.1f square_big %.3f square_step %.3f watch_s %.1f centre_gain %.4f centre_cap %.0f guard_gain %.4f mlp %.0f sweep %.0f sweep_margin %.1f\n",
@@ -893,6 +896,7 @@ private:
     //  1) re-localize: the visited cell within 2 cells whose known walls match all four sides seen now (only one)
     //  2) else believe the sensors: that side becomes a wall / open and the planner routes around it
     void check_map_vs_sensors(const Inputs &in, float fwd, const uint8_t obs[4]) {
+        if (tune().reloc < 0.5f) return;
         // three independent votes for "a wall right ahead": the front ToF, a 45 deg ToF lined up with it, the camera
         // (looking straight ahead, settled: where the floor ends). Two make a wall; all three settle it at once.
         const bool cam_ahead = in.cam_settled && std::fabs(in.cam_pan_deg) < 8.0f;
