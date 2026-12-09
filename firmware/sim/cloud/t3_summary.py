@@ -4,7 +4,7 @@ maze right, reached Trial 3, right target, piece placed (< 40 mm), board untouch
 import json, sys
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
-for f in sorted((ROOT / 'sim' / 'out' / 'cloud' / sys.argv[1]).glob('*.json')):
+for f in [f for f in sorted((ROOT / 'sim' / 'out' / 'cloud' / sys.argv[1]).glob('*.json')) if f.name != 'call_ids.json']:
     R = [r for r in json.loads(f.read_text()) if 'error' not in r]
     mz = [r for r in R if r.get('maze') and r.get('maze_truth') and all(r['maze'].get(k) == v for k, v in r['maze_truth'].items())]
     t3 = [r for r in R if (r.get('t3') or {}).get('result')]

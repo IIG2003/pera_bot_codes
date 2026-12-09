@@ -274,6 +274,14 @@ struct Tune {
                                     //     the same stalled square-up re-sent 10-30 times against a wall post).
                                     //     KEPT: 9 Dec Modal 32+32 same seeds: loop touches 170 -> 5, all touches
                                     //     857 -> 459, correct 25/32 both
+    float grid_reloc    = 0.0f;     // guard rail 2d: stopped twice where the map says open -> match the 8 ToF against the
+                                    //     robot's own occupancy grid over +-500 mm / +-6 deg, move the pose if one fit is
+                                    //     clearly best (the old check tried whole cells only; the viewer showed the robot
+                                    //     250-500 mm off at those moments)
+    float snap_gain     = 0.5f;     // guard rail W: share of the wall-angle correction applied per sense (1 = replace, the
+                                    //     old behaviour). 9 Dec Modal, maze 40+40 (seeds 1-40 / fresh 41-80): correct
+                                    //     35 -> 38 / 35 -> 39, touches 1136 -> 141 / 601 -> 117, lost runs 9 -> 1 / 5 -> 1;
+                                    //     full missions (41-80): clean 10 -> 20, placed 24 -> 32, touches 1250 -> 322
     float snap_gate     = 0.0f;     // guard rail H: deg a wall-angle snap may move the heading away from the gyro (0 = no
                                     //     limit, the old behaviour). OFF: 9 Dec Modal 64 runs it never fired - the
                                     //     exit heading error is not one big snap
@@ -302,7 +310,8 @@ inline Tune load_tune() {
             else if (k == "exit_bias") p.exit_bias = v; else if (k == "no_rev_unseen") p.no_rev_unseen = v;
             else if (k == "reloc") p.reloc = v; else if (k == "sq_flip") p.sq_flip = v;
             else if (k == "kept_ban") p.kept_ban = v; else if (k == "kept_recentre") p.kept_recentre = v;
-            else if (k == "snap_gate") p.snap_gate = v;
+            else if (k == "snap_gate") p.snap_gate = v; else if (k == "snap_gain") p.snap_gain = v;
+            else if (k == "grid_reloc") p.grid_reloc = v;
             q += n; if (*q == ',') ++q; else break;
         }
         std::fprintf(stderr, "[tune] leg_steer_max %.3f spin_margin %.1f square_big %.3f square_step %.3f watch_s %.1f centre_gain %.4f centre_cap %.0f guard_gain %.4f mlp %.0f sweep %.0f sweep_margin %.1f\n",
@@ -582,7 +591,8 @@ public:
                                                  t, rw, cw, sd, m.ban[rw][cw][sd]);
 #endif
                                 }
-                                if (tune().kept_recentre > 0.5f && !reverse && in.tof) kept_recentre(in);
+                                if (tune().grid_reloc > 0.5f && in.tof && grid_reloc(*in.tof)) { /* pose moved: re-plan */ }
+                                else if (tune().kept_recentre > 0.5f && !reverse && in.tof) kept_recentre(in);
                             }
                             kept_r_ = rw; kept_c_ = cw; kept_d_ = sd;
                         }
@@ -718,6 +728,52 @@ private:
     }
     int recentres_ = 0;
     bool sidestep_ = false;
+    // guard rail 2d: re-localize against the grid (coarse 50 mm / 3 deg over +-500 mm, +-6 deg; then 5 mm around the best)
+    bool grid_reloc(const sensing::TofFilter &tof) {
+        int used = 0;
+        const float now = grid_.mismatch(tof, x, y, th, used);
+        if (used < 5) return false;
+        float best = 1e9f, bx = x, by = y, bth = th;
+        float second = 1e9f;   // best score at least 100 mm from the best
+        struct C { float e, x, y; };
+        C top[6]; int nt = 0;
+        for (int k = -2; k <= 2; ++k) {
+            const float tt = th + static_cast<float>(k) * 0.0524f;
+            for (float dx = -500.0f; dx <= 500.0f; dx += 50.0f)
+                for (float dy = -500.0f; dy <= 500.0f; dy += 50.0f) {
+                    int u = 0;
+                    const float e = grid_.mismatch(tof, x + dx, y + dy, tt, u);
+                    if (u < 5) continue;
+                    if (e < best) {
+                        if (std::hypot(x + dx - bx, y + dy - by) > 100.0f) second = std::fmin(second, best);
+                        best = e; bx = x + dx; by = y + dy; bth = tt;
+                    } else if (std::hypot(x + dx - bx, y + dy - by) > 100.0f && e < second) second = e;
+                }
+        }
+        (void)top; (void)nt;
+        // fine search around the best
+        const float cx0 = bx, cy0 = by, ct0 = bth;
+        for (float dt = -0.035f; dt <= 0.036f; dt += 0.0175f)
+            for (float dx = -25.0f; dx <= 25.0f; dx += 5.0f)
+                for (float dy = -25.0f; dy <= 25.0f; dy += 5.0f) {
+                    int u = 0;
+                    const float e = grid_.mismatch(tof, cx0 + dx, cy0 + dy, ct0 + dt, u);
+                    if (u >= 5 && e < best) { best = e; bx = cx0 + dx; by = cy0 + dy; bth = ct0 + dt; }
+                }
+        const bool ok = best < 20.0f && best < 0.6f * now && second > 1.3f * best;
+#if defined(PB_SIM) && defined(PB_T1_TRACE)
+        double tx, ty, thd; phys::pose_arena(tx, ty, thd);
+        std::fprintf(stderr, "[maze] t %.2f grid re-localize at (%d,%d): now %.0f mm best %.0f second %.0f -> %s (%.0f,%.0f,%.0f) from (%.0f,%.0f,%.0f) | true body (%.0f,%.0f,%.0f)\n",
+                     t, r, c, now, best, second, ok ? "MOVED to" : "kept, best", bx, by, bth * 57.3f, x, y, th * 57.3f, tx - 220.0, ty - 1455.0, thd);
+#elif defined(PB_T1_TRACE)
+        std::fprintf(stderr, "[maze] t %.2f grid re-localize at (%d,%d): now %.0f mm best %.0f second %.0f -> %s\n", t, r, c, now, best, second, ok ? "MOVED" : "kept");
+#endif
+        if (!ok) return false;
+        x = bx; y = by; th = bth;
+        const int nr = static_cast<int>(std::lround(y / kPitch)), nc = static_cast<int>(std::lround(x / kPitch));
+        if (Map::inside(nr, nc)) { r = nr; c = nc; }
+        return true;
+    }
     static float centre_err(const sensing::Walls &w, bool &ok) {
         ok = true;
         if (w.both) return w.centre_err;
@@ -1187,13 +1243,22 @@ private:
                     th_new = th + (d > 0.0f ? 0.0174533f : -0.0174533f);
                 }
             }
-            th = th_new;
+            // guard rail W: blend, don't replace - the wall angle comes from two ToF whose hits are only 30-60 mm apart,
+            // so a few mm of range noise is several degrees; snapping fully put that noise straight into the heading
+            // (9 Dec cloud truth: median 5 deg, > 10 deg at 24 % of senses; blocking big snaps instead (H) did not help)
+            {
+                float d = th_new - th;
+                while (d > 3.14159265f) d -= 6.2831853f;
+                while (d < -3.14159265f) d += 6.2831853f;
+                th = th + tune().snap_gain * d;
+            }
         }
 #if defined(PB_SIM) && defined(PB_T1_TRACE)
         {   // simulator only: the believed heading before / after this sense vs the truth (sim/cloud heading diagnosis)
             double tx, ty, thd; phys::pose_arena(tx, ty, thd);
-            std::fprintf(stderr, "[maze] t %.2f truth (%d,%d): heading before %.1f after %.1f true %.1f (snap %s)\n", t, r, c,
-                         th_before * 57.2958f, th * 57.2958f, thd, hok ? "yes" : "no");
+            std::fprintf(stderr, "[maze] t %.2f truth (%d,%d): heading before %.1f after %.1f true %.1f (snap %s) pos (%.0f,%.0f) true (%.0f,%.0f)\n", t, r, c,
+                         th_before * 57.2958f, th * 57.2958f, thd, hok ? "yes" : "no", x, y,
+                         tx - 220.0 + 8.0 * std::cos(thd * 0.0174533), ty - 1455.0 + 8.0 * std::sin(thd * 0.0174533));
         }
 #endif
 #ifdef PB_T1_TRACE

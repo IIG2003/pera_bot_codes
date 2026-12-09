@@ -40,13 +40,48 @@ def main(name, specs):
     t_mac = float(subprocess.run([str(ROOT / 'sim' / 'bin' / 'bench')], capture_output=True, text=True).stdout.split()[0])
     arms, args = [], []
     for spec in specs:
-        label, mission, n, limit, params, env = (spec.split('|') + [''] * 6)[:6]
+        label, mission, n, limit, params, env, seed0 = (spec.split('|') + [''] * 7)[:7]
         arms.append((label, mission, int(n)))
-        for s in range(1, int(n) + 1):
+        s0 = int(seed0) if seed0 else 1          # optional 7th field: first seed (fresh seeds for a confirmation run)
+        for s in range(s0, s0 + int(n)):
             args.append((mission, s, float(limit), params, 4.0, '1', t_mac, env))
     t0 = time.time()
     print(f'{len(args)} runs on Modal ...', flush=True)
-    res = list(run_one.starmap(args, order_outputs=True, return_exceptions=True))
+    # each run is its own cloud job, its id saved at once: a dropped connection here (it happened 3 times on 9 Dec) only
+    # pauses the collecting - the jobs keep running in the cloud, and the results are fetched again with retries
+    ids_file = out / 'call_ids.json'
+    if ids_file.exists() and json.loads(ids_file.read_text()).get('args') == [list(a) for a in args]:
+        ids = json.loads(ids_file.read_text())['ids']
+        print(f'resuming {len(ids)} jobs already started', flush=True)
+    else:
+        ids = []
+        for a in args:
+            for attempt in range(10):
+                try:
+                    ids.append(run_one.spawn(*a).object_id); break
+                except Exception as e:   # network blip: wait, retry
+                    print(f'  spawn retry ({e.__class__.__name__})', flush=True); time.sleep(5 + 5 * attempt)
+        ids_file.write_text(json.dumps({'args': [list(a) for a in args], 'ids': ids}))
+    res = [None] * len(ids)
+    while any(r is None for r in res):
+        for i, cid in enumerate(ids):
+            if res[i] is not None:
+                continue
+            try:
+                res[i] = modal.FunctionCall.from_id(cid).get(timeout=0)
+            except TimeoutError:
+                continue
+            except modal.exception.OutputExpiredError as e:
+                res[i] = e
+            except Exception as e:
+                if 'Timeout' in e.__class__.__name__:
+                    continue
+                if e.__class__.__name__ in ('ConnectionError', 'StreamTerminatedError', 'GRPCError', 'OSError'):
+                    print(f'  connection problem ({e.__class__.__name__}): retrying', flush=True); time.sleep(10); continue
+                res[i] = e                      # the run itself failed
+        left = sum(r is None for r in res)
+        if left:
+            print(f'  {len(ids) - left}/{len(ids)} done', flush=True); time.sleep(20)
     print(f'done in {time.time() - t0:.0f} s\n', flush=True)
     k = 0
     for label, mission, n in arms:

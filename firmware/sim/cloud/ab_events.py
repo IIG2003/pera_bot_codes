@@ -50,7 +50,7 @@ def counts(ev):
 
 
 def main(name):
-    for f in sorted((ROOT / 'sim' / 'out' / 'cloud' / name).glob('*.json')):
+    for f in [f for f in sorted((ROOT / 'sim' / 'out' / 'cloud' / name).glob('*.json')) if f.name != 'call_ids.json']:
         runs = json.loads(f.read_text())
         tot = {}
         have = 0
