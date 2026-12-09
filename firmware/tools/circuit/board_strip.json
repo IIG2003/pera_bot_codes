@@ -7,6 +7,7 @@
   "pitch": 2.54,
   "x0_mm": 5.789999999999999,
   "y0_mm": 8.170000000000002,
+  "rows_from_bottom": false,
   "hole": "<col letter><row>, A1 top-left on the component side, rows go down"
  },
  "sockets": [

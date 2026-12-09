@@ -14,7 +14,11 @@ const out = new Function(data + `
     for (let n = 1; n <= 44; n++) for (const j of ['J2', 'J3'])
       sockets.push({ref: j, pin: n, hole: sockHole(j, n), mcu: (j === 'J2' ? J2P : J3P)[n - 1], net: (j === 'J2' ? J2N : J3N)[n] || null});
     res[kind] = {
-      board: {w_mm: BW, h_mm: BH, cols: COLS, rows: ROWS, pitch: P, x0_mm: MX, y0_mm: MY, hole: '<col letter><row>, A1 top-left on the component side, rows go down'},
+      board: {w_mm: BW, h_mm: BH, cols: COLS, rows: ROWS, pitch: P, x0_mm: MX, y0_mm: MY,
+              rows_from_bottom: kind === 'dot' && ROWS_FROM_BOTTOM,
+              hole: kind === 'dot' && ROWS_FROM_BOTTOM
+                ? '<col letter><row> as printed on our board: rows count from the BOTTOM - A30 top-left, A1 bottom-left on the component side'
+                : '<col letter><row>, A1 top-left on the component side, rows go down'},
       sockets, headers: HDRS.map(h => ({ref: h.ref, name: h.name, note: h.note, female: !!h.female, module: h.module || null, pins: h.pins.map(([hole, label, net]) => ({hole, label, net}))})),
       links: LINKS.map(L => L.k === 'bus' || L.k === 'bridge' ? {kind: L.k, holes: [L.a, L.b], net: L.net, why: L.why} : {kind: L.k, holes: L.path, net: L.net, why: L.why}),
       cuts: CUTS ? {drill: CUTS.drill, gap: CUTS.gap} : null,

@@ -7,622 +7,623 @@
   "pitch": 2.54,
   "x0_mm": 5.789999999999999,
   "y0_mm": 8.170000000000002,
-  "hole": "<col letter><row>, A1 top-left on the component side, rows go down"
+  "rows_from_bottom": true,
+  "hole": "<col letter><row> as printed on our board: rows count from the BOTTOM - A30 top-left, A1 bottom-left on the component side"
  },
  "sockets": [
   {
    "ref": "J2",
    "pin": 1,
-   "hole": "E1",
+   "hole": "T30",
    "mcu": "+5V",
    "net": "+5V"
   },
   {
    "ref": "J3",
    "pin": 1,
-   "hole": "S1",
+   "hole": "F30",
    "mcu": "3V3",
    "net": "MCU3V3"
   },
   {
    "ref": "J2",
    "pin": 2,
-   "hole": "F1",
+   "hole": "S30",
    "mcu": "+5V",
    "net": "+5V"
   },
   {
    "ref": "J3",
    "pin": 2,
-   "hole": "T1",
+   "hole": "E30",
    "mcu": "3V3",
    "net": "MCU3V3"
   },
   {
    "ref": "J2",
    "pin": 3,
-   "hole": "E2",
+   "hole": "T29",
    "mcu": "3V3",
    "net": "MCU3V3"
   },
   {
    "ref": "J3",
    "pin": 3,
-   "hole": "S2",
+   "hole": "F29",
    "mcu": "GND",
    "net": "GND"
   },
   {
    "ref": "J2",
    "pin": 4,
-   "hole": "F2",
+   "hole": "S29",
    "mcu": "3V3",
    "net": "MCU3V3"
   },
   {
    "ref": "J3",
    "pin": 4,
-   "hole": "T2",
+   "hole": "E29",
    "mcu": "GND",
    "net": "GND"
   },
   {
    "ref": "J2",
    "pin": 5,
-   "hole": "E3",
+   "hole": "T28",
    "mcu": "GND",
    "net": "GND"
   },
   {
    "ref": "J3",
    "pin": 5,
-   "hole": "S3",
+   "hole": "F28",
    "mcu": "VDDA",
    "net": null
   },
   {
    "ref": "J2",
    "pin": 6,
-   "hole": "F3",
+   "hole": "S28",
    "mcu": "GND",
    "net": "GND"
   },
   {
    "ref": "J3",
    "pin": 6,
-   "hole": "T3",
+   "hole": "E28",
    "mcu": "VREF+",
    "net": null
   },
   {
    "ref": "J2",
    "pin": 7,
-   "hole": "E4",
+   "hole": "T27",
    "mcu": "PD9",
    "net": "MOT_AIN2"
   },
   {
    "ref": "J3",
    "pin": 7,
-   "hole": "S4",
+   "hole": "F27",
    "mcu": "PB15",
    "net": "JOY_UP"
   },
   {
    "ref": "J2",
    "pin": 8,
-   "hole": "F4",
+   "hole": "S27",
    "mcu": "PD8",
    "net": "MOT_AIN1"
   },
   {
    "ref": "J3",
    "pin": 8,
-   "hole": "T4",
+   "hole": "E27",
    "mcu": "PB14",
    "net": "XSHUT8"
   },
   {
    "ref": "J2",
    "pin": 9,
-   "hole": "E5",
+   "hole": "T26",
    "mcu": "PD11",
    "net": "MOT_BIN2"
   },
   {
    "ref": "J3",
    "pin": 9,
-   "hole": "S5",
+   "hole": "F26",
    "mcu": "PB13",
    "net": "JOY_DWN"
   },
   {
    "ref": "J2",
    "pin": 10,
-   "hole": "F5",
+   "hole": "S26",
    "mcu": "PD10",
    "net": "MOT_BIN1"
   },
   {
    "ref": "J3",
    "pin": 10,
-   "hole": "T5",
+   "hole": "E26",
    "mcu": "PB12",
    "net": "XSHUT7"
   },
   {
    "ref": "J2",
    "pin": 11,
-   "hole": "E6",
+   "hole": "T25",
    "mcu": "PD13",
    "net": null
   },
   {
    "ref": "J3",
    "pin": 11,
-   "hole": "S6",
+   "hole": "F25",
    "mcu": "PB11",
    "net": "JOY_LFT"
   },
   {
    "ref": "J2",
    "pin": 12,
-   "hole": "F6",
+   "hole": "S25",
    "mcu": "PD12",
    "net": "MOT_STBY"
   },
   {
    "ref": "J3",
    "pin": 12,
-   "hole": "T6",
+   "hole": "E25",
    "mcu": "PB10",
    "net": "XSHUT6"
   },
   {
    "ref": "J2",
    "pin": 13,
-   "hole": "E7",
+   "hole": "T24",
    "mcu": "PD15",
    "net": "MOT_PWMB"
   },
   {
    "ref": "J3",
    "pin": 13,
-   "hole": "S7",
+   "hole": "F24",
    "mcu": "PE15",
    "net": "JOY_RHT"
   },
   {
    "ref": "J2",
    "pin": 14,
-   "hole": "F7",
+   "hole": "S24",
    "mcu": "PD14",
    "net": "MOT_PWMA"
   },
   {
    "ref": "J3",
    "pin": 14,
-   "hole": "T7",
+   "hole": "E24",
    "mcu": "PE14",
    "net": "XSHUT5"
   },
   {
    "ref": "J2",
    "pin": 15,
-   "hole": "E8",
+   "hole": "T23",
    "mcu": "PC7",
    "net": "ENC_L_B"
   },
   {
    "ref": "J3",
    "pin": 15,
-   "hole": "S8",
+   "hole": "F23",
    "mcu": "PE13",
    "net": "JOY_MID"
   },
   {
    "ref": "J2",
    "pin": 16,
-   "hole": "F8",
+   "hole": "S23",
    "mcu": "PC6",
    "net": "ENC_L_A"
   },
   {
    "ref": "J3",
    "pin": 16,
-   "hole": "T8",
+   "hole": "E23",
    "mcu": "PE12",
    "net": "XSHUT4"
   },
   {
    "ref": "J2",
    "pin": 17,
-   "hole": "E9",
+   "hole": "T22",
    "mcu": "PC9",
    "net": null
   },
   {
    "ref": "J3",
    "pin": 17,
-   "hole": "S9",
+   "hole": "F22",
    "mcu": "PE11",
    "net": "JOY_SET"
   },
   {
    "ref": "J2",
    "pin": 18,
-   "hole": "F9",
+   "hole": "S22",
    "mcu": "PC8",
    "net": null
   },
   {
    "ref": "J3",
    "pin": 18,
-   "hole": "T9",
+   "hole": "E22",
    "mcu": "PE10",
    "net": "XSHUT3"
   },
   {
    "ref": "J2",
    "pin": 19,
-   "hole": "E10",
+   "hole": "T21",
    "mcu": "PA9",
    "net": "ENC_R_B"
   },
   {
    "ref": "J3",
    "pin": 19,
-   "hole": "S10",
+   "hole": "F21",
    "mcu": "PE9",
    "net": "JOY_RST"
   },
   {
    "ref": "J2",
    "pin": 20,
-   "hole": "F10",
+   "hole": "S21",
    "mcu": "PA8",
    "net": "ENC_R_A"
   },
   {
    "ref": "J3",
    "pin": 20,
-   "hole": "T10",
+   "hole": "E21",
    "mcu": "PE8",
    "net": "XSHUT2"
   },
   {
    "ref": "J2",
    "pin": 21,
-   "hole": "E11",
+   "hole": "T20",
    "mcu": "PA11",
    "net": null
   },
   {
    "ref": "J3",
    "pin": 21,
-   "hole": "S11",
+   "hole": "F20",
    "mcu": "PE7",
    "net": "LED_R"
   },
   {
    "ref": "J2",
    "pin": 22,
-   "hole": "F11",
+   "hole": "S20",
    "mcu": "PA10",
    "net": null
   },
   {
    "ref": "J3",
    "pin": 22,
-   "hole": "T11",
+   "hole": "E20",
    "mcu": "PB2",
    "net": "XSHUT1"
   },
   {
    "ref": "J2",
    "pin": 23,
-   "hole": "E12",
+   "hole": "T19",
    "mcu": "PA15",
    "net": "SERVO4"
   },
   {
    "ref": "J3",
    "pin": 23,
-   "hole": "S12",
+   "hole": "F19",
    "mcu": "PB1",
    "net": "LED_G"
   },
   {
    "ref": "J2",
    "pin": 24,
-   "hole": "F12",
+   "hole": "S19",
    "mcu": "PA12",
    "net": null
   },
   {
    "ref": "J3",
    "pin": 24,
-   "hole": "T12",
+   "hole": "E19",
    "mcu": "PB0",
    "net": "QTR_D8"
   },
   {
    "ref": "J2",
    "pin": 25,
-   "hole": "E13",
+   "hole": "T18",
    "mcu": "PC11",
    "net": null
   },
   {
    "ref": "J3",
    "pin": 25,
-   "hole": "S13",
+   "hole": "F18",
    "mcu": "PC5",
    "net": null
   },
   {
    "ref": "J2",
    "pin": 26,
-   "hole": "F13",
+   "hole": "S18",
    "mcu": "PC10",
    "net": null
   },
   {
    "ref": "J3",
    "pin": 26,
-   "hole": "T13",
+   "hole": "E18",
    "mcu": "PC4",
    "net": "QTR_D7"
   },
   {
    "ref": "J2",
    "pin": 27,
-   "hole": "E14",
+   "hole": "T17",
    "mcu": "PD0",
    "net": null
   },
   {
    "ref": "J3",
    "pin": 27,
-   "hole": "S14",
+   "hole": "F17",
    "mcu": "PA7",
    "net": "LED_B"
   },
   {
    "ref": "J2",
    "pin": 28,
-   "hole": "F14",
+   "hole": "S17",
    "mcu": "PC12",
    "net": null
   },
   {
    "ref": "J3",
    "pin": 28,
-   "hole": "T14",
+   "hole": "E17",
    "mcu": "PA6",
    "net": "QTR_D6"
   },
   {
    "ref": "J2",
    "pin": 29,
-   "hole": "E15",
+   "hole": "T16",
    "mcu": "PD2",
    "net": null
   },
   {
    "ref": "J3",
    "pin": 29,
-   "hole": "S15",
+   "hole": "F16",
    "mcu": "PA5",
    "net": null
   },
   {
    "ref": "J2",
    "pin": 30,
-   "hole": "F15",
+   "hole": "S16",
    "mcu": "PD1",
    "net": null
   },
   {
    "ref": "J3",
    "pin": 30,
-   "hole": "T15",
+   "hole": "E16",
    "mcu": "PA4",
    "net": "QTR_D5"
   },
   {
    "ref": "J2",
    "pin": 31,
-   "hole": "E16",
+   "hole": "T15",
    "mcu": "PD4",
    "net": null
   },
   {
    "ref": "J3",
    "pin": 31,
-   "hole": "S16",
+   "hole": "F15",
    "mcu": "PA3",
    "net": null
   },
   {
    "ref": "J2",
    "pin": 32,
-   "hole": "F16",
+   "hole": "S15",
    "mcu": "PD3",
    "net": null
   },
   {
    "ref": "J3",
    "pin": 32,
-   "hole": "T16",
+   "hole": "E15",
    "mcu": "PA2",
    "net": "QTR_D4"
   },
   {
    "ref": "J2",
    "pin": 33,
-   "hole": "E17",
+   "hole": "T14",
    "mcu": "PD6",
    "net": "UART2_RX"
   },
   {
    "ref": "J3",
    "pin": 33,
-   "hole": "S17",
+   "hole": "F14",
    "mcu": "PA1",
    "net": null
   },
   {
    "ref": "J2",
    "pin": 34,
-   "hole": "F17",
+   "hole": "S14",
    "mcu": "PD5",
    "net": "UART2_TX"
   },
   {
    "ref": "J3",
    "pin": 34,
-   "hole": "T17",
+   "hole": "E14",
    "mcu": "PA0",
    "net": "QTR_D3"
   },
   {
    "ref": "J2",
    "pin": 35,
-   "hole": "E18",
+   "hole": "T13",
    "mcu": "PB3",
    "net": "SERVO3"
   },
   {
    "ref": "J3",
    "pin": 35,
-   "hole": "S18",
+   "hole": "F13",
    "mcu": "PC3",
    "net": null
   },
   {
    "ref": "J2",
    "pin": 36,
-   "hole": "F18",
+   "hole": "S13",
    "mcu": "PD7",
    "net": null
   },
   {
    "ref": "J3",
    "pin": 36,
-   "hole": "T18",
+   "hole": "E13",
    "mcu": "PC2",
    "net": "QTR_D2"
   },
   {
    "ref": "J2",
    "pin": 37,
-   "hole": "E19",
+   "hole": "T12",
    "mcu": "PB5",
    "net": "SERVO2"
   },
   {
    "ref": "J3",
    "pin": 37,
-   "hole": "S19",
+   "hole": "F12",
    "mcu": "PC1",
    "net": null
   },
   {
    "ref": "J2",
    "pin": 38,
-   "hole": "F19",
+   "hole": "S12",
    "mcu": "PB4",
    "net": "SERVO1"
   },
   {
    "ref": "J3",
    "pin": 38,
-   "hole": "T19",
+   "hole": "E12",
    "mcu": "PC0",
    "net": "QTR_D1"
   },
   {
    "ref": "J2",
    "pin": 39,
-   "hole": "E20",
+   "hole": "T11",
    "mcu": "PB7",
    "net": "I2C4_SDA"
   },
   {
    "ref": "J3",
    "pin": 39,
-   "hole": "S20",
+   "hole": "F11",
    "mcu": "PC13",
    "net": null
   },
   {
    "ref": "J2",
    "pin": 40,
-   "hole": "F20",
+   "hole": "S11",
    "mcu": "PB6",
    "net": "I2C4_SCL"
   },
   {
    "ref": "J3",
    "pin": 40,
-   "hole": "T20",
+   "hole": "E11",
    "mcu": "PE6",
    "net": "QTR_IR"
   },
   {
    "ref": "J2",
    "pin": 41,
-   "hole": "E21",
+   "hole": "T10",
    "mcu": "PB9",
    "net": "I2C1_SDA"
   },
   {
    "ref": "J3",
    "pin": 41,
-   "hole": "S21",
+   "hole": "F10",
    "mcu": "PE5",
    "net": null
   },
   {
    "ref": "J2",
    "pin": 42,
-   "hole": "F21",
+   "hole": "S10",
    "mcu": "PB8",
    "net": "I2C1_SCL"
   },
   {
    "ref": "J3",
    "pin": 42,
-   "hole": "T21",
+   "hole": "E10",
    "mcu": "PE4",
    "net": null
   },
   {
    "ref": "J2",
    "pin": 43,
-   "hole": "E22",
+   "hole": "T9",
    "mcu": "PE1",
    "net": null
   },
   {
    "ref": "J3",
    "pin": 43,
-   "hole": "S22",
+   "hole": "F9",
    "mcu": "PE3",
    "net": null
   },
   {
    "ref": "J2",
    "pin": 44,
-   "hole": "F22",
+   "hole": "S9",
    "mcu": "PE0",
    "net": null
   },
   {
    "ref": "J3",
    "pin": 44,
-   "hole": "T22",
+   "hole": "E9",
    "mcu": "PE2",
    "net": null
   }
@@ -631,22 +632,22 @@
   {
    "ref": "UA",
    "name": "AMS1117 3.3 V, aux sensors",
-   "note": "Female 1×3: GND A1 · OUT B1 · IN C1 (OUT is the middle pin; turn the module so IN faces the DevEBox). Feeds the left 3V3 rail B2–B20: TB6612 logic, encoders, MPU-6050, OLED (~35 mA).",
+   "note": "Female 1×3: GND X30 · OUT W30 · IN V30 (OUT is the middle pin; turn the module so IN faces the DevEBox). Feeds the right 3V3 rail W29–W11: TB6612 logic, encoders, MPU-6050, OLED (~35 mA).",
    "female": true,
    "module": null,
    "pins": [
     {
-     "hole": "A1",
+     "hole": "X30",
      "label": "GND",
      "net": "GND"
     },
     {
-     "hole": "B1",
+     "hole": "W30",
      "label": "OUT",
      "net": "+3V3"
     },
     {
-     "hole": "C1",
+     "hole": "V30",
      "label": "IN",
      "net": "+5V"
     }
@@ -655,22 +656,22 @@
   {
    "ref": "UT",
    "name": "AMS1117 3.3 V, ToF sensors",
-   "note": "Female 1×3: IN V28 · OUT W28 · GND X28. Feeds the ToF rail (B21–B29, row 29, W column): 8× VL53L0X (~160 mA, peaks ~300 mA).",
+   "note": "Female 1×3: IN C3 · OUT B3 · GND A3. Feeds the ToF rail (W10–W2, row 2, B column): 8× VL53L0X (~160 mA, peaks ~300 mA).",
    "female": true,
    "module": null,
    "pins": [
     {
-     "hole": "V28",
+     "hole": "C3",
      "label": "IN",
      "net": "+5V"
     },
     {
-     "hole": "W28",
+     "hole": "B3",
      "label": "OUT",
      "net": "+3V3T"
     },
     {
-     "hole": "X28",
+     "hole": "A3",
      "label": "GND",
      "net": "GND"
     }
@@ -679,52 +680,52 @@
   {
    "ref": "JM",
    "name": "TB6612 motor driver",
-   "note": "1×4 on row 4 + 2×3 below (D6 left empty). Cable to the driver in the base.",
+   "note": "1×4 on row 27 + 2×3 below (U25 left empty). Cable to the driver in the base.",
    "female": false,
    "module": null,
    "pins": [
     {
-     "hole": "A4",
+     "hole": "X27",
      "label": "GND",
      "net": "GND"
     },
     {
-     "hole": "B4",
+     "hole": "W27",
      "label": "3V3",
      "net": "+3V3"
     },
     {
-     "hole": "C4",
+     "hole": "V27",
      "label": "AIN1",
      "net": "MOT_AIN1"
     },
     {
-     "hole": "D4",
+     "hole": "U27",
      "label": "AIN2",
      "net": "MOT_AIN2"
     },
     {
-     "hole": "C5",
+     "hole": "V26",
      "label": "BIN1",
      "net": "MOT_BIN1"
     },
     {
-     "hole": "D5",
+     "hole": "U26",
      "label": "BIN2",
      "net": "MOT_BIN2"
     },
     {
-     "hole": "C6",
+     "hole": "V25",
      "label": "STBY",
      "net": "MOT_STBY"
     },
     {
-     "hole": "C7",
+     "hole": "V24",
      "label": "PWMA",
      "net": "MOT_PWMA"
     },
     {
-     "hole": "D7",
+     "hole": "U24",
      "label": "PWMB",
      "net": "MOT_PWMB"
     }
@@ -738,22 +739,22 @@
    "module": null,
    "pins": [
     {
-     "hole": "A8",
+     "hole": "X23",
      "label": "GND",
      "net": "GND"
     },
     {
-     "hole": "B8",
+     "hole": "W23",
      "label": "3V3",
      "net": "+3V3"
     },
     {
-     "hole": "C8",
+     "hole": "V23",
      "label": "C1",
      "net": "ENC_L_A"
     },
     {
-     "hole": "D8",
+     "hole": "U23",
      "label": "C2",
      "net": "ENC_L_B"
     }
@@ -767,22 +768,22 @@
    "module": null,
    "pins": [
     {
-     "hole": "A10",
+     "hole": "X21",
      "label": "GND",
      "net": "GND"
     },
     {
-     "hole": "B10",
+     "hole": "W21",
      "label": "3V3",
      "net": "+3V3"
     },
     {
-     "hole": "C10",
+     "hole": "V21",
      "label": "C1",
      "net": "ENC_R_A"
     },
     {
-     "hole": "D10",
+     "hole": "U21",
      "label": "C2",
      "net": "ENC_R_B"
     }
@@ -791,27 +792,27 @@
   {
    "ref": "JCAM",
    "name": "ESP32-CAM UART",
-   "note": "C17 → ESP IO14, D17 ← ESP IO13. Pin B17 is 3V3: leave it unconnected at the camera end.",
+   "note": "V14 → ESP IO14, U14 ← ESP IO13. Pin W14 is 3V3: leave it unconnected at the camera end.",
    "female": false,
    "module": null,
    "pins": [
     {
-     "hole": "A17",
+     "hole": "X14",
      "label": "GND",
      "net": "GND"
     },
     {
-     "hole": "B17",
+     "hole": "W14",
      "label": "(3V3)",
      "net": null
     },
     {
-     "hole": "C17",
+     "hole": "V14",
      "label": "TX",
      "net": "UART2_TX"
     },
     {
-     "hole": "D17",
+     "hole": "U14",
      "label": "RX",
      "net": "UART2_RX"
     }
@@ -825,17 +826,17 @@
    "module": null,
    "pins": [
     {
-     "hole": "A19",
+     "hole": "X12",
      "label": "GND",
      "net": "GND"
     },
     {
-     "hole": "C19",
+     "hole": "V12",
      "label": "S1",
      "net": "SERVO1"
     },
     {
-     "hole": "D19",
+     "hole": "U12",
      "label": "S2",
      "net": "SERVO2"
     }
@@ -849,12 +850,12 @@
    "module": null,
    "pins": [
     {
-     "hole": "A18",
+     "hole": "X13",
      "label": "GND",
      "net": "GND"
     },
     {
-     "hole": "D18",
+     "hole": "U13",
      "label": "S3",
      "net": "SERVO3"
     }
@@ -868,12 +869,12 @@
    "module": null,
    "pins": [
     {
-     "hole": "A12",
+     "hole": "X19",
      "label": "GND",
      "net": "GND"
     },
     {
-     "hole": "D12",
+     "hole": "U19",
      "label": "S4",
      "net": "SERVO4"
     }
@@ -887,22 +888,22 @@
    "module": null,
    "pins": [
     {
-     "hole": "A20",
+     "hole": "X11",
      "label": "GND",
      "net": "GND"
     },
     {
-     "hole": "B20",
+     "hole": "W11",
      "label": "3V3",
      "net": "+3V3"
     },
     {
-     "hole": "C20",
+     "hole": "V11",
      "label": "SCL",
      "net": "I2C4_SCL"
     },
     {
-     "hole": "D20",
+     "hole": "U11",
      "label": "SDA",
      "net": "I2C4_SDA"
     }
@@ -916,22 +917,22 @@
    "module": null,
    "pins": [
     {
-     "hole": "A21",
+     "hole": "X10",
      "label": "GND",
      "net": "GND"
     },
     {
-     "hole": "B21",
+     "hole": "W10",
      "label": "3V3",
      "net": "+3V3T"
     },
     {
-     "hole": "C21",
+     "hole": "V10",
      "label": "SCL",
      "net": "I2C1_SCL"
     },
     {
-     "hole": "D21",
+     "hole": "U10",
      "label": "SDA",
      "net": "I2C1_SDA"
     }
@@ -945,42 +946,42 @@
    "module": null,
    "pins": [
     {
-     "hole": "V3",
+     "hole": "C28",
      "label": "COM",
      "net": "GND"
     },
     {
-     "hole": "V4",
+     "hole": "C27",
      "label": "UP",
      "net": "JOY_UP"
     },
     {
-     "hole": "V5",
+     "hole": "C26",
      "label": "DWN",
      "net": "JOY_DWN"
     },
     {
-     "hole": "V6",
+     "hole": "C25",
      "label": "LFT",
      "net": "JOY_LFT"
     },
     {
-     "hole": "V7",
+     "hole": "C24",
      "label": "RHT",
      "net": "JOY_RHT"
     },
     {
-     "hole": "V8",
+     "hole": "C23",
      "label": "MID",
      "net": "JOY_MID"
     },
     {
-     "hole": "V9",
+     "hole": "C22",
      "label": "SET",
      "net": "JOY_SET"
     },
     {
-     "hole": "V10",
+     "hole": "C21",
      "label": "RST",
      "net": "JOY_RST"
     }
@@ -988,28 +989,28 @@
   },
   {
    "ref": "JLED",
-   "name": "RGB SMD 5050 LED (Alphatronic E18 / KY-009, stands upright)",
-   "note": "Female 1×4 at H26–K26: B (PA7) · G (PB1) · R (PE7) · - (GND). Pins plug straight down; 5050 SMD LED faces away from the DevEBox (out the rear mesh). IMPORTANT: No on-board resistors — wire external series resistors inline (R: 100–150 Ω, G/B: 22–47 Ω at 3.3 V)!",
-   "female": true,
-   "module": "ky016",
+   "name": "RGB LED lead (roof module KY-009 / E18)",
+   "note": "Male 1×4 at Q5–N5: B (PA7) · G (PB1) · R (PE7) · - (GND). A 4-wire female-female Dupont lead runs up to the RGB 5050 LED module in the roof (Alphatronic E18 / KY-009, - R G B). The module has NO resistors: fit them inline in the lead (R: 100–150 Ω, G / B: 22–47 Ω at 3.3 V), or the LED and the STM32 pins are overloaded.",
+   "female": false,
+   "module": null,
    "pins": [
     {
-     "hole": "H26",
+     "hole": "Q5",
      "label": "B",
      "net": "LED_B"
     },
     {
-     "hole": "I26",
+     "hole": "P5",
      "label": "G",
      "net": "LED_G"
     },
     {
-     "hole": "J26",
+     "hole": "O5",
      "label": "R",
      "net": "LED_R"
     },
     {
-     "hole": "K26",
+     "hole": "N5",
      "label": "-",
      "net": "GND"
     }
@@ -1018,47 +1019,47 @@
   {
    "ref": "JXS",
    "name": "ToF XSHUT 8…1",
-   "note": "U4 = sensor 8 down to U11 = sensor 1.",
+   "note": "D27 = sensor 8 down to D20 = sensor 1.",
    "female": false,
    "module": null,
    "pins": [
     {
-     "hole": "U4",
+     "hole": "D27",
      "label": "X8",
      "net": "XSHUT8"
     },
     {
-     "hole": "U5",
+     "hole": "D26",
      "label": "X7",
      "net": "XSHUT7"
     },
     {
-     "hole": "U6",
+     "hole": "D25",
      "label": "X6",
      "net": "XSHUT6"
     },
     {
-     "hole": "U7",
+     "hole": "D24",
      "label": "X5",
      "net": "XSHUT5"
     },
     {
-     "hole": "U8",
+     "hole": "D23",
      "label": "X4",
      "net": "XSHUT4"
     },
     {
-     "hole": "U9",
+     "hole": "D22",
      "label": "X3",
      "net": "XSHUT3"
     },
     {
-     "hole": "U10",
+     "hole": "D21",
      "label": "X2",
      "net": "XSHUT2"
     },
     {
-     "hole": "U11",
+     "hole": "D20",
      "label": "X1",
      "net": "XSHUT1"
     }
@@ -1067,52 +1068,52 @@
   {
    "ref": "JQTR",
    "name": "QTR-8RC signals",
-   "note": "D8 at U12 down to D1 at U19, LED control at U20. Power from JQP.",
+   "note": "D8 at D19 down to D1 at D12, LED control at D11. Power from JQP.",
    "female": false,
    "module": null,
    "pins": [
     {
-     "hole": "U12",
+     "hole": "D19",
      "label": "D8",
      "net": "QTR_D8"
     },
     {
-     "hole": "U13",
+     "hole": "D18",
      "label": "D7",
      "net": "QTR_D7"
     },
     {
-     "hole": "U14",
+     "hole": "D17",
      "label": "D6",
      "net": "QTR_D6"
     },
     {
-     "hole": "U15",
+     "hole": "D16",
      "label": "D5",
      "net": "QTR_D5"
     },
     {
-     "hole": "U16",
+     "hole": "D15",
      "label": "D4",
      "net": "QTR_D4"
     },
     {
-     "hole": "U17",
+     "hole": "D14",
      "label": "D3",
      "net": "QTR_D3"
     },
     {
-     "hole": "U18",
+     "hole": "D13",
      "label": "D2",
      "net": "QTR_D2"
     },
     {
-     "hole": "U19",
+     "hole": "D12",
      "label": "D1",
      "net": "QTR_D1"
     },
     {
-     "hole": "U20",
+     "hole": "D11",
      "label": "IR",
      "net": "QTR_IR"
     }
@@ -1121,22 +1122,22 @@
   {
    "ref": "JPWR",
    "name": "Power in (5 V buck)",
-   "note": "Rows 27–30: +5V · (empty) · 3V3 · GND. Feed 5 V + GND here.",
+   "note": "Rows 4–1: +5V · (empty) · 3V3 · GND. Feed 5 V + GND here.",
    "female": false,
    "module": null,
    "pins": [
     {
-     "hole": "D27",
+     "hole": "U4",
      "label": "+5V",
      "net": "+5V"
     },
     {
-     "hole": "D29",
+     "hole": "U2",
      "label": "3V3T",
      "net": "+3V3T"
     },
     {
-     "hole": "D30",
+     "hole": "U1",
      "label": "GND",
      "net": "GND"
     }
@@ -1150,17 +1151,17 @@
    "module": null,
    "pins": [
     {
-     "hole": "J27",
+     "hole": "O4",
      "label": "+5V",
      "net": "+5V"
     },
     {
-     "hole": "J29",
+     "hole": "O2",
      "label": "3V3T",
      "net": "+3V3T"
     },
     {
-     "hole": "J30",
+     "hole": "O1",
      "label": "GND",
      "net": "GND"
     }
@@ -1174,17 +1175,17 @@
    "module": null,
    "pins": [
     {
-     "hole": "N27",
+     "hole": "K4",
      "label": "+5V",
      "net": "+5V"
     },
     {
-     "hole": "N29",
+     "hole": "K2",
      "label": "3V3T",
      "net": "+3V3T"
     },
     {
-     "hole": "N30",
+     "hole": "K1",
      "label": "GND",
      "net": "GND"
     }
@@ -1198,17 +1199,17 @@
    "module": null,
    "pins": [
     {
-     "hole": "R27",
+     "hole": "G4",
      "label": "+5V",
      "net": "+5V"
     },
     {
-     "hole": "R29",
+     "hole": "G2",
      "label": "3V3T",
      "net": "+3V3T"
     },
     {
-     "hole": "R30",
+     "hole": "G1",
      "label": "GND",
      "net": "GND"
     }
@@ -1219,17 +1220,8 @@
   {
    "kind": "bus",
    "holes": [
-    "A1",
-    "A30"
-   ],
-   "net": "GND",
-   "why": "GND rail, left edge"
-  },
-  {
-   "kind": "bus",
-   "holes": [
-    "X1",
-    "X30"
+    "X30",
+    "X1"
    ],
    "net": "GND",
    "why": "GND rail, right edge"
@@ -1238,7 +1230,16 @@
    "kind": "bus",
    "holes": [
     "A30",
-    "X30"
+    "A1"
+   ],
+   "net": "GND",
+   "why": "GND rail, left edge"
+  },
+  {
+   "kind": "bus",
+   "holes": [
+    "X1",
+    "A1"
    ],
    "net": "GND",
    "why": "GND rail, bottom edge (joins both sides)"
@@ -1246,35 +1247,35 @@
   {
    "kind": "bus",
    "holes": [
-    "B2",
-    "B20"
+    "W29",
+    "W11"
    ],
    "net": "+3V3",
-   "why": "aux 3V3 rail, left top (from UA). Stop at B20: B21 is the ToF rail"
+   "why": "aux 3V3 rail, right top (from UA). Stop at W11: W10 is the ToF rail"
   },
   {
    "kind": "bus",
    "holes": [
-    "B21",
-    "B29"
+    "W10",
+    "W2"
    ],
    "net": "+3V3T",
-   "why": "ToF 3V3 rail, left bottom (from UT). Keep B20 and B21 apart"
+   "why": "ToF 3V3 rail, right bottom (from UT). Keep W11 and W10 apart"
   },
   {
    "kind": "bus",
    "holes": [
-    "W1",
-    "W29"
+    "B30",
+    "B2"
    ],
    "net": "+3V3T",
-   "why": "ToF 3V3 rail, right (UT OUT sits on it at W28)"
+   "why": "ToF 3V3 rail, left (UT OUT sits on it at B3)"
   },
   {
    "kind": "bus",
    "holes": [
-    "B29",
-    "W29"
+    "W2",
+    "B2"
    ],
    "net": "+3V3T",
    "why": "ToF 3V3 rail, bottom (joins both sides)"
@@ -1282,8 +1283,8 @@
   {
    "kind": "bus",
    "holes": [
-    "C27",
-    "V27"
+    "V4",
+    "C4"
    ],
    "net": "+5V",
    "why": "+5V bus"
@@ -1291,8 +1292,8 @@
   {
    "kind": "bus",
    "holes": [
-    "C1",
-    "E1"
+    "V30",
+    "T30"
    ],
    "net": "+5V",
    "why": "J2 pin 1 (+5V) to UA IN"
@@ -1300,8 +1301,8 @@
   {
    "kind": "bridge",
    "holes": [
-    "B1",
-    "B2"
+    "W30",
+    "W29"
    ],
    "net": "+3V3",
    "why": "UA OUT onto the aux 3V3 rail"
@@ -1309,8 +1310,8 @@
   {
    "kind": "bridge",
    "holes": [
-    "V27",
-    "V28"
+    "C4",
+    "C3"
    ],
    "net": "+5V",
    "why": "+5V bus to UT IN"
@@ -1318,45 +1319,45 @@
   {
    "kind": "jumper",
    "holes": [
-    "E3",
-    "A3"
+    "T28",
+    "X28"
    ],
    "net": "GND",
-   "why": "J2 pin 5 (GND) to the left GND rail, over B3"
+   "why": "J2 pin 5 (GND) to the right GND rail, over W28"
   },
   {
    "kind": "jumper",
    "holes": [
-    "T2",
-    "X2"
+    "E29",
+    "A29"
    ],
    "net": "GND",
-   "why": "J3 pin 4 (GND) to the right GND rail, over W2"
+   "why": "J3 pin 4 (GND) to the left GND rail, over B29"
   },
   {
    "kind": "jumper",
    "holes": [
-    "F1",
-    "G1",
-    "G27"
+    "S30",
+    "R30",
+    "R4"
    ],
    "net": "+5V",
-   "why": "J2 pin 2 (+5V) down column G (under the DevEBox) to the +5V bus"
+   "why": "J2 pin 2 (+5V) down column R (under the DevEBox) to the +5V bus"
   },
   {
    "kind": "jumper",
    "holes": [
-    "V3",
-    "X3"
+    "C28",
+    "A28"
    ],
    "net": "GND",
-   "why": "Joystick COM to GND, over W3"
+   "why": "Joystick COM to GND, over B28"
   },
   {
    "kind": "jumper",
    "holes": [
-    "S14",
-    "H26"
+    "F17",
+    "Q5"
    ],
    "net": "LED_B",
    "why": "J3 pin 27 (PA7) to JLED B via 22–47 Ω series resistor, under the DevEBox"
@@ -1364,8 +1365,8 @@
   {
    "kind": "jumper",
    "holes": [
-    "S12",
-    "I26"
+    "F19",
+    "P5"
    ],
    "net": "LED_G",
    "why": "J3 pin 23 (PB1) to JLED G via 22–47 Ω series resistor, under the DevEBox"
@@ -1373,8 +1374,8 @@
   {
    "kind": "jumper",
    "holes": [
-    "S11",
-    "J26"
+    "F20",
+    "O5"
    ],
    "net": "LED_R",
    "why": "J3 pin 21 (PE7) to JLED R via 100–150 Ω series resistor, under the DevEBox"
@@ -1382,17 +1383,17 @@
   {
    "kind": "jumper",
    "holes": [
-    "K26",
-    "K30"
+    "N5",
+    "N1"
    ],
    "net": "GND",
-   "why": "JLED - (GND) down to the GND bus (row 30), over the +5V and 3V3T buses"
+   "why": "JLED - (GND) down to the GND bus (row 1), over the +5V and 3V3T buses"
   },
   {
    "kind": "bridge",
    "holes": [
-    "E4",
-    "D4"
+    "T27",
+    "U27"
    ],
    "net": "MOT_AIN2",
    "why": "J2 pin 7 (PD9)"
@@ -1400,17 +1401,17 @@
   {
    "kind": "jumper",
    "holes": [
-    "F4",
-    "C4"
+    "S27",
+    "V27"
    ],
    "net": "MOT_AIN1",
-   "why": "J2 pin 8 (PD8), over D4/E4"
+   "why": "J2 pin 8 (PD8), over U27/T27"
   },
   {
    "kind": "bridge",
    "holes": [
-    "E5",
-    "D5"
+    "T26",
+    "U26"
    ],
    "net": "MOT_BIN2",
    "why": "J2 pin 9 (PD11)"
@@ -1418,26 +1419,26 @@
   {
    "kind": "jumper",
    "holes": [
-    "F5",
-    "C5"
+    "S26",
+    "V26"
    ],
    "net": "MOT_BIN1",
-   "why": "J2 pin 10 (PD10), over D5/E5"
+   "why": "J2 pin 10 (PD10), over U26/T26"
   },
   {
    "kind": "jumper",
    "holes": [
-    "F6",
-    "C6"
+    "S25",
+    "V25"
    ],
    "net": "MOT_STBY",
-   "why": "J2 pin 12 (PD12), over D6/E6"
+   "why": "J2 pin 12 (PD12), over U25/T25"
   },
   {
    "kind": "bridge",
    "holes": [
-    "E7",
-    "D7"
+    "T24",
+    "U24"
    ],
    "net": "MOT_PWMB",
    "why": "J2 pin 13 (PD15)"
@@ -1445,17 +1446,17 @@
   {
    "kind": "jumper",
    "holes": [
-    "F7",
-    "C7"
+    "S24",
+    "V24"
    ],
    "net": "MOT_PWMA",
-   "why": "J2 pin 14 (PD14), over D7/E7"
+   "why": "J2 pin 14 (PD14), over U24/T24"
   },
   {
    "kind": "bridge",
    "holes": [
-    "E8",
-    "D8"
+    "T23",
+    "U23"
    ],
    "net": "ENC_L_B",
    "why": "J2 pin 15 (PC7)"
@@ -1463,17 +1464,17 @@
   {
    "kind": "jumper",
    "holes": [
-    "F8",
-    "C8"
+    "S23",
+    "V23"
    ],
    "net": "ENC_L_A",
-   "why": "J2 pin 16 (PC6), over D8/E8"
+   "why": "J2 pin 16 (PC6), over U23/T23"
   },
   {
    "kind": "bridge",
    "holes": [
-    "E10",
-    "D10"
+    "T21",
+    "U21"
    ],
    "net": "ENC_R_B",
    "why": "J2 pin 19 (PA9)"
@@ -1481,299 +1482,11 @@
   {
    "kind": "jumper",
    "holes": [
-    "F10",
-    "C10"
+    "S21",
+    "V21"
    ],
    "net": "ENC_R_A",
-   "why": "J2 pin 20 (PA8), over D10/E10"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "E12",
-    "D12"
-   ],
-   "net": "SERVO4",
-   "why": "J2 pin 23 (PA15)"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "E17",
-    "D17"
-   ],
-   "net": "UART2_RX",
-   "why": "J2 pin 33 (PD6)"
-  },
-  {
-   "kind": "jumper",
-   "holes": [
-    "F17",
-    "C17"
-   ],
-   "net": "UART2_TX",
-   "why": "J2 pin 34 (PD5), over D17/E17"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "E18",
-    "D18"
-   ],
-   "net": "SERVO3",
-   "why": "J2 pin 35 (PB3)"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "E19",
-    "D19"
-   ],
-   "net": "SERVO2",
-   "why": "J2 pin 37 (PB5)"
-  },
-  {
-   "kind": "jumper",
-   "holes": [
-    "F19",
-    "C19"
-   ],
-   "net": "SERVO1",
-   "why": "J2 pin 38 (PB4), over D19/E19"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "E20",
-    "D20"
-   ],
-   "net": "I2C4_SDA",
-   "why": "J2 pin 39 (PB7)"
-  },
-  {
-   "kind": "jumper",
-   "holes": [
-    "F20",
-    "C20"
-   ],
-   "net": "I2C4_SCL",
-   "why": "J2 pin 40 (PB6), over D20/E20"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "E21",
-    "D21"
-   ],
-   "net": "I2C1_SDA",
-   "why": "J2 pin 41 (PB9)"
-  },
-  {
-   "kind": "jumper",
-   "holes": [
-    "F21",
-    "C21"
-   ],
-   "net": "I2C1_SCL",
-   "why": "J2 pin 42 (PB8), over D21/E21"
-  },
-  {
-   "kind": "jumper",
-   "holes": [
-    "S4",
-    "V4"
-   ],
-   "net": "JOY_UP",
-   "why": "J3 pin 7 (PB15), over T4/U4"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "T4",
-    "U4"
-   ],
-   "net": "XSHUT8",
-   "why": "J3 pin 8 (PB14)"
-  },
-  {
-   "kind": "jumper",
-   "holes": [
-    "S5",
-    "V5"
-   ],
-   "net": "JOY_DWN",
-   "why": "J3 pin 9 (PB13), over T5/U5"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "T5",
-    "U5"
-   ],
-   "net": "XSHUT7",
-   "why": "J3 pin 10 (PB12)"
-  },
-  {
-   "kind": "jumper",
-   "holes": [
-    "S6",
-    "V6"
-   ],
-   "net": "JOY_LFT",
-   "why": "J3 pin 11 (PB11), over T6/U6"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "T6",
-    "U6"
-   ],
-   "net": "XSHUT6",
-   "why": "J3 pin 12 (PB10)"
-  },
-  {
-   "kind": "jumper",
-   "holes": [
-    "S7",
-    "V7"
-   ],
-   "net": "JOY_RHT",
-   "why": "J3 pin 13 (PE15), over T7/U7"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "T7",
-    "U7"
-   ],
-   "net": "XSHUT5",
-   "why": "J3 pin 14 (PE14)"
-  },
-  {
-   "kind": "jumper",
-   "holes": [
-    "S8",
-    "V8"
-   ],
-   "net": "JOY_MID",
-   "why": "J3 pin 15 (PE13), over T8/U8"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "T8",
-    "U8"
-   ],
-   "net": "XSHUT4",
-   "why": "J3 pin 16 (PE12)"
-  },
-  {
-   "kind": "jumper",
-   "holes": [
-    "S9",
-    "V9"
-   ],
-   "net": "JOY_SET",
-   "why": "J3 pin 17 (PE11), over T9/U9"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "T9",
-    "U9"
-   ],
-   "net": "XSHUT3",
-   "why": "J3 pin 18 (PE10)"
-  },
-  {
-   "kind": "jumper",
-   "holes": [
-    "S10",
-    "V10"
-   ],
-   "net": "JOY_RST",
-   "why": "J3 pin 19 (PE9), over T10/U10"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "T10",
-    "U10"
-   ],
-   "net": "XSHUT2",
-   "why": "J3 pin 20 (PE8)"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "T11",
-    "U11"
-   ],
-   "net": "XSHUT1",
-   "why": "J3 pin 22 (PB2)"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "T12",
-    "U12"
-   ],
-   "net": "QTR_D8",
-   "why": "J3 pin 24 (PB0)"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "T13",
-    "U13"
-   ],
-   "net": "QTR_D7",
-   "why": "J3 pin 26 (PC4)"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "T14",
-    "U14"
-   ],
-   "net": "QTR_D6",
-   "why": "J3 pin 28 (PA6)"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "T15",
-    "U15"
-   ],
-   "net": "QTR_D5",
-   "why": "J3 pin 30 (PA4)"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "T16",
-    "U16"
-   ],
-   "net": "QTR_D4",
-   "why": "J3 pin 32 (PA2)"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "T17",
-    "U17"
-   ],
-   "net": "QTR_D3",
-   "why": "J3 pin 34 (PA0)"
-  },
-  {
-   "kind": "bridge",
-   "holes": [
-    "T18",
-    "U18"
-   ],
-   "net": "QTR_D2",
-   "why": "J3 pin 36 (PC2)"
+   "why": "J2 pin 20 (PA8), over U21/T21"
   },
   {
    "kind": "bridge",
@@ -1781,14 +1494,302 @@
     "T19",
     "U19"
    ],
+   "net": "SERVO4",
+   "why": "J2 pin 23 (PA15)"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "T14",
+    "U14"
+   ],
+   "net": "UART2_RX",
+   "why": "J2 pin 33 (PD6)"
+  },
+  {
+   "kind": "jumper",
+   "holes": [
+    "S14",
+    "V14"
+   ],
+   "net": "UART2_TX",
+   "why": "J2 pin 34 (PD5), over U14/T14"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "T13",
+    "U13"
+   ],
+   "net": "SERVO3",
+   "why": "J2 pin 35 (PB3)"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "T12",
+    "U12"
+   ],
+   "net": "SERVO2",
+   "why": "J2 pin 37 (PB5)"
+  },
+  {
+   "kind": "jumper",
+   "holes": [
+    "S12",
+    "V12"
+   ],
+   "net": "SERVO1",
+   "why": "J2 pin 38 (PB4), over U12/T12"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "T11",
+    "U11"
+   ],
+   "net": "I2C4_SDA",
+   "why": "J2 pin 39 (PB7)"
+  },
+  {
+   "kind": "jumper",
+   "holes": [
+    "S11",
+    "V11"
+   ],
+   "net": "I2C4_SCL",
+   "why": "J2 pin 40 (PB6), over U11/T11"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "T10",
+    "U10"
+   ],
+   "net": "I2C1_SDA",
+   "why": "J2 pin 41 (PB9)"
+  },
+  {
+   "kind": "jumper",
+   "holes": [
+    "S10",
+    "V10"
+   ],
+   "net": "I2C1_SCL",
+   "why": "J2 pin 42 (PB8), over U10/T10"
+  },
+  {
+   "kind": "jumper",
+   "holes": [
+    "F27",
+    "C27"
+   ],
+   "net": "JOY_UP",
+   "why": "J3 pin 7 (PB15), over E27/D27"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "E27",
+    "D27"
+   ],
+   "net": "XSHUT8",
+   "why": "J3 pin 8 (PB14)"
+  },
+  {
+   "kind": "jumper",
+   "holes": [
+    "F26",
+    "C26"
+   ],
+   "net": "JOY_DWN",
+   "why": "J3 pin 9 (PB13), over E26/D26"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "E26",
+    "D26"
+   ],
+   "net": "XSHUT7",
+   "why": "J3 pin 10 (PB12)"
+  },
+  {
+   "kind": "jumper",
+   "holes": [
+    "F25",
+    "C25"
+   ],
+   "net": "JOY_LFT",
+   "why": "J3 pin 11 (PB11), over E25/D25"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "E25",
+    "D25"
+   ],
+   "net": "XSHUT6",
+   "why": "J3 pin 12 (PB10)"
+  },
+  {
+   "kind": "jumper",
+   "holes": [
+    "F24",
+    "C24"
+   ],
+   "net": "JOY_RHT",
+   "why": "J3 pin 13 (PE15), over E24/D24"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "E24",
+    "D24"
+   ],
+   "net": "XSHUT5",
+   "why": "J3 pin 14 (PE14)"
+  },
+  {
+   "kind": "jumper",
+   "holes": [
+    "F23",
+    "C23"
+   ],
+   "net": "JOY_MID",
+   "why": "J3 pin 15 (PE13), over E23/D23"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "E23",
+    "D23"
+   ],
+   "net": "XSHUT4",
+   "why": "J3 pin 16 (PE12)"
+  },
+  {
+   "kind": "jumper",
+   "holes": [
+    "F22",
+    "C22"
+   ],
+   "net": "JOY_SET",
+   "why": "J3 pin 17 (PE11), over E22/D22"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "E22",
+    "D22"
+   ],
+   "net": "XSHUT3",
+   "why": "J3 pin 18 (PE10)"
+  },
+  {
+   "kind": "jumper",
+   "holes": [
+    "F21",
+    "C21"
+   ],
+   "net": "JOY_RST",
+   "why": "J3 pin 19 (PE9), over E21/D21"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "E21",
+    "D21"
+   ],
+   "net": "XSHUT2",
+   "why": "J3 pin 20 (PE8)"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "E20",
+    "D20"
+   ],
+   "net": "XSHUT1",
+   "why": "J3 pin 22 (PB2)"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "E19",
+    "D19"
+   ],
+   "net": "QTR_D8",
+   "why": "J3 pin 24 (PB0)"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "E18",
+    "D18"
+   ],
+   "net": "QTR_D7",
+   "why": "J3 pin 26 (PC4)"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "E17",
+    "D17"
+   ],
+   "net": "QTR_D6",
+   "why": "J3 pin 28 (PA6)"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "E16",
+    "D16"
+   ],
+   "net": "QTR_D5",
+   "why": "J3 pin 30 (PA4)"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "E15",
+    "D15"
+   ],
+   "net": "QTR_D4",
+   "why": "J3 pin 32 (PA2)"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "E14",
+    "D14"
+   ],
+   "net": "QTR_D3",
+   "why": "J3 pin 34 (PA0)"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "E13",
+    "D13"
+   ],
+   "net": "QTR_D2",
+   "why": "J3 pin 36 (PC2)"
+  },
+  {
+   "kind": "bridge",
+   "holes": [
+    "E12",
+    "D12"
+   ],
    "net": "QTR_D1",
    "why": "J3 pin 38 (PC0)"
   },
   {
    "kind": "bridge",
    "holes": [
-    "T20",
-    "U20"
+    "E11",
+    "D11"
    ],
    "net": "QTR_IR",
    "why": "J3 pin 40 (PE6)"

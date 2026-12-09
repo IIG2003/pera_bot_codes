@@ -84,7 +84,7 @@ svg text{font-family:"IBM Plex Mono",monospace}
 <header class="bar">
   <div>
     <h1>PeraBots controller board</h1>
-    <p id="sub">7 × 9 cm green double-sided prototype board, 24 × 30 holes at 2.54 mm. Hole names: column letter + row number (A1 top-left on the component side). <a href="schematic.html">Schematic</a> · <a href="shopping.html">Shopping list</a></p>
+    <p id="sub">7 × 9 cm green double-sided prototype board, 24 × 30 holes at 2.54 mm. Hole names: column letter + row number as printed on our board: rows count from the bottom (A30 top-left, A1 bottom-left on the component side). <a href="schematic.html">Schematic</a> · <a href="shopping.html">Shopping list</a></p>
   </div>
   <div class="ctl">
     <span class="seg" role="group" aria-label="Board type">
@@ -128,8 +128,8 @@ svg text{font-family:"IBM Plex Mono",monospace}
     <h2 style="margin-top:18px">Before you solder</h2>
     <ul style="margin:0;padding-left:18px">
       <li>Header spacing: the carrier netlist puts the DevEBox headers 32.76 mm apart on the inside rows, which is 12.9 holes. The layout uses 13 holes (columns F and S). Female sockets flex the 0.26 mm. Solder both sockets with the DevEBox plugged in so they line up.</li>
-      <li>Orientation: the DevEBox pins marked 5V / 3V3 / GND on J2 sit at E1–F3. Check the silkscreen before soldering the sockets.</li>
-      <li>3.3 V (dot board): the sensors run from two AMS1117 modules in female sockets. UA (A1–C1) feeds the aux rail B2–B20: TB6612 logic, encoders, MPU-6050 and OLED, about 35 mA. UT (V28–X28) feeds the ToF rail (B21–B29, row 29, column W): 8× VL53L0X, about 160 mA with peaks near 300 mA. The STM32 stays on the DevEBox's own regulator; its 3V3 pins (E2, F2, S1, T1) are not connected to either rail. Never join two regulator outputs.</li>
+      <li><b>Dot board = mirror image, STM32 chip side DOWN.</b> Our DevEBox has its male pins soldered on the chip side, so it plugs in with the chip facing the dot board. Turned over, its J2 header (the 5V / 3V3 / GND pins) is on the <b>right</b>: J2 pins 1–6 sit at T30–S28, J3 at the left (F/E). Before soldering the sockets, push the DevEBox onto them chip-down and check that its 5V pins land on T30/S30. The other chip-down way round (turned end to end) puts its 3.3 V on the I2C lines: there is only one right way in.</li>
+      <li>3.3 V (dot board): the sensors run from two AMS1117 modules in female sockets. UA (X30–V30) feeds the aux rail W29–W11: TB6612 logic, encoders, MPU-6050 and OLED, about 35 mA. UT (C3–A3) feeds the ToF rail (W10–W2, row 2, column B): 8× VL53L0X, about 160 mA with peaks near 300 mA. The STM32 stays on the DevEBox's own regulator; its 3V3 pins (T29, S29, F30, E30) are not connected to either rail. Never join two regulator outputs.</li>
       <li>Power: 5 V comes in at JPWR from the buck converter. With USB plugged in as well, the USB 5 V back-feeds the buck. Unplug the battery while flashing over USB, or fit a Schottky diode in the JPWR +5 V lead.</li>
       <li>Jumpers run on the bottom side in insulated wire (30 AWG wire-wrap or thin hook-up wire). Rails and buses are bare tinned wire laid along the holes and soldered at every pad.</li>
       <li>Other board sizes work too: change <span class="mono">COLS</span>/<span class="mono">ROWS</span> at the top of the script. The check below re-runs on load.</li>
@@ -149,12 +149,18 @@ svg text{font-family:"IBM Plex Mono",monospace}
 const COLS = 24, ROWS = 30, P = 2.54, BW = 70, BH = 90;            // 7 x 9 cm, 24 x 30 holes
 const MX = (BW - (COLS - 1) * P) / 2, MY = (BH - (ROWS - 1) * P) / 2;
 const LET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-const id = (c, r) => LET[c] + (r + 1);
-const parse = h => [LET.indexOf(h[0]), +h.slice(1) - 1];
+// Row names. OUR dot board prints its row numbers from the BOTTOM (30 at the top, 1 at the bottom; letters A-X left to
+// right), so the dot design is named that way ('printed'). The data below is written top-first (row 1 = top) and converted
+// once (dotH, in the MIRROR block); while the dot board is built / drawn NAMING = 'printed'. Names only: no hole moves.
+const ROWS_FROM_BOTTOM = true;
+let NAMING = 'top';
+const idTop = (c, r) => LET[c] + (r + 1);
+const id = (c, r) => LET[c] + (NAMING === 'printed' ? ROWS - r : r + 1);
+const parse = h => [LET.indexOf(h[0]), NAMING === 'printed' ? ROWS - +h.slice(1) : +h.slice(1) - 1];
 const cx = c => MX + c * P, cy = r => MY + r * P;
 
 // ================================ DESIGN DATA ================================================
-// DevEBox headers (KiCad carrier netlist). J2: odd pins column E (outer), even F (inner).
+// DevEBox headers (KiCad carrier netlist), as on the ORIGINAL (unmirrored) drawing. J2: odd pins column E (outer), even F (inner).
 // J3: odd pins column S (inner), even T (outer). Pin n sits in row (n-1)/2.
 const J2N = {1:'+5V',2:'+5V',3:'MCU3V3',4:'MCU3V3',5:'GND',6:'GND',7:'MOT_AIN2',8:'MOT_AIN1',9:'MOT_BIN2',10:'MOT_BIN1',12:'MOT_STBY',13:'MOT_PWMB',14:'MOT_PWMA',
   15:'ENC_L_B',16:'ENC_L_A',19:'ENC_R_B',20:'ENC_R_A',23:'SERVO4',33:'UART2_RX',34:'UART2_TX',35:'SERVO3',37:'SERVO2',38:'SERVO1',39:'I2C4_SDA',40:'I2C4_SCL',41:'I2C1_SDA',42:'I2C1_SCL'};
@@ -162,7 +168,9 @@ const J2P = ['+5V','+5V','3V3','3V3','GND','GND','PD9','PD8','PD11','PD10','PD13
 const J3N = {1:'MCU3V3',2:'MCU3V3',3:'GND',4:'GND',7:'JOY_UP',8:'XSHUT8',9:'JOY_DWN',10:'XSHUT7',11:'JOY_LFT',12:'XSHUT6',13:'JOY_RHT',14:'XSHUT5',15:'JOY_MID',16:'XSHUT4',
   17:'JOY_SET',18:'XSHUT3',19:'JOY_RST',20:'XSHUT2',21:'LED_R',22:'XSHUT1',23:'LED_G',27:'LED_B',24:'QTR_D8',26:'QTR_D7',28:'QTR_D6',30:'QTR_D5',32:'QTR_D4',34:'QTR_D3',36:'QTR_D2',38:'QTR_D1',40:'QTR_IR'};
 const J3P = ['3V3','3V3','GND','GND','VDDA','VREF+','PB15','PB14','PB13','PB12','PB11','PB10','PE15','PE14','PE13','PE12','PE11','PE10','PE9','PE8','PE7','PB2','PB1','PB0','PC5','PC4','PA7','PA6','PA5','PA4','PA3','PA2','PA1','PA0','PC3','PC2','PC1','PC0','PC13','PE6','PE5','PE4','PE3','PE2'];
-const sockHole = (j, n) => j === 'J2' ? id(n % 2 ? 4 : 5, (n - 1) >> 1) : id(n % 2 ? 18 : 19, (n - 1) >> 1);
+const sockHole0 = (j, n) => j === 'J2' ? idTop(n % 2 ? 4 : 5, (n - 1) >> 1) : idTop(n % 2 ? 18 : 19, (n - 1) >> 1);
+// dot board: mirrored (see MIRROR_DOT below) - J2 then sits in columns T (odd) / S (even), J3 in F (odd) / E (even)
+const sockHole = (j, n) => KIND === 'dot' ? dotH(sockHole0(j, n)) : sockHole0(j, n);
 
 // Male headers on the top side: [hole, pin label, net]  (net null = pin present, not connected)
 const HDRS_DOT = [
@@ -185,8 +193,8 @@ const HDRS_DOT = [
    pins:[['A21','GND','GND'],['B21','3V3','+3V3T'],['C21','SCL','I2C1_SCL'],['D21','SDA','I2C1_SDA']]},
   {ref:'JJOY', name:'5-way joystick', side:'R', note:'Same order as the module header: COM UP DWN LFT RHT MID SET RST (top to bottom).',
    pins:[['V3','COM','GND'],['V4','UP','JOY_UP'],['V5','DWN','JOY_DWN'],['V6','LFT','JOY_LFT'],['V7','RHT','JOY_RHT'],['V8','MID','JOY_MID'],['V9','SET','JOY_SET'],['V10','RST','JOY_RST']]},
-  {ref:'JLED', name:'RGB SMD 5050 LED (Alphatronic E18 / KY-009, stands upright)', side:'B', female:true, module:'ky016',
-   note:'Female 1×4 at H26–K26: B (PA7) · G (PB1) · R (PE7) · - (GND). Pins plug straight down; 5050 SMD LED faces away from the DevEBox (out the rear mesh). IMPORTANT: No on-board resistors — wire external series resistors inline (R: 100–150 Ω, G/B: 22–47 Ω at 3.3 V)!',
+  {ref:'JLED', name:'RGB LED lead (roof module KY-009 / E18)', side:'B',
+   note:'Male 1×4 at H26–K26: B (PA7) · G (PB1) · R (PE7) · - (GND). A 4-wire female-female Dupont lead runs up to the RGB 5050 LED module in the roof (Alphatronic E18 / KY-009, - R G B). The module has NO resistors: fit them inline in the lead (R: 100–150 Ω, G / B: 22–47 Ω at 3.3 V), or the LED and the STM32 pins are overloaded.',
    pins:[['H26','B','LED_B'],['I26','G','LED_G'],['J26','R','LED_R'],['K26','-','GND']]},
   {ref:'JXS', name:'ToF XSHUT 8…1', side:'R', note:'U4 = sensor 8 down to U11 = sensor 1.',
    pins:[['U4','X8','XSHUT8'],['U5','X7','XSHUT7'],['U6','X6','XSHUT6'],['U7','X5','XSHUT5'],['U8','X4','XSHUT4'],['U9','X3','XSHUT3'],['U10','X2','XSHUT2'],['U11','X1','XSHUT1']]},
@@ -238,6 +246,39 @@ for (const [n, net] of Object.entries(J3N)) {
 // Joined inside the DevEBox itself (its power planes): counted by the check, not drawn or built
 const BOARD_LINKS = [['E1','F1','+5V'],['E2','F2','MCU3V3'],['E3','F3','GND'],['S1','T1','MCU3V3'],['S2','T2','GND'],['F2','S1','MCU3V3'],['F3','S2','GND']]
   .map(([a, b, net]) => ({k:'board', path:[a, b], net, why:'inside the DevEBox'}));
+
+// ---- DOT BOARD MIRRORED: our DevEBox has its male pins soldered on the CHIP side, so it plugs in chip side DOWN
+// (facing the dot board). Turned over like that its pins come out mirrored left-right, so the whole dot-board layout is
+// the mirror image of the original drawing (column A <-> X, B <-> W, ...; rows unchanged). Every connector keeps its
+// signal and its STM32 pin; only the holes move. Unmirrored, J2's 5 V pins would land on the 3.3 V rail.
+// The stripboard design is not mirrored.
+const MIRROR_DOT = true;
+const mirH = h => LET[COLS - 1 - LET.indexOf(h[0])] + h.slice(1);
+const rowP = n => ROWS + 1 - n;                                        // top-first row number -> printed (from the bottom)
+const dotH = h => { const m = MIRROR_DOT ? mirH(h) : h; return ROWS_FROM_BOTTOM ? m[0] + rowP(+m.slice(1)) : m; };
+const mirTxt = t => {
+  if (!t || t === 'GND · 3V3 · C1 · C2') return t;                       // encoder channel names, not holes
+  t = t.replace(/(?<![A-Za-z0-9])([A-X])([1-9]|[12][0-9]|30)(?![0-9A-Za-z])(?! pin)(?! at)(?! lift| grip| tilt| pan)(?! \/ KY)/g,
+                (m, c, r) => dotH(c + r));
+  t = t.replace(/column ([A-X])\b/g, (m, c) => 'column ' + mirH(c + '1').slice(0, 1))
+       .replace(/\b([A-X]) column\b/g, (m, c) => mirH(c + '1').slice(0, 1) + ' column');
+  if (ROWS_FROM_BOTTOM)                                                 // 'row 4', 'Rows 27–30' -> printed numbers
+    t = t.replace(/\b([Rr]ows?) (\d{1,2})(?:–(\d{1,2}))?/g, (m, w, a, b) => b ? `${w} ${rowP(+a)}–${rowP(+b)}` : `${w} ${rowP(+a)}`);
+  return t.replace(/\bleft\b(?! empty)/g, '\u0000').replace(/\bright\b/g, 'left').replace(/\u0000/g, 'right');
+};
+const BOARD_LINKS_M = BOARD_LINKS.map(L => ({...L, path: L.path.map(dotH)}));
+if (MIRROR_DOT) {
+  for (const h of HDRS_DOT) {
+    h.pins = h.pins.map(([hole, lab, net]) => [dotH(hole), lab, net]);
+    h.side = {L: 'R', R: 'L'}[h.side] || h.side;
+    h.note = mirTxt(h.note);
+  }
+  for (const L of LINKS_DOT) {
+    if (L.a) { L.a = dotH(L.a); L.b = dotH(L.b); }
+    if (L.path) L.path = L.path.map(dotH);
+    L.why = mirTxt(L.why);
+  }
+}
 const COLR = n => n === 'GND' ? '#1b1b1b' : n === '+5V' ? '#e0262b' : n.endsWith('3V3') || n === '+3V3T' ? '#f08a00' : n.startsWith('MOT') ? '#ff5a4a' : n.startsWith('ENC') ? '#f07fb0'
   : n.startsWith('UART') ? '#9b7bff' : n.startsWith('I2C4') ? '#38c172' : n.startsWith('I2C1') ? '#2fb6c9' : n.startsWith('SERVO') ? '#e3c22e' : n.startsWith('JOY') ? '#4f8dff'
   : n.startsWith('XSHUT') ? '#19a7a0' : n.startsWith('QTR') ? '#f0a33d' : n.startsWith('LED') ? '#d946ef' : '#888';
@@ -322,6 +363,7 @@ const find = h => (par[h] ??= h) === h ? h : (par[h] = find(par[h]));
 const join = (a, b) => { par[find(a)] = find(b); };
 function build(kind) {
   KIND = kind; ({HDRS, LINKS, CUTS} = DESIGNS[kind]);
+  NAMING = kind === 'dot' && ROWS_FROM_BOTTOM ? 'printed' : 'top';
   holeNet = {}; holeWhat = {}; par = {};
   drilled = new Set(CUTS ? CUTS.drill : []);
   gapSet = new Set(CUTS ? CUTS.gap.map(([a, b]) => a + '|' + b) : []);
@@ -337,7 +379,7 @@ function build(kind) {
     }
     for (const h of drilled) note(h, 'track cut: copper drilled off this hole');
   }
-  for (const L of LINKS.concat(BOARD_LINKS)) { const hs = linkHoles(L); hs.forEach(h => { join(hs[0], h); if (L.k === 'board') return;
+  for (const L of LINKS.concat(KIND === 'dot' ? BOARD_LINKS_M : BOARD_LINKS)) { const hs = linkHoles(L); hs.forEach(h => { join(hs[0], h); if (L.k === 'board') return;
     note(h, `${L.k === 'bus' ? 'tinned wire' : L.k === 'link' ? 'top-side wire link' : L.k === 'jumper' ? (CUTS ? 'copper-side insulated wire' : 'jumper') : L.k} · ${L.why}`); }); }
   CHK = runCheck();
 }
@@ -394,7 +436,7 @@ function board() {
   // coordinates on the margins
   for (let c = 0; c < COLS; c++) g += `<text x="${X(c)}" y="${(MY - 2.6) * S}" font-size="13" fill="${CUTS ? '#3b2711' : '#d7f0df'}" text-anchor="middle">${LET[c]}</text><text x="${X(c)}" y="${(BH - MY + 3.6) * S}" font-size="13" fill="${CUTS ? '#3b2711' : '#d7f0df'}" text-anchor="middle">${LET[c]}</text>`;
   for (let r = 0; r < ROWS; r++) { const l = view === 'bot' ? BW - MX + 2.4 : MX - 2.4, rr = view === 'bot' ? MX - 2.4 : BW - MX + 2.4;
-    g += `<text x="${l * S}" y="${Y(r) + 4.5}" font-size="12" fill="${CUTS ? '#3b2711' : '#d7f0df'}" text-anchor="middle">${r + 1}</text><text x="${rr * S}" y="${Y(r) + 4.5}" font-size="12" fill="${CUTS ? '#3b2711' : '#d7f0df'}" text-anchor="middle">${r + 1}</text>`; }
+    g += `<text x="${l * S}" y="${Y(r) + 4.5}" font-size="12" fill="${CUTS ? '#3b2711' : '#d7f0df'}" text-anchor="middle">${NAMING === 'printed' ? ROWS - r : r + 1}</text><text x="${rr * S}" y="${Y(r) + 4.5}" font-size="12" fill="${CUTS ? '#3b2711' : '#d7f0df'}" text-anchor="middle">${NAMING === 'printed' ? ROWS - r : r + 1}</text>`; }
   return g;
 }
 function strips() {
@@ -431,7 +473,7 @@ function holes(dim) {
 function topSide() {
   let g = '';
   // female sockets
-  for (const [c0, name] of [[4, 'J2'], [18, 'J3']]) {
+  for (const [c0, name] of (KIND === 'dot' && MIRROR_DOT ? [[18, 'J2'], [4, 'J3']] : [[4, 'J2'], [18, 'J3']])) {
     g += `<rect x="${X(c0) - 13.5}" y="${Y(0) - 13.5}" width="${2 * P * S + 2}" height="${22 * P * S + 2}" fill="#202226" rx="2"/>`;
     for (let r = 0; r < 22; r++) for (const c of [c0, c0 + 1]) {
       const h = id(c, r), on = holeNet[h] && [...holeNet[h]].some(hit) || selHoles().has(h);
@@ -446,7 +488,7 @@ function topSide() {
       <rect x="${(x0 + x1) / 2 - 70}" y="${(Y(10)) - 70}" width="140" height="140" rx="6" fill="#1b1e24" opacity=".85"/>
       <text x="${(x0 + x1) / 2}" y="${Y(10) - 6}" font-size="17" fill="#e8ecf4" text-anchor="middle" font-weight="600">DevEBox</text>
       <text x="${(x0 + x1) / 2}" y="${Y(10) + 16}" font-size="14" fill="#c6cfdf" text-anchor="middle">STM32H743</text>
-      <text x="${(x0 + x1) / 2}" y="${y0 + 22}" font-size="13" fill="#c6cfdf" text-anchor="middle">plugs into J2 + J3 · 40 × 68 mm</text></g>`;
+      <text x="${(x0 + x1) / 2}" y="${y0 + 22}" font-size="13" fill="#c6cfdf" text-anchor="middle">${KIND === 'dot' && MIRROR_DOT ? 'CHIP SIDE DOWN · J2 on the right · 40 × 68 mm' : 'plugs into J2 + J3 · 40 × 68 mm'}</text></g>`;
   }
   // top-side wire links (stripboard)
   for (const L of LINKS.filter(l => l.k === 'link')) g += wire(L, view === 'x' ? .9 : 1);
@@ -465,7 +507,7 @@ function topSide() {
     const y0 = Math.min(...ys) + 5;
     if (h.side === 'L') { lx = -14; ly = y0; lead = `<line x1="-10" y1="${y0 - 5}" x2="${Math.min(...xs) - 14}" y2="${y0 - 5}" stroke="#ffffff88" stroke-width="1.5"/>`; }
     else if (h.side === 'R') { lx = BW * S + 14; ly = y0; anchor = 'start'; lead = `<line x1="${Math.max(...xs) + 14}" y1="${y0 - 5}" x2="${BW * S + 10}" y2="${y0 - 5}" stroke="#ffffff88" stroke-width="1.5"/>`; }
-    else { lx = Math.min(...xs); ly = BH * S + 34; anchor = 'middle'; }
+    else { lx = (KIND === 'dot' && MIRROR_DOT) ? Math.max(...xs) : Math.min(...xs); ly = BH * S + 34; anchor = 'middle'; }   // mirrored: the 'first' pin is the right-most
     g += lead;
     g += `<text x="${lx}" y="${ly}" font-size="15" font-weight="600" fill="#fff" text-anchor="${anchor}" paint-order="stroke" stroke="#3d4248" stroke-width="4">${h.ref}</text>`;
   }
@@ -620,7 +662,7 @@ const step = (grp, text, holesList, v) => STEPS.push({grp, text, holes: holesLis
 function buildSteps() {
   STEPS = [];
   if (!CUTS) {
-    step('1. Prepare', 'Mark A1 on the component side (top-left corner, letters along the top). Tin every pad you will use with a little solder.', ['A1'], 'top');
+    step('1. Prepare', `Find ${id(0, 0)} on the component side: the top-left corner, letters along the top${NAMING === 'printed' ? ', and 30 printed at the top (our board counts rows from the bottom)' : ''}. Tin every pad you will use with a little solder.`, [id(0, 0)], 'top');
   } else {
     step('1. Prepare', 'Mark A1 on the component side (top-left, letters along the top). Strips run left-right along each row on the copper side. Flip the board: on the copper side A1 is top-RIGHT.', ['A1'], 'top');
     step('2. Cut the strips (copper side, before soldering anything)', `Drill out the copper at ${CUTS.drill.join(' ')}: hold a 3.5 mm drill bit in your fingers and twist it in each hole until the copper ring is gone. Every row 1–22 is split under the DevEBox at L.`, CUTS.drill, 'bot');
@@ -631,8 +673,14 @@ function buildSteps() {
     step('2. Cut the strips (copper side, before soldering anything)', 'Meter check every cut: no beep across it. A missed cut here becomes a short later and is hard to find once parts are on.', CUTS.gap.flat().slice(0, 8), 'bot');
   }
   const g2 = CUTS ? '3' : '2', g3 = CUTS ? '4' : '3';
-  step(`${g2}. DevEBox sockets (top)`, 'Solder the 2×22 female socket J2 into E1–F22. Plug the DevEBox in first so it holds both sockets straight.', ['E1', 'F22'], 'top');
-  step(`${g2}. DevEBox sockets (top)`, 'Solder the 2×22 female socket J3 into S1–T22 (13 holes inside from F to S). Check the 5V pins of J2 land at E1/F1.', ['S1', 'T22'], 'top');
+  {   // from the socket map itself (mirrored dot board: J2 on the right, STM32 chip side DOWN)
+    const span = j => { const hs = [...Array(44)].map((_, i) => sockHole(j, i + 1)), cs = hs.map(h => h[0]).sort();
+                        return [id(LET.indexOf(cs[0]), 0), id(LET.indexOf(cs[cs.length - 1]), 21)]; };
+    const [a2, b2] = span('J2'), [a3, b3] = span('J3'), p1 = sockHole('J2', 1), p2 = sockHole('J2', 2);
+    const down = KIND === 'dot' && MIRROR_DOT;
+    step(`${g2}. DevEBox sockets (top)`, `Solder the 2×22 female socket J2 into ${a2}–${b2}. Plug the DevEBox in first${down ? ' (CHIP SIDE DOWN: its pins are soldered on the chip side)' : ''} so it holds both sockets straight.`, [a2, b2], 'top');
+    step(`${g2}. DevEBox sockets (top)`, `Solder the 2×22 female socket J3 into ${a3}–${b3} (13 holes inside from F to S). Check the 5V pins of J2 land at ${p1}/${p2}${down ? `, with the USB end at the top row (row ${id(0, 0).slice(1)}) and the chip facing the board` : ''}.`, [a3, b3], 'top');
+  }
   for (const h of HDRS) step(`${g3}. Male headers (top)`, `${h.ref}: ${h.name}. Pins ${h.pins.map(p => p[0]).join(' ')}. ${h.note}`, h.pins.map(p => p[0]), 'top');
   if (CUTS) {
     for (const L of LINKS.filter(l => l.k === 'link')) step('5. Wire links (top side, insulated)', `${L.path.join(' → ')}: ${L.net} · ${L.why}`, L.path, 'top');
@@ -643,8 +691,10 @@ function buildSteps() {
     for (const L of LINKS.filter(l => l.k === 'bus')) step('4. Rails and buses (bottom, bare tinned wire)', `${L.a} → ${L.b}: ${L.why}. Solder at every pad.`, linkHoles(L), 'bot');
     for (const L of LINKS.filter(l => l.k === 'bridge')) step('5. Solder bridges (bottom)', `${L.a} ↔ ${L.b}: ${L.net} · ${L.why}`, [L.a, L.b], 'bot');
     for (const L of LINKS.filter(l => l.k === 'jumper')) step('6. Insulated jumpers (bottom)', `${L.path.join(' → ')}: ${L.net} · ${L.why}`, L.path, 'bot');
-    step('7. Test before plugging in', 'Meter in continuity mode: A1 to X30 beeps (GND). B20 to B21 does NOT beep (aux 3V3 and ToF 3V3 are separate rails). B2, W29 and E2 (DevEBox 3V3) do NOT beep to each other or to GND. +5V (D27) to GND does NOT beep.', ['A1', 'X30', 'B20', 'B21', 'B2', 'W29', 'E2', 'D27'], 'bot');
-    step('7. Test before plugging in', 'Power JPWR with 5 V, no DevEBox, no regulators: E1 reads 5 V, C1 and V28 read 5 V. Plug in UA and UT: B2 and W29 read 3.3 V. Then plug in the DevEBox.', ['D27', 'E1', 'C1', 'V28', 'B2', 'W29'], 'top');
+    // written for the original (top-first, unmirrored) drawing: converted like the rest of the dot data
+    const T_ = t => mirTxt(t), H_ = hs => hs.map(dotH);
+    step('7. Test before plugging in', T_('Meter in continuity mode: A1 to X30 beeps (GND). B20 to B21 does NOT beep (aux 3V3 and ToF 3V3 are separate rails). B2, W29 and E2 (DevEBox 3V3) do NOT beep to each other or to GND. +5V (D27) to GND does NOT beep.'), H_(['A1', 'X30', 'B20', 'B21', 'B2', 'W29', 'E2', 'D27']), 'bot');
+    step('7. Test before plugging in', T_('Power JPWR with 5 V, no DevEBox, no regulators: E1 reads 5 V, C1 and V28 read 5 V. Plug in UA and UT: B2 and W29 read 3.3 V. Then plug in the DevEBox.'), H_(['D27', 'E1', 'C1', 'V28', 'B2', 'W29']), 'top');
   }
 }
 let done = {};
@@ -721,7 +771,7 @@ function useDesign(k) {
   document.getElementById('kDot').setAttribute('aria-pressed', String(k === 'dot'));
   document.getElementById('kStrip').setAttribute('aria-pressed', String(k === 'strip'));
   document.getElementById('sub').firstChild.textContent = k === 'dot'
-    ? '7 × 9 cm green double-sided prototype board, 24 × 30 holes at 2.54 mm. Hole names: column letter + row number (A1 top-left on the component side). '
+    ? '7 × 9 cm green double-sided prototype board, 24 × 30 holes at 2.54 mm. Hole names: column letter + row number as printed on our board: rows count from the bottom (A30 top-left, A1 bottom-left on the component side). '
     : '7 × 9 cm stripboard (Veroboard), 24 × 30 holes, copper strips along each row. Cut the strips with a 3.5 mm drill bit (by hand) or a knife; no etching needed. ';
   try { localStorage.setItem('pb-board-kind', k); } catch (e) {}
   renderSteps();

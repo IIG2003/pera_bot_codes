@@ -51,16 +51,23 @@ def stm32_model():
         for r in range(2):
             b, p = header_pins(6.06 + PITCH / 2, y0 + r * PITCH, 22, z=t, tail=3.0)
             black.append(b); gold.append(p)
-    black.append(box(62.0, 64.54, 9.0, 29.3, t, t + 8.5))              # LCD / OLED 8-pin female header
-    black.append(box(65.8, 68.3, 7.6, 20.3, t, t + 2.5))               # SWD 5-pin right-angle header ...
-    gold += [box(66.5, 75.3, y - PIN / 2, y + PIN / 2, t + 0.95, t + 1.6) for y in (8.9 + k * PITCH for k in range(5))]
-    metal = [box(-0.5, 14.8, 19.1, 33.9, t, t + 1.9),                  # microSD
-             box(65.7, 70.5, 25.5, 33.3, t, t + 2.8),                  # micro-USB
-             box(18.2, 24.8, 10.2, 13.6, t, t + 1.5)]                  # 25 MHz crystal
+    # Laid out from photos of OUR board (9 Dec, chip side + back). Model x = 0 is the PIN-1 end (the 5V / 3V3 / GND pins),
+    # y = 0 the J2 (5V) header side. Pin-1 end, chip side: micro-USB on the edge (by J2), the 8-pin LCD / OLED female
+    # header (fitted), the SWD J1 5-pin right-angle header pointing out past the edge, the AMS1117. Far end: microSD slot
+    # (by J2) and the RST / K1 / K2 buttons. Back face: camera FPC (J6) at the far end.
+    extras = [box(5.0, 7.6, 9.0, 29.3, t, t + 8.5),                    # LCD / OLED 8-pin female header (fitted)
+              box(0.3, 2.8, 19.8, 32.5, t, t + 2.5),                   # SWD J1 5-pin right-angle header (plastic)
+              box(55.5, 61.5, 13.5, 26.5, -2.4, 0)]                    # camera FPC connector (J6), back face, far end, between the label columns
+    swd = [box(-7.3, 1.5, y - PIN / 2, y + PIN / 2, t + 0.95, t + 1.6) for y in (21.0 + k * PITCH for k in range(5))]
+    black += extras; gold += swd
+    metal = [box(53.2, 68.5, 6.0, 21.0, t, t + 1.9),                   # microSD (chip side, far end)
+             box(-1.2, 4.6, 10.0, 18.0, t, t + 2.8),                   # micro-USB (chip side, pin-1 edge)
+             box(41.0, 47.6, 24.5, 28.0, t, t + 1.5)]                  # 25 MHz crystal
     chips = [box(29.7, 43.7, 13.8, 27.8, t, t + 1.4), box(28.7, 44.7, 12.8, 28.8, t, t + 0.5),   # LQFP100
-             box(19.5, 24.5, 27.2, 33.2, t, t + 1.75), box(51.0, 57.5, 14.9, 21.9, t, t + 1.8)]  # flash, LDO
-    chips += [box(0.6, 6.6, yc - 1.75, yc + 1.75, t, t + 2.5) for yc in (8.6, 12.5, 16.6)]     # RST, K1, K2
-    return {'pcb_black': pcb, 'headers': union(black), 'pins': union(gold), 'metal': union(metal), 'chips': union(chips)}
+             box(46.5, 51.5, 8.5, 14.5, t, t + 1.75), box(10.5, 17.0, 19.5, 26.5, t, t + 1.8)]  # flash, AMS1117 LDO
+    chips += [box(61.4, 67.4, yc - 1.75, yc + 1.75, t, t + 2.5) for yc in (25.5, 29.5, 33.5)]   # RST, K1, K2 (far end)
+    return {'pcb_black': pcb, 'headers': union(black), 'pins': union(gold), 'metal': union(metal), 'chips': union(chips),
+            'extras': union(extras), 'swd_pins': union(swd)}      # extras / swd_pins: also drawn on the carrier
 
 
 STM32_HOLES = [(3.3, 3.2), (64.7, 3.2), (3.3, 36.8), (64.7, 36.8)]
@@ -274,9 +281,16 @@ COL.update({'perf_green': '#1f7a46', 'pad': '#c6cbd1', 'hole': '#121416', 'solde
 
 
 def hole_uv(h):
-    """Board coordinates (u, v) of a hole name such as 'C8' (no mirroring: seen from above = page top view)."""
-    c, r = _LET.index(h[0]), int(h[1:]) - 1
+    """Board coordinates (u, v) of a hole name such as 'C8' (no mirroring: seen from above = page top view).
+    Our dot board prints its rows from the BOTTOM (board_dot.json rows_from_bottom): then 'A30' is the top-left hole."""
+    c = _LET.index(h[0])
+    r = (_B['rows'] - int(h[1:])) if _B.get('rows_from_bottom') else int(h[1:]) - 1     # r = 0 at the top row
     return _B['x0_mm'] + c * _B['pitch'], _B['h_mm'] - (_B['y0_mm'] + r * _B['pitch'])
+
+
+def hole_top(col, top_row):
+    """Name of the hole in column col, top_row rows down from the top (1 = top row), in the board's own numbering."""
+    return f"{col}{_B['rows'] + 1 - top_row}" if _B.get('rows_from_bottom') else f"{col}{top_row}"
 
 
 def _wire_key(net):
@@ -329,8 +343,8 @@ CARRIER_PARTS = [
     ('PCB', 'Prototype board', '7 x 9 cm double-sided, 24 x 30 holes, 2.54 mm', 0, 0,
      '4 corner holes (drill to 3.2 mm) on M3 x 10 mm standoffs. Build sheet: tools/circuit/perfboard.html.'),
     ('U1', 'DevEBox STM32H743VIT6 board', '68 x 40 mm', 1, 2, 'Plugs into J2 / J3.'),
-    ('J2', '2 x 22 female header (J2)', 'holes E1-F22', 1, 1, 'STM32 header J2.'),
-    ('J3', '2 x 22 female header (J3)', 'holes S1-T22', 1, 1, 'STM32 header J3 (13 holes inside from F to S).'),
+    ('J2', '2 x 22 female header (J2)', 'holes S30-T9 (mirrored, STM32 chip side down; rows as printed, 30 at the top)', 1, 1, 'STM32 header J2.'),
+    ('J3', '2 x 22 female header (J3)', 'holes E30-F9 (mirrored; rows as printed)', 1, 1, 'STM32 header J3 (13 holes inside from F to S).'),
 ] + [(h['ref'], f"{h['name']} ({h['ref']})", f"{len(h['pins'])} pins, {h['pins'][0]['hole']}-{h['pins'][-1]['hole']}", 1, 1, h['note'])
      for h in DOT['headers']] + [
     ('W', 'Bottom wiring', f"{sum(1 for l in DOT['links'] if l['kind'] == 'bus')} tinned rails, "
@@ -377,23 +391,41 @@ def carrier_components():
             darks += [cyl(u, v, t + 0.05, t + 0.07, 0.5, 8), cyl(u, v, -0.07, -0.05, 0.5, 8)]
     add('PCB', 'pad', union(pads))
     add('PCB', 'hole', union(darks))
-    # DevEBox sockets J2 (E/F) and J3 (S/T), rows 1-22
-    for J, (c0, c1) in (('J2', ('E', 'F')), ('J3', ('S', 'T'))):
-        u0, v0 = hole_uv(c0 + '1')
-        u1, v1 = hole_uv(c1 + '22')
+    # DevEBox sockets J2 and J3, rows 1-22 (columns from the board data: E/F + S/T, J2 on the right when mirrored)
+    j_cols = {J: sorted({s_['hole'][0] for s_ in DOT['sockets'] if s_['ref'] == J}) for J in ('J2', 'J3')}
+    for J, (c0, c1) in ((J, (j_cols[J][0], j_cols[J][-1])) for J in ('J2', 'J3')):
+        u0, v0 = hole_uv(hole_top(c0, 1))
+        u1, v1 = hole_uv(hole_top(c1, 22))
         add(J, 'headers', box(u0 - 1.27, u1 + 1.27, v1 - 1.27, v0 + 1.27, t + 0.07, t + FEMALE_H))
     # DevEBox on the sockets: its pin rows (x = 7.33..60.67 along the board) over rows 1..22, centred between J2 and J3
     st = stm32_model()
     z_st = t + FEMALE_H + 2.5
-    ue, v_row1 = hole_uv('E1')
-    ut, _ = hole_uv('T1')
+    ue, v_row1 = hole_uv(hole_top('E', 1))
+    ut, _ = hole_uv(hole_top('T', 1))
     cu = (ue + ut) / 2 - 20.0
-    place = lambda m: m.rotate([0, 0, -90]).translate([cu, v_row1 + 7.33, z_st])      # (x, y) -> (y + cu, v1 + 7.33 - x)
-    _, v22 = hole_uv('E22')
+    place0 = lambda m: m.rotate([0, 0, -90]).translate([cu, v_row1 + 7.33, z_st])     # (x, y) -> (y + cu, v1 + 7.33 - x)
+    # Our DevEBox has its male pins soldered on the CHIP side, so it plugs in chip side DOWN and the dot board is the
+    # mirror image (tools/circuit/perfboard.html MIRROR_DOT): then J2 pin 1 is in column T. Turned over about its long
+    # axis, its components hang into the 11 mm gap over the dot board (tallest: the 8.5 mm LCD header -> 2.5 mm clear).
+    chip_down = next(s_['hole'] for s_ in DOT['sockets'] if s_['ref'] == 'J2' and s_['pin'] == 1)[0] == 'T'   # column only
+    flip = (lambda m: m.rotate([180, 0, 0]).translate([0, STM32_SIZE[1], 1.6])) if chip_down else (lambda m: m)
+    place = lambda m: place0(flip(m))
+    _, v22 = hole_uv(hole_top('E', 22))
     add('U1', 'headers', union([box(uu - 1.27, uu + 1.27 + PITCH, v22 - 1.27, v_row1 + 1.27, t + FEMALE_H, z_st)
-                                for uu in (hole_uv('E1')[0], hole_uv('S1')[0])]))
+                                for uu in (hole_uv(hole_top('E', 1))[0], hole_uv(hole_top('S', 1))[0])]))
     for k in ('pcb_black', 'chips', 'metal'):
         add('U1', k, place(st[k]))
+    add('U1', 'headers', place(st['extras']))          # LCD / OLED socket, SWD header, camera FPC
+    add('U1', 'pins', place(st['swd_pins']))
+    # the DevEBox's own male pins in every socket hole: long end down in the socket, short end through its PCB with a
+    # solder joint on the far side (the chip side when it plugs in chip-up, its back when chip-down)
+    dev_pins, dev_joints = [], []
+    for s_ in DOT['sockets']:
+        uu, vv = hole_uv(s_['hole'])
+        dev_pins.append(box(uu - PIN / 2, uu + PIN / 2, vv - PIN / 2, vv + PIN / 2, t + FEMALE_H - 6.0, z_st + 1.6 + 1.2))
+        dev_joints.append(cyl(uu, vv, z_st + 1.6, z_st + 1.6 + 0.7, 0.9, 10))
+    add('U1', 'pins', union(dev_pins))
+    add('U1', 'solder', union(dev_joints))
     # female 1x3 sockets with an AMS1117-3.3 module (MD0493) standing in each: blue PCB ~10.5 x 11.5 mm in the
     # plane of its pin row, SOT-223 regulator on the face away from the board centre
     for h in DOT['headers']:
