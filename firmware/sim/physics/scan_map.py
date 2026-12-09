@@ -54,6 +54,29 @@ def robot_view(log, t0):
     return [int(x) for q in rv for x in q], path
 
 
+EVENT_KINDS = [('map vs sensors', 'conflict'), ('proven open (kept)', 'kept'), ('re-localized', 'reloc'),
+               ('side wall says', 'reloc'), ('square-up stalled', 'stuck'), ('no progress for', 'stuck')]
+
+
+def robot_events(log):
+    """Moments the robot's map and its sensors disagreed (and what it did): kind, text, and the pose it BELIEVED then
+    (from the next [rv] line). The true pose is added from the trace."""
+    out, pending = [], []
+    for ln in log.splitlines():
+        if ln.startswith('[maze]'):
+            for key, kind in EVENT_KINDS:
+                if key in ln:
+                    pending.append((kind, ln.split(': ', 1)[-1][:110] if ': ' in ln else ln[:110]))
+                    break
+        elif ln.startswith('[rv] ') and pending:
+            v = ln.split()
+            ms, mx, my = int(v[1]), float(v[2]), float(v[3])
+            for kind, text in pending:
+                out.append([ms, round(MAZE0[0] + mx), round(MAZE0[1] + my), kind, text])
+            pending = []
+    return out
+
+
 def robot_grid(path):
     """The robot's own occupancy grid (maze_grid.bin, int8 log-odds): occupied and clearly free squares."""
     if not path.exists():
@@ -230,25 +253,38 @@ def main(out, specs):
         if t_t3 is not None:
             sections.append(['Trial 3: board', t_t3, dur])
         rv, rv_path = robot_view(log, t0)
+        lag = 0
         if rv_path and track:   # the firmware's ms clock and the trace clock differ by a fraction of a second: align
             tr = np.array(track, dtype=float); rp = np.array([q[:4] for q in rv_path], dtype=float)
             def err(lag):
                 idx = np.clip(np.searchsorted(tr[:, 3], rp[:, 3] + lag), 0, len(tr) - 1)
                 return np.median(np.hypot(tr[idx, 0] - rp[:, 0], tr[idx, 1] - rp[:, 1]))
             lag = min(range(-30, 31), key=err)
+            globals()['_lag'] = lag
             for q in rv_path:
                 q[3] += lag
             for k in range(4, len(rv), 5):
                 rv[k] = max(0, rv[k] + lag)
+        # errors: believed pose vs the true one at the same moment
+        errs = []
+        if track:
+            tr_ = np.array(track, dtype=float)
+            lag_ = lag if (rv_path and track) else 0
+            for ms, bx, by, kind, text in robot_events(log)[:600]:
+                ts_ = max(0, int(round((ms / 1000.0 - t0) * 10))) + lag_
+                k_ = int(np.clip(np.searchsorted(tr_[:, 3], ts_), 0, len(tr_) - 1))
+                tx_, ty_, thd_ = track[k_][0], track[k_][1], track[k_][2]
+                ax_, ay_ = tx_ + 8 * math.cos(math.radians(thd_)), ty_ + 8 * math.sin(math.radians(thd_))   # body -> axle
+                errs.append([bx, by, round(ax_), round(ay_), ts_, kind, text])
         g_occ, g_free = robot_grid(run / 'maze_grid.bin')
-        doc = {'name': name, 'sections': sections, 'hits': hits, 'rv': rv, 'rv_path': rv_path, 'grid_occ': g_occ, 'grid_free': g_free, 'run': path, 'result': res.group(1) if res else 'no maze result (did not finish)',
+        doc = {'name': name, 'sections': sections, 'hits': hits, 'rv': rv, 'rv_path': rv_path, 'grid_occ': g_occ, 'grid_free': g_free, 'errors': errs, 'run': path, 'result': res.group(1) if res else 'no maze result (did not finish)',
                'touches': touches, 'duration': track[-1][3] / 10 if track else 0,
                'tof': [int(x) for r in tsof for x in r], 'cam': [int(x) for r in csof for x in r], 'track': track,
                'belief': [[r, c, *e] for (r, c), e in sorted(belief.items())], 'maze0': MAZE0, 'pitch': PITCH}
         (out / f'run_{i}.json').write_text(json.dumps(doc, separators=(',', ':')))
         index.append({'file': f'run_{i}.json', 'name': name, 'run': path, 'sections': [x[0] for x in sections], 'tof_points': len(tsof), 'cam_points': len(csof),
                       'touches': touches, 'result': doc['result'],
-                      'robot_view': bool(rv_path), 'grid': bool(g_occ)})
+                      'robot_view': bool(rv_path), 'grid': bool(g_occ), 'errors': len(errs)})
         print(f'{name}: {len(tsof)} ToF points, {len(csof)} camera points, {len(track)} path samples', flush=True)
     (out / 'runs.json').write_text(json.dumps({'runs': index, 'walls': walls}, separators=(',', ':')))
 

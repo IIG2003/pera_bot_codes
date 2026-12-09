@@ -384,7 +384,17 @@ static void mc_start(char task) {
             std::fprintf(stderr, "[mem] trial 3 restart: saved clues B=%u G=%u R=%u L=%u\n", g_clue_b, g_clue_g, g_clue_r, g_clue_l);
 #endif
         }
-        g_tf = sensing::TofFilter{}; t3_begin(trial3::kExit.x, trial3::kExit.y, 1.5707963f); }   // from the exit tile
+        float h0 = 1.5707963f;
+#ifdef PB_SIM
+        // SIM_T3_SKEW=deg (mission P): start believing a heading this far off - like a maze hand-off 11-14 deg off
+        if (const char *sk = std::getenv("SIM_T3_SKEW")) h0 += static_cast<float>(std::atof(sk)) * 0.0174533f;
+        // SIM_T3_DX=mm: and believing it is this far east of where it is (the 9 Dec hand-offs were 30-50 mm off too)
+        float x0 = trial3::kExit.x;
+        if (const char *dx = std::getenv("SIM_T3_DX")) x0 += static_cast<float>(std::atof(dx));
+#else
+        const float x0 = trial3::kExit.x;
+#endif
+        g_tf = sensing::TofFilter{}; t3_begin(x0, trial3::kExit.y, h0); }   // from the exit tile
     else if (task == 'O' || task == 'o') {
         servo::pose_travel();   // arm down, jaws open: the camera sees past the arm
         g_tf = sensing::TofFilter{};
@@ -587,6 +597,11 @@ static void mc_task_step() {
                 // the maze runner left the robot on the exit tile facing north: maze frame -> arena (cell (0,0) centre
                 // = (220, 1455) mm)
                 const float th = g_maze.heading();
+#ifdef PB_SIM
+                {   double tx, ty, thd; phys::pose_arena(tx, ty, thd);
+                    std::fprintf(stderr, "[t3] hand-off believed (%.0f,%.0f) hd %.1f | true body (%.0f,%.0f) hd %.1f\n",
+                                 g_maze.pos_x() + trial1::kGoalX, g_maze.pos_y() + trial1::kGoalY + 180.0f, th * 57.2958f, tx, ty, thd); }
+#endif
                 t3_begin(g_maze.pos_x() + trial1::kGoalX, g_maze.pos_y() + trial1::kGoalY + 180.0f, th);
             } else mc_off();
         } else if (g_maze.state() == maze::Runner::Failed) {

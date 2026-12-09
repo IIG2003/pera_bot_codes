@@ -26,6 +26,9 @@
 #include "sensing.hpp"
 #include "sweep_guard.hpp"
 #include "maze_grid.hpp"
+#ifdef PB_SIM
+namespace phys { void pose_arena(double &x_mm, double &y_mm, double &hd_deg); }   // simulator truth (diagnostics only)
+#endif
 
 namespace maze {
 
@@ -271,6 +274,9 @@ struct Tune {
                                     //     the same stalled square-up re-sent 10-30 times against a wall post).
                                     //     KEPT: 9 Dec Modal 32+32 same seeds: loop touches 170 -> 5, all touches
                                     //     857 -> 459, correct 25/32 both
+    float snap_gate     = 0.0f;     // guard rail H: deg a wall-angle snap may move the heading away from the gyro (0 = no
+                                    //     limit, the old behaviour). OFF: 9 Dec Modal 64 runs it never fired - the
+                                    //     exit heading error is not one big snap
     float kept_ban      = 0.0f;     // guard rail 2: a leg stopped at once by a wall where the map says "proven open",
                                     //     twice at the same cell + direction -> the planner avoids that move (ban; map
                                     //     kept). OFF: 9 Dec Modal 32+32: fired 720x but restarts only 1001 -> 870 - the
@@ -296,6 +302,7 @@ inline Tune load_tune() {
             else if (k == "exit_bias") p.exit_bias = v; else if (k == "no_rev_unseen") p.no_rev_unseen = v;
             else if (k == "reloc") p.reloc = v; else if (k == "sq_flip") p.sq_flip = v;
             else if (k == "kept_ban") p.kept_ban = v; else if (k == "kept_recentre") p.kept_recentre = v;
+            else if (k == "snap_gate") p.snap_gate = v;
             q += n; if (*q == ',') ++q; else break;
         }
         std::fprintf(stderr, "[tune] leg_steer_max %.3f spin_margin %.1f square_big %.3f square_step %.3f watch_s %.1f centre_gain %.4f centre_cap %.0f guard_gain %.4f mlp %.0f sweep %.0f sweep_margin %.1f\n",
@@ -1158,7 +1165,37 @@ private:
         bool hok = w.heading_ok && std::fabs(w.heading_err) < 0.14f;
         float herr = w.heading_err;
         if (!hok && in.tof) herr = adas::front_wall_heading(*in.tof, hok);
-        th = grid_th() + (hok ? herr : (th - grid_th()));
+#ifdef PB_SIM
+        const float th_before = th;
+#endif
+        if (hok) {
+            float th_new = grid_th() + herr;
+            // guard rail H: a wall angle may correct the gyro by at most snap_gate deg. The gyro drifts < 1 deg between
+            // senses; a bigger jump is the wall reading being wrong (90 + 70 deg sensors on two different surfaces, e.g.
+            // the exit doorpost: 9 Dec, a +16 deg snap over a correct gyro sent the robot out of the maze 27 deg off and
+            // Trial 3 drove into the exit walls). Then: keep the gyro, step 1 deg toward the walls.
+            const float gate = tune().snap_gate * 0.0174533f;
+            if (gate > 0.0f) {
+                float d = th_new - th;
+                while (d > 3.14159265f) d -= 6.2831853f;
+                while (d < -3.14159265f) d += 6.2831853f;
+                if (std::fabs(d) > gate) {
+#ifdef PB_T1_TRACE
+                    std::fprintf(stderr, "[maze] t %.2f (%d,%d) wall angle says %.0f deg, gyro %.0f: snap refused (%.0f deg jump)\n",
+                                 t, r, c, th_new * 57.3f, th * 57.3f, d * 57.3f);
+#endif
+                    th_new = th + (d > 0.0f ? 0.0174533f : -0.0174533f);
+                }
+            }
+            th = th_new;
+        }
+#if defined(PB_SIM) && defined(PB_T1_TRACE)
+        {   // simulator only: the believed heading before / after this sense vs the truth (sim/cloud heading diagnosis)
+            double tx, ty, thd; phys::pose_arena(tx, ty, thd);
+            std::fprintf(stderr, "[maze] t %.2f truth (%d,%d): heading before %.1f after %.1f true %.1f (snap %s)\n", t, r, c,
+                         th_before * 57.2958f, th * 57.2958f, thd, hok ? "yes" : "no");
+        }
+#endif
 #ifdef PB_T1_TRACE
         std::fprintf(stderr, "[maze] t %.2f sense (%d,%d) h %d: front %.0f left %.0f right %.0f back %.0f -> edges N%d E%d S%d W%d, fix along %.0f across %.0f"
                      " | raw L %.0f FL70 %.0f R %.0f FR70 %.0f angL %d angR %d\n",
