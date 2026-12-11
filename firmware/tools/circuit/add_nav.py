@@ -5,6 +5,9 @@ PAGES = [('3d', '../../cad/chassis_optimized/robot_assembly.html', '3D assembly'
          ('index.html', 'index.html', 'Wiring map'),
          ('schematic.html', 'schematic.html', 'Schematic'),
          ('perfboard.html', 'perfboard.html', 'Dot board'),
+         ('motor_wiring.html', 'motor_wiring.html', 'Motors'),
+         ('driver_wiring.html', 'driver_wiring.html', 'Driver'),
+         ('battery_wiring.html', 'battery_wiring.html', 'Battery'),
          ('shopping.html', 'shopping.html', 'Shopping list')]
 CSS = ('<style id="pbnav-css">.pbnav{display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:6px max(3vw,16px);'
        'background:#15181d;border-bottom:1px solid #2f353e;font:500 14px/1.2 "IBM Plex Sans",system-ui,sans-serif}'

@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>KATI – STM32 to the TB6612 motor driver</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#fafaf7; --ink:#1d1d1b; --mute:#6b6b66; --line:#d9d8d2; --card:#f1f0eb; --box:#fff; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161615; --ink:#ecebe6; --mute:#9b9a94; --line:#3a3936; --card:#1f1f1d; --box:#22221f; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  main { max-width:1240px; margin:0 auto; padding:26px 20px 60px; }
+  h1 { font-size:24px; margin:0 0 4px; } h2 { font-size:18px; margin:26px 0 8px; } h3 { font-size:15px; margin:0 0 6px; }
+  .sub { color:var(--mute); margin:0 0 14px; max-width:920px; }
+  .card { border:1px solid var(--line); border-radius:10px; padding:14px; background:var(--card); }
+  svg { width:100%; height:auto; display:block; }
+  svg text { fill:var(--ink); font-family:system-ui,-apple-system,sans-serif; }
+  .lbl { font-size:15px; font-weight:700; } .axis { font-size:14px; font-weight:600; fill:var(--mute) !important; }
+  .pin { font-family:ui-monospace,"IBM Plex Mono",monospace; font-size:13.5px; font-weight:600; }
+  .bx { fill:var(--box); stroke:var(--ink); stroke-width:1.6; } .t { font-size:16px; font-weight:700; } .s { font-size:12px; fill:var(--mute) !important; }
+  .m { font-family:ui-monospace,"IBM Plex Mono",monospace; font-size:12.5px; } .w { fill:none; stroke-width:3; stroke-linecap:round; }
+  table { border-collapse:collapse; width:100%; font-size:14px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--mute); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  td.mono { font-family:ui-monospace,"IBM Plex Mono",monospace; white-space:nowrap; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:18px; margin-top:18px; } @media (max-width:880px) { .grid2 { grid-template-columns:1fr; } }
+  .warn { border-left:4px solid #d0312d; padding-left:12px; } ul, ol { margin:0; padding-left:20px; } li { margin:4px 0; }
+  .key { display:flex; flex-wrap:wrap; gap:16px; font-size:13px; margin:0 0 10px; } .key span { display:inline-flex; gap:7px; align-items:center; }
+  .key i { width:26px; height:6px; border-radius:3px; display:inline-block; }
+</style>
+<style id="pbnav-css">.pbnav{display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:6px max(3vw,16px);background:#15181d;border-bottom:1px solid #2f353e;font:500 14px/1.2 "IBM Plex Sans",system-ui,sans-serif}.pbnav b{color:#9aa3af;font-weight:600;margin-right:8px;letter-spacing:.02em}.pbnav a{color:#e6e9ee;text-decoration:none;padding:8px 12px;border-radius:6px;min-height:36px;display:inline-flex;align-items:center}.pbnav a:hover{background:#2a2f37}.pbnav a[aria-current=page]{background:#ff7a00;color:#15181d}.pbnav a:focus-visible{outline:3px solid #2f6bff;outline-offset:1px}@media print{.pbnav{display:none}}</style>
+</head>
+<body>
+<nav class="pbnav" aria-label="PeraBots pages"><b>PeraBots</b><a href="../../cad/chassis_optimized/robot_assembly.html">3D assembly</a><a href="index.html">Wiring map</a><a href="schematic.html">Schematic</a><a href="perfboard.html">Dot board</a><a href="motor_wiring.html">Motors</a><a href="driver_wiring.html" aria-current=page>Driver</a><a href="battery_wiring.html">Battery</a><a href="shopping.html">Shopping list</a></nav>
+<main>
+  <h1>STM32 → TB6612FNG motor driver</h1>
+  <p class="sub">Every control wire from the STM32 to the motor driver: its STM32 pin, the hole of the STM32 socket, the link on the dot
+    board, the JM header pin and where the cable goes on the TB6612. Drawn from <span class="m">board_dot.json</span> by
+    <span class="m">make_driver_page.py</span>. Hole names are as printed on our dot board (rows count from the bottom, 30 at the top);
+    the STM32 sits chip side down.</p>
+
+  <h2>1 · On the dot board (X-ray: seen from the top, underside links drawn through)</h2>
+  <div class="key"><span><i style="background:#d9dde2"></i>solder bridge (neighbouring pads)</span>
+    <span><i style="background:#ff5a4a"></i>insulated jumper wire, coloured by signal</span>
+    <span><i style="background:#d9dde2;height:3px"></i>bare-wire rail (GND / 3V3)</span></div>
+  <div class="card"><svg viewBox="-40 0 940 370" role="img" aria-label="Close-up of the dot board: STM32 socket holes, solder bridges and jumpers to the JM header"><rect x="215.0" y="15.0" width="440" height="310" rx="10" fill="#1f7a46"/><rect x="234" y="23.0" width="122" height="294" rx="4" fill="#202226"/><text x="295.0" y="9.0" text-anchor="middle" class="lbl">STM32 socket J2</text><text x="505.0" y="9.0" text-anchor="middle" class="lbl">JM header</text><text x="260" y="342" text-anchor="middle" class="axis">S</text><text x="330" y="342" text-anchor="middle" class="axis">T</text><text x="400" y="342" text-anchor="middle" class="axis">U</text><text x="470" y="342" text-anchor="middle" class="axis">V</text><text x="540" y="342" text-anchor="middle" class="axis">W</text><text x="610" y="342" text-anchor="middle" class="axis">X</text><text x="199.0" y="75" text-anchor="middle" class="axis">27</text><text x="199.0" y="145" text-anchor="middle" class="axis">26</text><text x="199.0" y="215" text-anchor="middle" class="axis">25</text><text x="199.0" y="285" text-anchor="middle" class="axis">24</text><path d="M260 70 C 260 32, 470 32, 470 70" fill="none" stroke="#ff5a4a" stroke-width="6" stroke-linecap="round"/><line x1="330" y1="70" x2="400" y2="70" stroke="#d9dde2" stroke-width="16" stroke-linecap="round"/><path d="M260 280 C 260 242, 470 242, 470 280" fill="none" stroke="#ff8f3a" stroke-width="6" stroke-linecap="round"/><path d="M260 140 C 260 102, 470 102, 470 140" fill="none" stroke="#4f8dff" stroke-width="6" stroke-linecap="round"/><line x1="330" y1="140" x2="400" y2="140" stroke="#d9dde2" stroke-width="16" stroke-linecap="round"/><line x1="330" y1="280" x2="400" y2="280" stroke="#d9dde2" stroke-width="16" stroke-linecap="round"/><path d="M260 210 C 260 172, 470 172, 470 210" fill="none" stroke="#b06be0" stroke-width="6" stroke-linecap="round"/><line x1="610" y1="27.0" x2="610" y2="310" stroke="#d9dde2" stroke-width="5" opacity=".85"/><line x1="540" y1="27.0" x2="540" y2="310" stroke="#d9dde2" stroke-width="5" opacity=".85"/><rect x="253" y="63" width="14" height="14" fill="#08090a" stroke="#ff7a00" stroke-width="3"/><rect x="253" y="133" width="14" height="14" fill="#08090a" stroke="#ff7a00" stroke-width="3"/><rect x="253" y="203" width="14" height="14" fill="#08090a" stroke="#ff7a00" stroke-width="3"/><rect x="253" y="273" width="14" height="14" fill="#08090a" stroke="#ff7a00" stroke-width="3"/><rect x="323" y="63" width="14" height="14" fill="#08090a" stroke="#ff7a00" stroke-width="3"/><rect x="323" y="133" width="14" height="14" fill="#08090a" stroke="#ff7a00" stroke-width="3"/><rect x="323" y="203" width="14" height="14" fill="#08090a" stroke="#3a3d42" stroke-width="1.5"/><rect x="323" y="273" width="14" height="14" fill="#08090a" stroke="#ff7a00" stroke-width="3"/><rect x="385" y="55" width="30" height="30" fill="#141518" stroke="#2c2f34"/><rect x="396" y="66" width="8" height="8" fill="#e7c766"/><rect x="385" y="125" width="30" height="30" fill="#141518" stroke="#2c2f34"/><rect x="396" y="136" width="8" height="8" fill="#e7c766"/><circle cx="400" cy="210" r="11" fill="#cfd4db"/><circle cx="400" cy="210" r="5" fill="#101214"/><rect x="385" y="265" width="30" height="30" fill="#141518" stroke="#2c2f34"/><rect x="396" y="276" width="8" height="8" fill="#e7c766"/><rect x="455" y="55" width="30" height="30" fill="#141518" stroke="#2c2f34"/><rect x="466" y="66" width="8" height="8" fill="#e7c766"/><rect x="455" y="125" width="30" height="30" fill="#141518" stroke="#2c2f34"/><rect x="466" y="136" width="8" height="8" fill="#e7c766"/><rect x="455" y="195" width="30" height="30" fill="#141518" stroke="#2c2f34"/><rect x="466" y="206" width="8" height="8" fill="#e7c766"/><rect x="455" y="265" width="30" height="30" fill="#141518" stroke="#2c2f34"/><rect x="466" y="276" width="8" height="8" fill="#e7c766"/><rect x="525" y="55" width="30" height="30" fill="#141518" stroke="#2c2f34"/><rect x="536" y="66" width="8" height="8" fill="#e7c766"/><circle cx="540" cy="140" r="11" fill="#cfd4db"/><circle cx="540" cy="140" r="5" fill="#101214"/><circle cx="540" cy="210" r="11" fill="#cfd4db"/><circle cx="540" cy="210" r="5" fill="#101214"/><circle cx="540" cy="280" r="11" fill="#cfd4db"/><circle cx="540" cy="280" r="5" fill="#101214"/><rect x="595" y="55" width="30" height="30" fill="#141518" stroke="#2c2f34"/><rect x="606" y="66" width="8" height="8" fill="#e7c766"/><circle cx="610" cy="140" r="11" fill="#cfd4db"/><circle cx="610" cy="140" r="5" fill="#101214"/><circle cx="610" cy="210" r="11" fill="#cfd4db"/><circle cx="610" cy="210" r="5" fill="#101214"/><circle cx="610" cy="280" r="11" fill="#cfd4db"/><circle cx="610" cy="280" r="5" fill="#101214"/><text x="165.0" y="75" text-anchor="end" class="pin" fill="#ff5a4a">PD8 · J2-8 → S27</text><text x="165.0" y="91" text-anchor="end" class="pin" fill="#ff5a4a">PD9 · J2-7 → T27</text><text x="165.0" y="285" text-anchor="end" class="pin" fill="#ff8f3a">PD14 · J2-14 → S24</text><text x="165.0" y="145" text-anchor="end" class="pin" fill="#4f8dff">PD10 · J2-10 → S26</text><text x="165.0" y="161" text-anchor="end" class="pin" fill="#4f8dff">PD11 · J2-9 → T26</text><text x="165.0" y="301" text-anchor="end" class="pin" fill="#2fb6c9">PD15 · J2-13 → T24</text><text x="165.0" y="215" text-anchor="end" class="pin" fill="#b06be0">PD12 · J2-12 → S25</text><text x="676" y="62" class="pin" fill="#8a8f96">X27 GND → TB6612 GND</text><text x="676" y="77" class="pin" fill="#f08a00">W27 3V3 → TB6612 VCC</text><text x="676" y="92" class="pin" fill="#ff5a4a">V27 AIN1 → TB6612 AIN1</text><text x="676" y="107" class="pin" fill="#ff5a4a">U27 AIN2 → TB6612 AIN2</text><text x="676" y="132" class="pin" fill="#4f8dff">V26 BIN1 → TB6612 BIN1</text><text x="676" y="147" class="pin" fill="#4f8dff">U26 BIN2 → TB6612 BIN2</text><text x="676" y="202" class="pin" fill="#b06be0">V25 STBY → TB6612 STBY</text><text x="676" y="272" class="pin" fill="#ff8f3a">V24 PWMA → TB6612 PWMA</text><text x="676" y="287" class="pin" fill="#2fb6c9">U24 PWMB → TB6612 PWMB</text></svg></div>
+  <p class="sub" style="margin-top:8px">Pattern: STM32 pins in the outer socket column reach JM with a short solder bridge to the next
+    column; pins in the inner column need an insulated jumper that hops over to the JM column beyond.</p>
+
+  <h2>2 · Cable: JM → TB6612FNG</h2>
+  <div class="card">
+  <svg viewBox="0 0 1200 400" role="img" aria-label="JM header pins wired one to one to the TB6612FNG control pins">
+    <rect class="bx" x="20" y="34" width="300" height="330" rx="8"/><text class="t" x="34" y="26">Dot board · JM</text>
+    <g class="m"><text x="34" y="74">X27  GND</text><text x="34" y="108">W27  3V3</text><text x="34" y="142">V27  AIN1</text><text x="34" y="176">U27  AIN2</text><text x="34" y="210">V26  BIN1</text><text x="34" y="244">U26  BIN2</text><text x="34" y="278">V25  STBY</text><text x="34" y="312">V24  PWMA</text><text x="34" y="346">U24  PWMB</text></g>
+    <path class="w" stroke="#8a8f96" d="M320 70 H520"/><path class="w" stroke="#f08a00" d="M320 104 H520"/><path class="w" stroke="#ff5a4a" d="M320 138 H520"/><path class="w" stroke="#ff5a4a" d="M320 172 H520"/><path class="w" stroke="#4f8dff" d="M320 206 H520"/><path class="w" stroke="#4f8dff" d="M320 240 H520"/><path class="w" stroke="#b06be0" d="M320 274 H520"/><path class="w" stroke="#ff8f3a" d="M320 308 H520"/><path class="w" stroke="#2fb6c9" d="M320 342 H520"/>
+    <rect class="bx" x="520" y="34" width="260" height="330" rx="8"/><text class="t" x="650" y="26" text-anchor="middle">TB6612FNG module</text>
+    <g style="font-size:13px;font-weight:600"><text x="532" y="74">GND</text><text x="532" y="108">VCC</text><text x="532" y="142">AIN1</text><text x="532" y="176">AIN2</text><text x="532" y="210">BIN1</text><text x="532" y="244">BIN2</text><text x="532" y="278">STBY</text><text x="532" y="312">PWMA</text><text x="532" y="346">PWMB</text>
+      <text x="768" y="74" text-anchor="end">VM</text><text x="768" y="108" text-anchor="end">GND</text>
+      <text x="768" y="176" text-anchor="end">AO1</text><text x="768" y="210" text-anchor="end">AO2</text>
+      <text x="768" y="278" text-anchor="end">BO1</text><text x="768" y="312" text-anchor="end">BO2</text></g>
+    <path class="w" stroke="#d0312d" d="M780 70 H900"/><text class="s" x="908" y="74">battery + after the switch (6–8.4 V)</text>
+    <path class="w" stroke="#8a8f96" d="M780 104 H900"/><text class="s" x="908" y="108">battery − / common GND</text>
+    <path class="w" stroke="#ff5a4a" d="M780 172 H900"/><path class="w" stroke="#ff5a4a" d="M780 206 H900"/>
+    <text class="s" x="908" y="176">LEFT motor wire 1</text><text class="s" x="908" y="210">LEFT motor wire 2</text>
+    <path class="w" stroke="#4f8dff" d="M780 274 H900"/><path class="w" stroke="#4f8dff" d="M780 308 H900"/>
+    <text class="s" x="908" y="278">RIGHT motor wire 1</text><text class="s" x="908" y="312">RIGHT motor wire 2</text>
+    <text class="s" x="650" y="390" text-anchor="middle">+ 10 kΩ from STBY to GND at the module (motors off during reset / flashing)</text>
+  </svg>
+  </div>
+
+  <h2>3 · Full path, wire by wire</h2>
+  <div class="card"><table>
+    <tr><th>STM32 pin</th><th>Socket hole</th><th>Link on the dot board</th><th>JM hole</th><th>Cable → TB6612</th><th>Function</th></tr>
+    <tr><td class="mono"><b>PD8</b> (J2-8)</td><td class="mono">S27</td><td>jumper wire S27 → V27</td><td class="mono"><b>V27</b></td><td>→ <b>AIN1</b></td><td>left motor direction 1</td></tr><tr><td class="mono"><b>PD9</b> (J2-7)</td><td class="mono">T27</td><td>solder bridge T27 – U27</td><td class="mono"><b>U27</b></td><td>→ <b>AIN2</b></td><td>left motor direction 2</td></tr><tr><td class="mono"><b>PD14</b> (J2-14)</td><td class="mono">S24</td><td>jumper wire S24 → V24</td><td class="mono"><b>V24</b></td><td>→ <b>PWMA</b></td><td>left motor speed (PWM, 20 kHz)</td></tr><tr><td class="mono"><b>PD10</b> (J2-10)</td><td class="mono">S26</td><td>jumper wire S26 → V26</td><td class="mono"><b>V26</b></td><td>→ <b>BIN1</b></td><td>right motor direction 1</td></tr><tr><td class="mono"><b>PD11</b> (J2-9)</td><td class="mono">T26</td><td>solder bridge T26 – U26</td><td class="mono"><b>U26</b></td><td>→ <b>BIN2</b></td><td>right motor direction 2</td></tr><tr><td class="mono"><b>PD15</b> (J2-13)</td><td class="mono">T24</td><td>solder bridge T24 – U24</td><td class="mono"><b>U24</b></td><td>→ <b>PWMB</b></td><td>right motor speed (PWM, 20 kHz)</td></tr><tr><td class="mono"><b>PD12</b> (J2-12)</td><td class="mono">S25</td><td>jumper wire S25 → V25</td><td class="mono"><b>V25</b></td><td>→ <b>STBY</b></td><td>driver enable (STBY)</td></tr><tr><td>–</td><td>–</td><td>right GND rail (X column)</td><td class="mono"><b>X27</b></td><td>→ <b>GND</b></td><td>common ground</td></tr><tr><td>–</td><td>–</td><td>aux 3V3 rail from UA (W column)</td><td class="mono"><b>W27</b></td><td>→ <b>VCC (3.3 V logic)</b></td><td>driver logic supply</td></tr>
+  </table></div>
+
+  <div class="grid2">
+    <div class="card">
+      <h3>How the firmware drives it (motor.cppm)</h3>
+      <table>
+        <tr><th>Wanted</th><th>IN1 (AIN1 / BIN1)</th><th>IN2 (AIN2 / BIN2)</th><th>PWM</th></tr>
+        <tr><td>forward</td><td>LOW</td><td>HIGH</td><td>duty = speed</td></tr>
+        <tr><td>reverse</td><td>HIGH</td><td>LOW</td><td>duty = speed</td></tr>
+        <tr><td>coast (free-wheel)</td><td>LOW</td><td>LOW</td><td>0</td></tr>
+      </table>
+      <p class="sub" style="margin-top:8px">Motor A = LEFT wheel (PD8 / PD9 / PD14), motor B = RIGHT wheel (PD10 / PD11 / PD15).
+        STBY (PD12) HIGH = driver on. No command for 1 s → the firmware stops both motors.</p>
+    </div>
+    <div class="card warn">
+      <h3>Before powering</h3>
+      <ul>
+        <li>JM is 9 pins on four rows: X27, W27, V27, U27, V26, U26, V25, V24, U24. Use a 9-wire female-female Dupont lead.</li>
+        <li>Meter check, STM32 out: no beep between any two neighbouring JM pins, and none from W27 (3V3) to X27 (GND).</li>
+        <li>VM is the battery, never the 5 V rail; TB6612 VCC is 3.3 V from JM, never the battery.</li>
+        <li>Wheels off the table for the first drive test. A wheel turning backwards: swap its two motor wires at AO / BO.</li>
+      </ul>
+    </div>
+  </div>
+  <p class="sub" style="margin-top:14px">See also the Motors page (encoders, motor wiring, testing) and the Dot board page (every hole).</p>
+</main>
+</body>
+</html>

@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>KATI – motors, encoders and the TB6612 driver</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#fafaf7; --ink:#1d1d1b; --mute:#6b6b66; --line:#d9d8d2; --card:#f1f0eb;
+          --gnd:#1d1d1b; --v3:#f08a00; --vm:#d0312d; --mot:#ff5a4a; --enc:#c2417e; --box:#ffffff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161615; --ink:#ecebe6; --mute:#9b9a94; --line:#3a3936; --card:#1f1f1d; --gnd:#ecebe6; --box:#22221f; --enc:#f07fb0; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  main { max-width:1240px; margin:0 auto; padding:26px 20px 60px; }
+  h1 { font-size:24px; margin:0 0 4px; } h2 { font-size:18px; margin:26px 0 8px; } h3 { font-size:15px; margin:0 0 6px; }
+  .sub { color:var(--mute); margin:0 0 16px; max-width:900px; }
+  .legend { display:flex; flex-wrap:wrap; gap:18px; margin:0 0 10px; font-size:13px; }
+  .legend span { display:inline-flex; align-items:center; gap:7px; } .legend i { width:26px; height:4px; border-radius:2px; display:inline-block; }
+  .card { border:1px solid var(--line); border-radius:10px; padding:14px; background:var(--card); }
+  svg { width:100%; height:auto; display:block; }
+  svg text { fill:var(--ink); font-family:system-ui,-apple-system,sans-serif; }
+  .bx { fill:var(--box); stroke:var(--ink); stroke-width:1.6; }
+  .t { font-size:16px; font-weight:700; } .s { font-size:12px; fill:var(--mute); } .p { font-size:13px; font-weight:600; }
+  .m { font-family:ui-monospace,"IBM Plex Mono",monospace; font-size:12.5px; }
+  .w { fill:none; stroke-width:3; stroke-linecap:round; stroke-linejoin:round; }
+  .gnd { stroke:var(--gnd); } .v3 { stroke:var(--v3); } .vm { stroke:var(--vm); } .mot { stroke:var(--mot); } .enc { stroke:var(--enc); }
+  .dot { stroke:none; }
+  table { border-collapse:collapse; width:100%; font-size:14px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--mute); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  td.mono { font-family:ui-monospace,"IBM Plex Mono",monospace; white-space:nowrap; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:18px; margin-top:18px; }
+  @media (max-width:880px) { .grid2 { grid-template-columns:1fr; } }
+  .warn { border-left:4px solid var(--vm); padding-left:12px; }
+  ol, ul { margin:0; padding-left:20px; } li { margin:4px 0; }
+</style>
+
+<style id="pbnav-css">.pbnav{display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:6px max(3vw,16px);background:#15181d;border-bottom:1px solid #2f353e;font:500 14px/1.2 "IBM Plex Sans",system-ui,sans-serif}.pbnav b{color:#9aa3af;font-weight:600;margin-right:8px;letter-spacing:.02em}.pbnav a{color:#e6e9ee;text-decoration:none;padding:8px 12px;border-radius:6px;min-height:36px;display:inline-flex;align-items:center}.pbnav a:hover{background:#2a2f37}.pbnav a[aria-current=page]{background:#ff7a00;color:#15181d}.pbnav a:focus-visible{outline:3px solid #2f6bff;outline-offset:1px}@media print{.pbnav{display:none}}</style>
+</head>
+<body>
+<nav class="pbnav" aria-label="PeraBots pages"><b>PeraBots</b><a href="../../cad/chassis_optimized/robot_assembly.html">3D assembly</a><a href="index.html">Wiring map</a><a href="schematic.html">Schematic</a><a href="perfboard.html">Dot board</a><a href="motor_wiring.html" aria-current=page>Motors</a><a href="driver_wiring.html">Driver</a><a href="battery_wiring.html">Battery</a><a href="shopping.html">Shopping list</a></nav>
+<main>
+  <h1>Motors, encoders and the TB6612FNG driver</h1>
+  <p class="sub">Two GA12-N20 50:1 gear motors with Hall encoders (RB0267), one TB6612FNG dual driver. Hole names are as printed on
+    our dot board (rows count from the bottom, 30 at the top). STM32 pins are the ones the firmware drives
+    (<span class="m">stm32h7/app/drivers/motor.cppm</span>). Motor A = LEFT wheel, motor B = RIGHT wheel.</p>
+
+  <div class="legend">
+    <span><i style="background:var(--mot)"></i>Motor control / motor power</span>
+    <span><i style="background:var(--enc)"></i>Encoder signals</span>
+    <span><i style="background:var(--vm)"></i>Battery (VM, 6–8.4 V)</span>
+    <span><i style="background:var(--v3)"></i>3.3 V (dot board aux rail, from UA)</span>
+    <span><i style="background:var(--gnd)"></i>GND</span>
+  </div>
+
+  <h2>1 · Motor drive: dot board JM → TB6612FNG → motors</h2>
+  <div class="card">
+  <svg viewBox="0 0 1200 420" role="img" aria-label="Dot board connector JM wired pin for pin to the TB6612FNG control pins; TB6612 outputs AO1/AO2 to the left motor and BO1/BO2 to the right motor; VM from the battery after the power switch.">
+    <!-- JM on the dot board -->
+    <rect class="bx" x="20" y="34" width="300" height="330" rx="8"/>
+    <text class="t" x="34" y="26">Dot board · JM</text>
+    <g class="m">
+      <text x="34" y="74">X27  GND</text>
+      <text x="34" y="104">W27  3V3</text>
+      <text x="34" y="144">V27  AIN1  ← PD8</text>
+      <text x="34" y="174">U27  AIN2  ← PD9</text>
+      <text x="34" y="204">V25  STBY  ← PD12</text>
+      <text x="34" y="234">V24  PWMA  ← PD14 (20 kHz)</text>
+      <text x="34" y="274">V26  BIN1  ← PD10</text>
+      <text x="34" y="304">U26  BIN2  ← PD11</text>
+      <text x="34" y="334">U24  PWMB  ← PD15 (20 kHz)</text>
+    </g>
+    <!-- wires JM -> TB6612 -->
+    <path class="w gnd" d="M320 70 H470"/> <path class="w v3" d="M320 100 H470"/>
+    <path class="w mot" d="M320 140 H470"/> <path class="w mot" d="M320 170 H470"/> <path class="w mot" d="M320 200 H470"/>
+    <path class="w mot" d="M320 230 H470"/> <path class="w mot" d="M320 270 H470"/> <path class="w mot" d="M320 300 H470"/>
+    <path class="w mot" d="M320 330 H470"/>
+    <!-- TB6612 -->
+    <rect class="bx" x="470" y="34" width="250" height="330" rx="8"/>
+    <text class="t" x="595" y="26" text-anchor="middle">TB6612FNG module</text>
+    <g class="p">
+      <text x="482" y="74">GND</text><text x="482" y="104">VCC</text><text x="482" y="144">AIN1</text><text x="482" y="174">AIN2</text>
+      <text x="482" y="204">STBY</text><text x="482" y="234">PWMA</text><text x="482" y="274">BIN1</text><text x="482" y="304">BIN2</text>
+      <text x="482" y="334">PWMB</text>
+      <text x="708" y="74" text-anchor="end">VM</text><text x="708" y="104" text-anchor="end">GND</text>
+      <text x="708" y="184" text-anchor="end">AO1</text><text x="708" y="214" text-anchor="end">AO2</text>
+      <text x="708" y="284" text-anchor="end">BO1</text><text x="708" y="314" text-anchor="end">BO2</text>
+    </g>
+    <text class="s" x="595" y="352" text-anchor="middle">logic 3.3 V on VCC · motors on VM</text>
+    <!-- STBY pull-down -->
+    <path class="w gnd" d="M530 200 H556" style="stroke-width:1.6"/>
+    <rect x="556" y="193" width="30" height="14" rx="2" fill="none" stroke="var(--ink)" stroke-width="1.4"/>
+    <text class="s" x="571" y="222" text-anchor="middle">10 kΩ to GND</text>
+    <!-- VM / GND from battery -->
+    <path class="w vm" d="M720 70 H880"/>
+    <text class="s" x="888" y="64">VM ← battery + after the</text><text class="s" x="888" y="80">power switch (6–8.4 V)</text>
+    <path class="w gnd" d="M720 100 H880"/>
+    <text class="s" x="888" y="106">GND ← battery − (common GND)</text>
+    <!-- outputs to motors -->
+    <path class="w mot" d="M720 180 H930"/> <path class="w mot" d="M720 210 H930"/>
+    <path class="w mot" d="M720 280 H930"/> <path class="w mot" d="M720 310 H930"/>
+    <rect class="bx" x="930" y="154" width="250" height="78" rx="8"/>
+    <text class="t" x="944" y="148">LEFT motor (A)</text>
+    <text class="p" x="944" y="185">M+  (motor wire 1)</text><text class="p" x="944" y="215">M−  (motor wire 2)</text>
+    <rect class="bx" x="930" y="254" width="250" height="82" rx="8"/>
+    <text class="t" x="944" y="248">RIGHT motor (B)</text>
+    <text class="p" x="944" y="285">M+  (motor wire 1)</text><text class="p" x="944" y="315">M−  (motor wire 2)</text>
+    <text class="s" x="944" y="356">wheel turns the wrong way? swap M+ / M−</text>
+  </svg>
+  </div>
+
+  <h2>2 · Encoders: each motor's Hall encoder → JEL / JER on the dot board</h2>
+  <div class="card">
+  <svg viewBox="0 0 1200 380" role="img" aria-label="Left motor encoder GND, VCC, C1, C2 to dot board JEL X23, W23, V23, U23; right motor encoder to JER X21, W21, V21, U21.">
+    <!-- JEL -->
+    <rect class="bx" x="20" y="34" width="330" height="140" rx="8"/>
+    <text class="t" x="34" y="26">Dot board · JEL (left encoder)</text>
+    <g class="m"><text x="34" y="70">X23  GND</text><text x="34" y="100">W23  3V3 (encoder power)</text>
+      <text x="34" y="130">V23  C1  → PC6 (TIM8 CH1)</text><text x="34" y="160">U23  C2  → PC7 (TIM8 CH2)</text></g>
+    <path class="w gnd" d="M350 66 H830"/> <path class="w v3" d="M350 96 H830"/>
+    <path class="w enc" d="M350 126 H830"/> <path class="w enc" d="M350 156 H830"/>
+    <rect class="bx" x="830" y="34" width="350" height="140" rx="8"/>
+    <text class="t" x="844" y="26">LEFT motor encoder</text>
+    <g class="p"><text x="844" y="70">GND  (blue wire on RB0267)</text><text x="844" y="100">VCC  (black wire on RB0267)</text>
+      <text x="844" y="130">C1  (Hall A)</text><text x="844" y="160">C2  (Hall B)</text></g>
+    <!-- JER -->
+    <rect class="bx" x="20" y="214" width="330" height="140" rx="8"/>
+    <text class="t" x="34" y="206">Dot board · JER (right encoder)</text>
+    <g class="m"><text x="34" y="250">X21  GND</text><text x="34" y="280">W21  3V3 (encoder power)</text>
+      <text x="34" y="310">V21  C1  → PA8 (TIM1 CH1)</text><text x="34" y="340">U21  C2  → PA9 (TIM1 CH2)</text></g>
+    <path class="w gnd" d="M350 246 H830"/> <path class="w v3" d="M350 276 H830"/>
+    <path class="w enc" d="M350 306 H830"/> <path class="w enc" d="M350 336 H830"/>
+    <rect class="bx" x="830" y="214" width="350" height="140" rx="8"/>
+    <text class="t" x="844" y="206">RIGHT motor encoder</text>
+    <g class="p"><text x="844" y="250">GND  (blue wire on RB0267)</text><text x="844" y="280">VCC  (black wire on RB0267)</text>
+      <text x="844" y="310">C1  (Hall A)</text><text x="844" y="340">C2  (Hall B)</text></g>
+    <text class="s" x="590" y="198" text-anchor="middle">counts backwards / robot runs away? swap C1 / C2 of that motor</text>
+  </svg>
+  </div>
+
+  <div class="grid2">
+    <div class="card warn">
+      <h3>Read this before wiring the motors</h3>
+      <ul>
+        <li><b>RB0267 encoder cable colours are reversed:</b> <b>black = VCC</b> and <b>blue = GND</b>. Do not wire by colour habit
+          (black ≠ ground here). Match each wire to the label printed on the small encoder board on the back of the motor
+          (M1, M2, C1, C2, VCC, GND) and check with a multimeter.</li>
+        <li><b>The two thick motor wires (M1 / M2) go only to the TB6612</b> (AO1/AO2 or BO1/BO2), never to the dot board.</li>
+        <li><b>Encoders run on 3.3 V</b> from JEL / JER (W23 / W21), not 5 V: their outputs go straight into STM32 pins.</li>
+        <li><b>VM gets the battery voltage</b> (after the power switch), not the 5 V buck. TB6612 VM accepts 4.5–13.5 V.</li>
+        <li><b>STBY pull-down:</b> a 10 kΩ resistor from STBY to GND at the module keeps the motors off while the STM32 resets or is
+          being flashed.</li>
+        <li><b>All grounds common:</b> TB6612 GND (both sides), battery −, encoder GNDs and the dot board GND.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Testing (wheels off the table)</h3>
+      <ol>
+        <li>Before power: no beep between VM and GND, between 3V3 (W27) and GND (X27), or between any two neighbouring JM pins.</li>
+        <li>Power on, run the drive test (task <b>T</b>: 500 mm forward, turn 90°, 300 mm back, turn back). Both wheels should turn forward first.</li>
+        <li>A wheel turns <b>backwards</b> → swap that motor's two motor wires (AO1↔AO2 or BO1↔BO2).</li>
+        <li>A wheel turns the right way but the robot <b>runs away, spins or jerks</b> → its encoder counts the wrong way: swap
+          that encoder's C1 and C2.</li>
+        <li>Then run the calibration drive (task <b>C</b>) and <span class="mono">tools/calib/fit_drive.py</span> to measure the real
+          speed per PWM and wheel size.</li>
+      </ol>
+    </div>
+  </div>
+
+  <h2>Every wire</h2>
+  <div class="card">
+    <table>
+      <tr><th>From</th><th>To</th><th>Signal</th><th>STM32 pin</th><th>Notes</th></tr>
+      <tr><td class="mono">JM X27</td><td>TB6612 GND</td><td>GND</td><td class="mono">–</td><td></td></tr>
+      <tr><td class="mono">JM W27</td><td>TB6612 VCC</td><td>3.3 V logic</td><td class="mono">–</td><td>from UA (aux 3.3 V)</td></tr>
+      <tr><td class="mono">JM V27</td><td>TB6612 AIN1</td><td>left direction 1</td><td class="mono">PD8</td><td></td></tr>
+      <tr><td class="mono">JM U27</td><td>TB6612 AIN2</td><td>left direction 2</td><td class="mono">PD9</td><td></td></tr>
+      <tr><td class="mono">JM V24</td><td>TB6612 PWMA</td><td>left speed</td><td class="mono">PD14</td><td>TIM4 CH3, 20 kHz</td></tr>
+      <tr><td class="mono">JM V26</td><td>TB6612 BIN1</td><td>right direction 1</td><td class="mono">PD10</td><td></td></tr>
+      <tr><td class="mono">JM U26</td><td>TB6612 BIN2</td><td>right direction 2</td><td class="mono">PD11</td><td></td></tr>
+      <tr><td class="mono">JM U24</td><td>TB6612 PWMB</td><td>right speed</td><td class="mono">PD15</td><td>TIM4 CH4, 20 kHz</td></tr>
+      <tr><td class="mono">JM V25</td><td>TB6612 STBY</td><td>driver enable</td><td class="mono">PD12</td><td>+ 10 kΩ to GND at the module</td></tr>
+      <tr><td>battery + (after switch)</td><td>TB6612 VM</td><td>motor power</td><td class="mono">–</td><td>6–8.4 V</td></tr>
+      <tr><td>battery −</td><td>TB6612 GND</td><td>GND</td><td class="mono">–</td><td></td></tr>
+      <tr><td>TB6612 AO1 / AO2</td><td>left motor M1 / M2</td><td>left motor</td><td class="mono">–</td><td>swap if it turns backwards</td></tr>
+      <tr><td>TB6612 BO1 / BO2</td><td>right motor M1 / M2</td><td>right motor</td><td class="mono">–</td><td>swap if it turns backwards</td></tr>
+      <tr><td class="mono">JEL X23</td><td>left encoder GND</td><td>GND</td><td class="mono">–</td><td>blue wire</td></tr>
+      <tr><td class="mono">JEL W23</td><td>left encoder VCC</td><td>3.3 V</td><td class="mono">–</td><td>black wire</td></tr>
+      <tr><td class="mono">JEL V23</td><td>left encoder C1</td><td>Hall A</td><td class="mono">PC6</td><td>TIM8 CH1</td></tr>
+      <tr><td class="mono">JEL U23</td><td>left encoder C2</td><td>Hall B</td><td class="mono">PC7</td><td>TIM8 CH2</td></tr>
+      <tr><td class="mono">JER X21</td><td>right encoder GND</td><td>GND</td><td class="mono">–</td><td>blue wire</td></tr>
+      <tr><td class="mono">JER W21</td><td>right encoder VCC</td><td>3.3 V</td><td class="mono">–</td><td>black wire</td></tr>
+      <tr><td class="mono">JER V21</td><td>right encoder C1</td><td>Hall A</td><td class="mono">PA8</td><td>TIM1 CH1</td></tr>
+      <tr><td class="mono">JER U21</td><td>right encoder C2</td><td>Hall B</td><td class="mono">PA9</td><td>TIM1 CH2</td></tr>
+    </table>
+  </div>
+  <p class="sub" style="margin-top:14px">Sources: tools/circuit/board_dot.json (dot board, checked by check_board.py), schematic.html
+    (TB6612 and motor nets, RB0267 cable note), stm32h7/app/drivers/motor.cppm (pins, PWM, encoder timers). The firmware reads the
+    encoders in hardware quadrature (×4 counting) with the STM32's internal pull-ups.</p>
+</main>
+</body>
+</html>

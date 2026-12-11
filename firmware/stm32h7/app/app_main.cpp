@@ -1138,7 +1138,15 @@ extern "C" void app_init(void) {
     led::init();
     init_cal_button();
     qtr8rc::init();         // D1..D8 = PC0,PC2,PA0,PA2,PA4,PA6,PC4,PB0 | IR = PE6
-    vl53l0x::init_all(g_tof); // I2C1 (PB8/PB9) + XSHUT = PB2,PE8,PE10,PE12,PE14,PB10,PB12,PB14
+    // ToF: on a cold battery power-on the sensors' 3.3 V rail (UT) and their boot (~2 ms after
+    // XSHUT) lag the STM32, so a scan straight away finds none. Wait for the rail, then rescan a
+    // few times until all 8 answer (a warm reset finds them on the first try).
+    HAL_Delay(150U);
+    for (uint8_t attempt = 0U; attempt < 4U; ++attempt) {
+        vl53l0x::init_all(g_tof); // I2C1 (PB8/PB9) + XSHUT = PB2,PE8,PE10,PE12,PE14,PB10,PB12,PB14
+        if (g_tof.online_mask == 0xFFU) break;
+        HAL_Delay(250U);
+    }
     g_tof_mask = g_tof.online_mask;
     vision::init();         // USART2: PD6 (RX) <- ESP32 GPIO 13, PD5 (TX) -> ESP32 GPIO 14
     motor::init();          // TB6612FNG PD8-PD15 + encoders PC6/PC7 (TIM8), PA8/PA9 (TIM1), 1 kHz TIM6
@@ -1267,6 +1275,15 @@ extern "C" void app_loop(void) {
     }
 
     const uint32_t now = HAL_GetTick();
+
+    // ToF none found (e.g. sensor power came up late): full rescan every 3 s for the first minute
+    static uint32_t s_tof_rescan_ms = 3000U;
+    if (g_tof.present_mask == 0U && now < 60000U && static_cast<int32_t>(now - s_tof_rescan_ms) >= 0) {
+        s_tof_rescan_ms = now + 3000U;
+        vl53l0x::init_all(g_tof);
+        g_tof_mask = g_tof.online_mask;
+        if (g_tof.online_mask != 0U) sdlog::event("tof late scan");
+    }
 
     // 2) Physical Calibration Button (K1 / PE3)
     const bool cal_held   = cal_button_pressed();

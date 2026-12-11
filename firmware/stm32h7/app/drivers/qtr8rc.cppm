@@ -30,8 +30,13 @@ struct Reading {
 };
 
 namespace detail {
+#ifdef PB_SIM
 inline std::array<uint16_t, 8> cal_min{150, 150, 150, 150, 150, 150, 150, 150};
 inline std::array<uint16_t, 8> cal_max{2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000};
+#else // analog bar at 3.3 V: white ~2900, black ~3800 of 4095 (logs/ir_20261202_153832.csv) on the 0..2500 scale
+inline std::array<uint16_t, 8> cal_min{1770, 1770, 1770, 1770, 1770, 1770, 1770, 1770};
+inline std::array<uint16_t, 8> cal_max{2320, 2320, 2320, 2320, 2320, 2320, 2320, 2320};
+#endif
 inline bool ir_state = true;
 
 inline void enable_dwt_cycle_counter() {
@@ -61,6 +66,75 @@ inline void set_input_nopull(const PinDef &p) {
     p.port->MODER &= ~(3U << (p.pin * 2U));
     p.port->PUPDR &= ~(3U << (p.pin * 2U));
 }
+
+#ifndef PB_SIM
+// ---- Analog bar (the 8-channel "GND IR D1..D8 VCC" bar on our robot): each Dn is a phototransistor
+// voltage, so it is read with ADC1 (same channels as the teammates' working ir_array.c). The value is
+// mapped onto the RC scale (0..2500, higher = darker) so calibration, position and Studio are unchanged.
+// Sensor VCC must be 3.3 V (JQP 3V3T): at 5 V the outputs over black exceed the 3.3 V-only ADC pins.
+inline constexpr std::array<uint8_t, 8> kAdcCh{10, 12, 16, 14, 18, 3, 4, 9}; // PC0 PC2 PA0 PA2 PA4 PA6 PC4 PB0
+inline constexpr uint32_t kAdcSamples = 4U;
+
+inline void set_analog(const PinDef &p) {
+    p.port->PUPDR &= ~(3U << (p.pin * 2U));
+    p.port->MODER |=  (3U << (p.pin * 2U));
+}
+
+inline void adc_init() {
+    RCC->APB4ENR |= RCC_APB4ENR_SYSCFGEN;
+    (void)RCC->APB4ENR;
+    SYSCFG->PMCR &= ~SYSCFG_PMCR_PC2SO;                   // LQFP100 bonds only PC2_C: join it to PC2 (INP12)
+    for (const auto &p : kPins) set_analog(p);
+
+    // Kernel clock: per_ck = HSI 64 MHz, /4 in the ADC (rev V halves it again: 8 MHz)
+    RCC->D1CCIPR &= ~RCC_D1CCIPR_CKPERSEL;                 // per_ck = HSI
+    RCC->D3CCIPR = (RCC->D3CCIPR & ~RCC_D3CCIPR_ADCSEL) | (2U << RCC_D3CCIPR_ADCSEL_Pos);
+    RCC->AHB1ENR |= RCC_AHB1ENR_ADC12EN;
+    (void)RCC->AHB1ENR;
+    ADC12_COMMON->CCR = (ADC12_COMMON->CCR & ~(ADC_CCR_CKMODE | ADC_CCR_PRESC)) | (2U << ADC_CCR_PRESC_Pos);
+
+    if (ADC1->CR & ADC_CR_ADEN) {                         // already on (warm restart): turn off first
+        ADC1->CR |= ADC_CR_ADDIS;
+        for (uint32_t g = 0U; g < 100000U && (ADC1->CR & ADC_CR_ADEN); ++g) {}
+    }
+    ADC1->CR &= ~ADC_CR_DEEPPWD;
+    ADC1->CR |= ADC_CR_ADVREGEN;
+    for (uint32_t g = 0U; g < 200000U && !(ADC1->ISR & ADC_ISR_LDORDY); ++g) {}
+    ADC1->CR = (ADC1->CR & ~ADC_CR_BOOST) | ADC_CR_BOOST;  // bias for up to 50 MHz (any lower clock is fine)
+
+    ADC1->CR &= ~ADC_CR_ADCALDIF;                          // single-ended offset + linearity calibration
+    ADC1->CR |= ADC_CR_ADCALLIN | ADC_CR_ADCAL;
+    for (uint32_t g = 0U; g < 2000000U && (ADC1->CR & ADC_CR_ADCAL); ++g) {}
+
+    ADC1->CFGR = ADC_CFGR_OVRMOD | ADC_CFGR_JQDIS;         // 16 bit, single, software start, overwrite
+    uint32_t pcsel = 0U;
+    for (uint8_t ch : kAdcCh) {
+        pcsel |= 1U << ch;
+        volatile uint32_t &smpr = (ch < 10U) ? ADC1->SMPR1 : ADC1->SMPR2;
+        const uint32_t sh = (ch % 10U) * 3U;
+        smpr = (smpr & ~(7U << sh)) | (5U << sh);          // 64.5 cycles: the module output is high impedance
+    }
+    ADC1->PCSEL = pcsel;
+
+    ADC1->ISR = ADC_ISR_ADRDY;
+    ADC1->CR |= ADC_CR_ADEN;
+    for (uint32_t g = 0U; g < 200000U && !(ADC1->ISR & ADC_ISR_ADRDY); ++g) {}
+}
+
+// 0..4095 (12-bit scale), kAdcSamples averaged; 0xFFFF if the ADC did not answer
+inline uint16_t adc_read(uint8_t ch) {
+    ADC1->SQR1 = static_cast<uint32_t>(ch) << ADC_SQR1_SQ1_Pos; // one conversion
+    uint32_t sum = 0U;
+    for (uint32_t n = 0U; n < kAdcSamples; ++n) {
+        ADC1->CR |= ADC_CR_ADSTART;
+        uint32_t g = 0U;
+        while (!(ADC1->ISR & ADC_ISR_EOC) && ++g < 20000U) {}
+        if (g >= 20000U) return 0xFFFFU;
+        sum += ADC1->DR;                                    // reading DR clears EOC
+    }
+    return static_cast<uint16_t>((sum / kAdcSamples) >> 4U);
+}
+#endif
 } // namespace detail
 
 inline void set_ir(bool on) {
@@ -83,8 +157,12 @@ inline void init() {
     GPIOE->PUPDR &= ~(3U << (kIrPin * 2U));
     set_ir(true);
 
-    // Ensure D1..D8 start as floating inputs
+#ifdef PB_SIM
+    // Ensure D1..D8 start as floating inputs (the simulator models an RC QTR-8RC)
     for (const auto &p : kPins) detail::set_input_nopull(p);
+#else
+    detail::adc_init(); // D1..D8 = analog inputs on ADC1
+#endif
 }
 
 inline void reset_calibration() {
@@ -97,6 +175,12 @@ inline void read(Reading &out, bool update_cal = false) {
     out.ir_on = detail::ir_state;
     out.raw_us.fill(kTimeoutUs);
 
+#ifndef PB_SIM
+    for (uint8_t i = 0U; i < 8U; ++i) {
+        const uint16_t v = detail::adc_read(detail::kAdcCh[i]);
+        out.raw_us[i] = (v == 0xFFFFU) ? kTimeoutUs : static_cast<uint16_t>((static_cast<uint32_t>(v) * kTimeoutUs) / 4095U);
+    }
+#else
     // 1) Charge all 8 sensor capacitors for 12 us (wrap-safe + hard iteration cap)
     for (const auto &p : kPins) detail::set_output_high(p);
     const uint32_t t_charge = DWT->CYCCNT;
@@ -121,6 +205,7 @@ inline void read(Reading &out, bool update_cal = false) {
         }
     }
 
+#endif
     // 3) Normalize 0 (white) .. 1000 (black) & compute weighted line center (-3500..+3500)
     int32_t weighted = 0;
     int32_t sum = 0;

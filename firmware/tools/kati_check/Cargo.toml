@@ -1,0 +1,11 @@
+[package]
+name = "kati_check"
+version = "0.1.0"
+edition = "2021"
+description = "KATI live hardware check: ToF, line sensor, encoders + arrow-key motor drive over the ST-Link"
+
+[dependencies]
+eframe = "0.30"
+
+[profile.release]
+opt-level = 2
