@@ -6,9 +6,20 @@
 #include "vision_cv.hpp"
 #include "espnow_ota.hpp"
 
-// Set to 0 on PeraBots 2026 competition day to keep Wi-Fi / ESP-NOW 100% OFF!
+// Set BOTH to 0 on PeraBots 2026 competition day to keep Wi-Fi / ESP-NOW / Bluetooth 100% OFF!
+// Use ENABLE_BT=1 (with ENABLE_ESPNOW=0) for direct laptop Bluetooth SPP ("KATI-BOT") without a dongle:
+//   cd firmware/esp32cam && make flash-bt PORT=/dev/ttyUSB0
+#ifndef ENABLE_BT
+#define ENABLE_BT 0
+#endif
 #ifndef ENABLE_ESPNOW
 #define ENABLE_ESPNOW 1
+#endif
+#if ENABLE_BT && ENABLE_ESPNOW
+#error "Enable either ENABLE_ESPNOW or ENABLE_BT (not both simultaneously on ESP32-CAM DRAM budget)"
+#endif
+#if ENABLE_BT
+#include <BluetoothSerial.h>
 #endif
 
 // AI-Thinker ESP32-CAM pinout
@@ -123,9 +134,21 @@ bool usb_output_held() {
 }
 
 // Single decision point for where video AND telemetry go
+#if ENABLE_BT
+BluetoothSerial g_bt;
+#endif
+
 bool output_is_espnow() {
 #if ENABLE_ESPNOW
     return !usb_output_held() && perabots::wireless::is_paired();
+#else
+    return false;
+#endif
+}
+
+bool output_is_bt() {
+#if ENABLE_BT
+    return !usb_output_held() && g_bt.hasClient();
 #else
     return false;
 #endif
@@ -219,6 +242,7 @@ void send_studio_frame(const perabots::vision::Result &m,
     char diag[640];
     {
         const bool via_espnow = output_is_espnow();
+        const bool via_bt     = output_is_bt();
 #if ENABLE_ESPNOW
         const auto ws = perabots::wireless::stats();
 #else
@@ -240,8 +264,8 @@ void send_studio_frame(const perabots::vision::Result &m,
                  static_cast<unsigned long>(g_dg_cam_fail), static_cast<unsigned long>(g_dg_cv_us),
                  static_cast<unsigned long>(g_dg_jpg_us), static_cast<unsigned>(jpg_len),
                  static_cast<unsigned long>(g_dg_send_us), static_cast<unsigned long>(g_dg_jpg_fail),
-                 via_espnow ? "ESPNOW" : "USB", usb_output_held() ? "true" : "false",
-                 ws.paired ? "true" : "false", ws.rssi, static_cast<unsigned long>(ws.link_age_ms),
+                 via_espnow ? "ESPNOW" : (via_bt ? "BT" : "USB"), usb_output_held() ? "true" : "false",
+                 (ws.paired || via_bt) ? "true" : "false", ws.rssi, static_cast<unsigned long>(ws.link_age_ms),
                  static_cast<unsigned long>(ws.frames_ok), static_cast<unsigned long>(ws.frames_fail),
                  static_cast<unsigned long>(ws.chunk_retries), static_cast<unsigned long>(ws.chunk_timeouts),
                  static_cast<unsigned>(ws.fail_streak), static_cast<unsigned long>(ws.pair_events),
@@ -301,6 +325,15 @@ void send_studio_frame(const perabots::vision::Result &m,
         return;
     }
 #endif
+#if ENABLE_BT
+    if (output_is_bt()) {
+        g_bt.write(magic, 4);
+        g_bt.write(hdr, 6);
+        g_bt.write(reinterpret_cast<const uint8_t *>(meta), static_cast<size_t>(meta_len));
+        if (jpg && jpg_len > 0) g_bt.write(jpg, jpg_len);
+        return;
+    }
+#endif
 
     Serial.write(magic, 4);
     Serial.write(hdr, 6);
@@ -331,6 +364,14 @@ void send_telemetry() {
         return;
     }
 #endif
+#if ENABLE_BT
+    if (output_is_bt()) {
+        g_bt.write(reinterpret_cast<const uint8_t *>("@T"), 2);
+        g_bt.write(reinterpret_cast<const uint8_t *>(js), static_cast<size_t>(n));
+        g_bt.write('\n');
+        return;
+    }
+#endif
     Serial.write(reinterpret_cast<const uint8_t *>("@T"), 2);
     Serial.write(reinterpret_cast<const uint8_t *>(js), static_cast<size_t>(n));
     Serial.write('\n');
@@ -349,6 +390,14 @@ bool send_enc_telemetry(const EncSample &e) {
     if (n <= 0 || n >= static_cast<int>(sizeof(js))) return true;   // Unsendable: drop
 #if ENABLE_ESPNOW
     if (output_is_espnow()) return perabots::wireless::send_telem(js, static_cast<size_t>(n));
+#endif
+#if ENABLE_BT
+    if (output_is_bt()) {
+        g_bt.write(reinterpret_cast<const uint8_t *>("@T"), 2);
+        g_bt.write(reinterpret_cast<const uint8_t *>(js), static_cast<size_t>(n));
+        g_bt.write('\n');
+        return true;
+    }
 #endif
     Serial.write(reinterpret_cast<const uint8_t *>("@T"), 2);
     Serial.write(reinterpret_cast<const uint8_t *>(js), static_cast<size_t>(n));
@@ -498,6 +547,9 @@ void setup() {
 #if ENABLE_ESPNOW
     perabots::wireless::init(set_msg, g_dg_txp_qdbm);
 #endif
+#if ENABLE_BT
+    g_bt.begin("KATI-BOT");
+#endif
 
     ledcAttach(kFlashPin, 5000, 8);
     apply_flash_level(0);
@@ -515,6 +567,11 @@ void loop() {
     for (int n = 0; n < 32 && Serial.available(); ++n) {
         handle_cmd(static_cast<char>(Serial.read()), false);
     }
+#if ENABLE_BT
+    for (int n = 0; n < 64 && g_bt.available(); ++n) {
+        handle_cmd(static_cast<char>(g_bt.read()), false);
+    }
+#endif
 
 #if ENABLE_ESPNOW
     for (int n = 0; n < 64; ++n) {             // Drain every queued command byte

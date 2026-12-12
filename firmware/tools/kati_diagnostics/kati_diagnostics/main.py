@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .bt_link import BluetoothLink, list_paired_bt_devices
 from .demo_sim import DemoRobot
 from .serial_link import SerialLinkWorker, list_serial_ports
 from .state import (
@@ -232,6 +233,14 @@ class KatiDiagnosticsWindow(QMainWindow):
             on_stm32_serial=lambda ev: self._bridge.stm32_serial_event.emit(ev),
             on_log=lambda s: self._bridge.log_line.emit(s),
         )
+        self._bt = BluetoothLink(
+            on_camera=lambda c: self._bridge.camera_updated.emit(c),
+            on_stm32_serial=lambda ev: self._bridge.stm32_serial_event.emit(ev),
+            on_log=lambda s: self._bridge.log_line.emit(s),
+            parent=self,
+        )
+        self._bt.device_found.connect(self._on_bt_device_found)
+        self._bt.scan_finished.connect(self._on_bt_scan_done)
         self._stlink = StLinkWorker(
             on_update=lambda s: self._bridge.stm32_stlink_updated.emit(s),
             on_log=lambda s: self._bridge.log_line.emit(s),
@@ -252,7 +261,7 @@ class KatiDiagnosticsWindow(QMainWindow):
         self._servo_touched = False
 
         self._build_ui()
-        self._refresh_ports()
+        self._refresh_targets()
 
         # Global keyboard filter for smooth W/A/S/D/Arrows riding + Space STOP
         QApplication.instance().installEventFilter(self)
@@ -302,26 +311,27 @@ class KatiDiagnosticsWindow(QMainWindow):
         title.setStyleSheet("font-size: 14px; font-weight: 800; color: #38bdf8; border: none;")
         lay.addWidget(title)
 
-        # Camera / Serial Link controls
+        # Camera / Telemetry Link controls (Wire USB, Bluetooth SPP, or ESP-NOW Dongle)
         self._cmb_mode = QComboBox()
+        self._cmb_mode.addItem("Wired USB (115200)", "usb")
+        self._cmb_mode.addItem("Bluetooth (KATI-BOT SPP)", "bt")
         self._cmb_mode.addItem("ESP-NOW Dongle (921600)", "espnow")
-        self._cmb_mode.addItem("ESP32-CAM USB (115200)", "usb")
+        self._cmb_mode.currentIndexChanged.connect(self._on_mode_changed)
         lay.addWidget(self._cmb_mode)
 
         self._cmb_port = QComboBox()
-        self._cmb_port.setMinimumWidth(190)
+        self._cmb_port.setMinimumWidth(210)
         lay.addWidget(self._cmb_port)
 
-        btn_ref = QPushButton("↻")
-        btn_ref.setToolTip("Refresh USB serial ports")
-        btn_ref.setFixedWidth(30)
-        btn_ref.clicked.connect(self._refresh_ports)
-        lay.addWidget(btn_ref)
+        self._btn_refresh = QPushButton("↻")
+        self._btn_refresh.setToolTip("Refresh serial ports or scan Bluetooth devices")
+        self._btn_refresh.clicked.connect(self._refresh_targets)
+        lay.addWidget(self._btn_refresh)
 
-        self._btn_serial = QPushButton("Connect Camera")
+        self._btn_serial = QPushButton("Connect")
         self._btn_serial.setObjectName("PrimaryBtn")
         self._btn_serial.setCheckable(True)
-        self._btn_serial.clicked.connect(self._toggle_serial)
+        self._btn_serial.clicked.connect(self._toggle_link)
         lay.addWidget(self._btn_serial)
 
         sep = QFrame()
@@ -846,36 +856,98 @@ class KatiDiagnosticsWindow(QMainWindow):
         return page
 
     # ------------------------------------------------------------------ Connections
-    def _refresh_ports(self) -> None:
+    def _active_stream_link(self):
+        if self._bt.is_running():
+            return self._bt
+        if self._serial.is_running():
+            return self._serial
+        return None
+
+    def _on_mode_changed(self) -> None:
+        mode = self._cmb_mode.currentData()
+        if mode == "bt":
+            self._cmb_port.setEditable(True)
+            self._cmb_port.lineEdit().setPlaceholderText("Select KATI-BOT or enter MAC (AA:BB:CC:DD:EE:FF)")
+            self._btn_refresh.setText("Scan BT")
+        else:
+            self._cmb_port.setEditable(False)
+            self._btn_refresh.setText("↻")
+        self._refresh_targets(scan_bt=False)
+
+    def _refresh_targets(self, scan_bt: bool = True) -> None:
+        mode = self._cmb_mode.currentData()
         cur = self._cmb_port.currentData()
         self._cmb_port.clear()
-        ports = list_serial_ports()
-        if not ports:
-            self._cmb_port.addItem("(No USB serial port found)", "")
-            return
-        for dev, label in ports:
-            self._cmb_port.addItem(label, dev)
+        if mode == "bt":
+            devs = list_paired_bt_devices()
+            for mac, label in devs:
+                self._cmb_port.addItem(label, mac)
+            if not devs:
+                self._cmb_port.addItem("(Click 'Scan BT' or type MAC)", "")
+            if scan_bt:
+                self._btn_refresh.setEnabled(False)
+                self._btn_refresh.setText("Scanning...")
+                self._bt.start_scan()
+        else:
+            ports = list_serial_ports()
+            if not ports:
+                self._cmb_port.addItem("(No USB serial port found)", "")
+                return
+            for dev, label in ports:
+                self._cmb_port.addItem(label, dev)
         if cur:
             idx = self._cmb_port.findData(cur)
             if idx >= 0:
                 self._cmb_port.setCurrentIndex(idx)
 
-    def _toggle_serial(self, checked: bool) -> None:
+    def _on_bt_device_found(self, mac: str, label: str) -> None:
+        if self._cmb_mode.currentData() != "bt":
+            return
+        if self._cmb_port.count() == 1 and self._cmb_port.itemData(0) == "":
+            self._cmb_port.clear()
+        if self._cmb_port.findData(mac) < 0:
+            if "KATI" in label.upper() or "ESP32" in label.upper():
+                self._cmb_port.insertItem(0, label, mac)
+                self._cmb_port.setCurrentIndex(0)
+            else:
+                self._cmb_port.addItem(label, mac)
+
+    def _on_bt_scan_done(self) -> None:
+        self._btn_refresh.setEnabled(True)
+        if self._cmb_mode.currentData() == "bt":
+            self._btn_refresh.setText("Scan BT")
+
+    def _toggle_link(self, checked: bool) -> None:
         if checked:
-            port = self._cmb_port.currentData()
-            if not port:
-                self._append_log("[SERIAL] No serial port selected. Plug in ESP32U dongle or ESP32-CAM and click ↻.")
-                self._btn_serial.setChecked(False)
-                return
+            mode = self._cmb_mode.currentData()
             if self._btn_demo.isChecked():
                 self._btn_demo.setChecked(False)
                 self._toggle_demo(False)
-            mode = self._cmb_mode.currentData()
-            self._serial.start(port, mode)
-            self._btn_serial.setText("Disconnect Camera")
+            if mode == "bt":
+                mac = self._cmb_port.currentData() or self._cmb_port.currentText().strip()
+                # Extract MAC if user selected/edited a "Name [AA:BB:CC:DD:EE:FF]" string
+                if "[" in mac and "]" in mac:
+                    mac = mac.split("[", 1)[1].split("]", 1)[0].strip()
+                if not mac or ":" not in mac:
+                    self._append_log("[BT] Select a Bluetooth device (click Scan BT) or type a MAC address like 58:2A:BD:79:06:90.")
+                    self._btn_serial.setChecked(False)
+                    return
+                self._serial.stop()
+                self._bt.start(mac)
+                self._btn_serial.setText("Disconnect BT")
+            else:
+                port = self._cmb_port.currentData()
+                if not port:
+                    self._append_log("[SERIAL] No serial port selected. Plug in USB cable / dongle and click ↻.")
+                    self._btn_serial.setChecked(False)
+                    return
+                self._bt.stop()
+                self._serial.start(port, mode)
+                self._btn_serial.setText("Disconnect")
         else:
             self._serial.stop()
-            self._btn_serial.setText("Connect Camera")
+            self._bt.stop()
+            self._btn_serial.setText("Connect")
 
     def _toggle_stlink(self, checked: bool) -> None:
         if checked:
@@ -904,7 +976,7 @@ class KatiDiagnosticsWindow(QMainWindow):
         if checked:
             if self._btn_serial.isChecked():
                 self._btn_serial.setChecked(False)
-                self._toggle_serial(False)
+                self._toggle_link(False)
             if self._btn_stlink.isChecked():
                 self._btn_stlink.setChecked(False)
                 self._toggle_stlink(False)
@@ -935,7 +1007,7 @@ class KatiDiagnosticsWindow(QMainWindow):
         now = time.monotonic()
         self._stm.serial_telem_live = True
         self._stm.last_telem_ts = now
-        self._stm.source = "ESP-NOW/USB"
+        self._stm.source = "BLUETOOTH" if self._bt.is_running() else ("ESP-NOW" if self._cam.mode == "espnow" else "USB WIRE")
 
         if ev["kind"] == "sensors":
             self._stm.ir_live = ev["ir_live"]
@@ -977,8 +1049,8 @@ class KatiDiagnosticsWindow(QMainWindow):
             return
         if self._stlink.is_running() and self._stm.stlink_connected:
             self._stlink.send_motor(ch)
-        elif self._serial.is_running():
-            self._serial.send_passthrough(f"MOT,{ch}")
+        elif (link := self._active_stream_link()) is not None:
+            link.send_passthrough(f"MOT,{ch}")
 
     def _send_raw_lr(self, l_pwm: int, r_pwm: int) -> None:
         if self._demo is not None:
@@ -989,8 +1061,8 @@ class KatiDiagnosticsWindow(QMainWindow):
                 self._stlink.send_raw_lr(l_pwm, r_pwm)
             else:
                 self._append_log("[MOTOR] Reflash STM32 firmware on this branch to enable direct L/R raw PWM over ST-Link.")
-        elif self._serial.is_running():
-            self._serial.send_passthrough(f"RAW,{l_pwm},{r_pwm}")
+        elif (link := self._active_stream_link()) is not None:
+            link.send_passthrough(f"RAW,{l_pwm},{r_pwm}")
 
     def _on_speed_changed(self, val: int) -> None:
         self._base_speed = val
@@ -999,8 +1071,8 @@ class KatiDiagnosticsWindow(QMainWindow):
             self._demo.base_speed = val
         elif self._stlink.is_running() and self._stm.stlink_connected:
             self._stlink.send_speed(val)
-        elif self._serial.is_running():
-            self._serial.send_passthrough(f"SPD,{val}")
+        elif (link := self._active_stream_link()) is not None:
+            link.send_passthrough(f"SPD,{val}")
 
     def _start_drive(self, ch: str) -> None:
         self._pulse_active = None
@@ -1102,8 +1174,8 @@ class KatiDiagnosticsWindow(QMainWindow):
             self._demo.set_servo(ch, float(deg))
         elif self._stlink.is_running() and self._stm.stlink_connected:
             self._stlink.send_servo(ch, deg)
-        elif self._serial.is_running():
-            self._serial.send_passthrough(f"SRV,{ch},{deg}")
+        elif (link := self._active_stream_link()) is not None:
+            link.send_passthrough(f"SRV,{ch},{deg}")
 
     def _apply_servo_preset(self, vals: tuple[int | None, ...]) -> None:
         for ch, v in enumerate(vals):
@@ -1119,8 +1191,8 @@ class KatiDiagnosticsWindow(QMainWindow):
             elif ch == "W":
                 self._append_log("[DEMO] White balance calibrated.")
             return
-        if self._serial.is_running():
-            self._serial.send_cmd(ch)
+        if (link := self._active_stream_link()) is not None:
+            link.send_cmd(ch)
         elif self._stlink.is_running() and self._stm.stlink_connected:
             self._stlink.send_esp_cmd(ch)
 
@@ -1128,8 +1200,8 @@ class KatiDiagnosticsWindow(QMainWindow):
         self._append_log("[TOF] Rescan requested.")
         if self._stlink.is_running() and self._stm.stlink_connected:
             self._stlink.send_tof_rescan()
-        elif self._serial.is_running():
-            self._serial.send_cmd("T")
+        elif (link := self._active_stream_link()) is not None:
+            link.send_cmd("T")
 
     def _cmd_ir_enable(self, on: bool) -> None:
         if self._demo is not None:
@@ -1137,15 +1209,15 @@ class KatiDiagnosticsWindow(QMainWindow):
             return
         if self._stlink.is_running() and self._stm.stlink_connected:
             self._stlink.send_ir_enable(on)
-        elif self._serial.is_running():
-            self._serial.send_cmd("O" if on else "X")
+        elif (link := self._active_stream_link()) is not None:
+            link.send_cmd("O" if on else "X")
 
     def _cmd_ir_cal(self) -> None:
         self._append_log("[LINE] 5-second sweep calibration started — sweep bar over white floor & black tape.")
         if self._stlink.is_running() and self._stm.stlink_connected:
             self._stlink.send_ir_cal()
-        elif self._serial.is_running():
-            self._serial.send_cmd("C")
+        elif (link := self._active_stream_link()) is not None:
+            link.send_cmd("C")
 
     def _toggle_overlays(self, on: bool) -> None:
         self._cam_view.show_overlays = on
@@ -1167,12 +1239,13 @@ class KatiDiagnosticsWindow(QMainWindow):
             return
         self._txt_cmd.clear()
         self._append_log(f"> {txt}")
-        if txt.startswith("!"):
-            self._serial.send_passthrough(txt[1:])
+        link = self._active_stream_link()
+        if txt.startswith("!") and link is not None:
+            link.send_passthrough(txt[1:])
         elif len(txt) == 1:
             self._send_cam_cmd(txt)
-        else:
-            self._serial.send_bytes((txt + "\n").encode("ascii", errors="ignore"))
+        elif link is not None:
+            link.send_bytes((txt + "\n").encode("ascii", errors="ignore"))
 
     def _append_log(self, msg: str) -> None:
         ts = datetime.now().strftime("%H:%M:%S")
@@ -1419,6 +1492,7 @@ class KatiDiagnosticsWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         self._stop_drive()
         self._serial.stop()
+        self._bt.stop()
         self._stlink.stop()
         super().closeEvent(event)
 
