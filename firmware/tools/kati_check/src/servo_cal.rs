@@ -198,7 +198,7 @@ impl ServoCal {
         for row in self.chans.chunks_mut(2) {
             ui.columns(2, |cols| {
                 for (ui, c) in cols.iter_mut().zip(row.iter_mut()) {
-                    if let Some(i) = chan_ui(ui, c, live[c.idx as usize], snap.ok) {
+                    if let Some(i) = chan_ui(ui, c, live[c.idx as usize], snap.ok, snap.servo_on & (1 << c.idx) != 0) {
                         released.push(i);
                     }
                 }
@@ -274,10 +274,16 @@ fn gauge(ui: &mut egui::Ui, c: &Chan, live_us: u16) {
            egui::FontId::proportional(11.0), Color32::from_gray(160));
 }
 
-fn chan_ui(ui: &mut egui::Ui, c: &mut Chan, live_us: u16, ok: bool) -> Option<u8> {
+fn chan_ui(ui: &mut egui::Ui, c: &mut Chan, live_us: u16, ok: bool, powered: bool) -> Option<u8> {
     let mut released = None;
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.label(RichText::new(format!("{}  ({})", c.name, c.pin)).strong().size(16.0));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("{}  ({})", c.name, c.pin)).strong().size(16.0));
+            if ok {
+                let (t, col) = if powered { ("powered", Color32::from_rgb(90, 200, 120)) } else { ("off (idle - no pulse)", Color32::from_gray(150)) };
+                ui.label(RichText::new(t).small().color(col));
+            }
+        });
         gauge(ui, c, live_us);
 
         let mut take = c.enabled;

@@ -54,7 +54,7 @@ volatile uint16_t g_qtr_raw[8]      = {};
 volatile uint16_t g_qtr_norm[8]     = {};
 volatile int16_t  g_qtr_pos         = 0;
 volatile uint8_t  g_qtr_ir_on       = 1U;
-volatile uint8_t  g_qtr_ir_cmd      = 1U;
+volatile uint8_t  g_qtr_ir_cmd      = 1U;      // line-bar IR LEDs: 0 off, 1 auto (on only for line following / calibration), 2 always on
 volatile uint8_t  g_qtr_cal_req     = 0U;      // 1 = trigger 5 s sweep calibration over ST-Link
 
 volatile uint8_t  g_tof_mask        = 0U;
@@ -107,7 +107,8 @@ volatile int16_t  g_servo_deg[4]    = {-20, 10, 34, 0};          // Live angles 
 volatile int16_t  g_servo_req[4]    = {-999, -999, -999, -999};  // Studio/OpenOCD target angle request (-999 = none)
 volatile uint16_t g_servo_us_req[4] = {0, 0, 0, 0};              // Servo calibration tool: raw pulse (us) per channel, 0 = normal control
 volatile uint8_t  g_servo_cal_beat  = 0U;                       // the tool bumps this ~3x/s; no bump for 1.5 s -> every override drops
-volatile uint16_t g_servo_us[4]     = {0, 0, 0, 0};              // Live pulse width (us) actually sent to each servo
+volatile uint16_t g_servo_us[4]     = {0, 0, 0, 0};              // Pulse width (us) each servo is set to
+volatile uint8_t  g_servo_on        = 0U;                        // bit i: servo i is powered (idle servos switch off, start is staggered)
 
 void SysTick_Handler(void) {
     HAL_IncTick();
@@ -1022,7 +1023,7 @@ void action_run(int pg, int i, uint32_t now) {
             sdlog::close();
             SCB->AIRCR = (0x5FAUL << SCB_AIRCR_VECTKEY_Pos) | SCB_AIRCR_SYSRESETREQ_Msk;
             break;
-        case 10: g_qtr_ir_cmd = qtr8rc::ir_enabled() ? 0U : 1U; toast(now, g_qtr_ir_cmd ? "IR on" : "IR off"); break;
+        case 10: g_qtr_ir_cmd = qtr8rc::ir_enabled() ? 0U : 2U; toast(now, g_qtr_ir_cmd ? "IR on" : "IR off"); break;
         case 20: g_tof_rescan_cmd = 1U; toast(now, "ToF rescan"); break;
         case 30: motor_command('x'); toast(now, "motors stopped"); break;
         case 31: case 32: {
@@ -1215,8 +1216,8 @@ extern "C" void app_loop(void) {
         g_vision_obj_dx   = g_pkt.obj_dx;
         g_vision_line_err = g_pkt.line_err;
     }
-    if (cmds.ir_toggle) g_qtr_ir_cmd = qtr8rc::ir_enabled() ? 0U : 1U;
-    if (cmds.ir_on)     g_qtr_ir_cmd = 1U;
+    if (cmds.ir_toggle) g_qtr_ir_cmd = qtr8rc::ir_enabled() ? 0U : 2U;
+    if (cmds.ir_on)     g_qtr_ir_cmd = 2U;
     if (cmds.ir_off)    g_qtr_ir_cmd = 0U;
     if (cmds.tof_scan)  g_tof_rescan_cmd = 1U;
     if (cmds.motor)     motor_command(cmds.motor);
@@ -1317,7 +1318,9 @@ extern "C" void app_loop(void) {
         if (g_servo_cal_beat != s_beat_seen) { s_beat_seen = g_servo_cal_beat; s_beat_ms = snow; s_beat_any = true; }
         const bool cal_alive = s_beat_any && (snow - s_beat_ms) < 1500U;
         for (uint8_t i = 0U; i < 4U; ++i) servo::set_override_us(i, cal_alive ? g_servo_us_req[i] : 0U);
+        servo::set_hold(g_mc_on);   // a run keeps every servo powered; idle servos switch off after 10 s (power)
         servo::service(snow);
+        g_servo_on = servo::active_mask();
         const auto &ss = servo::state();
         for (uint8_t i = 0U; i < 4U; ++i) { g_servo_deg[i] = static_cast<int16_t>(ss.current_deg[i]); g_servo_us[i] = ss.pulse_us[i]; }
     }
@@ -1329,7 +1332,11 @@ extern "C" void app_loop(void) {
         vision::send_cmd('\n');
         vision::send_cmd('W');
     }
-    const bool want_ir = (g_qtr_ir_cmd != 0U);
+    // IR LEDs (about 100 mA on the ToF 3.3 V regulator) only while something reads the line: line following (Trial 3 'P',
+    // 'F', the controller's line mode) or a line calibration. 2 = forced on (bench tools), 0 = off.
+    const bool line_needed = (g_mc_on && (g_mc_task == 'P' || g_mc_task == 'F' || g_mc.mode_now() == motion::Mode::Line))
+                          || cal_button_pressed() || static_cast<int32_t>(g_cal_until_ms - HAL_GetTick()) > 0;
+    const bool want_ir = (g_qtr_ir_cmd == 2U) || (g_qtr_ir_cmd == 1U && line_needed);
     if (want_ir != qtr8rc::ir_enabled()) {
         sdlog::event("ir %s", want_ir ? "on" : "off");
         qtr8rc::set_ir(want_ir);
@@ -1374,7 +1381,9 @@ extern "C" void app_loop(void) {
         if (!s_auto_done) {
             if (g_reset_cause != 0U) s_auto_done = true;
             else if (cal_button_pressed()) { s_auto_cancel = true; }
-            else if (now >= kAutoStartMs) {
+            else if (now >= kAutoStartMs && (servo::all_settled() || now >= kAutoStartMs + 3000U)) {
+                // the servos come up one at a time (staggered start) and must be in place before the motors add their
+                // surge: start once every servo has settled (at most 3 s extra)
                 s_auto_done = true;
                 if (s_auto_cancel) sdlog::event("auto start cancelled (K1 held)");
                 else { sdlog::event("auto start: full run"); mc_start('A'); }

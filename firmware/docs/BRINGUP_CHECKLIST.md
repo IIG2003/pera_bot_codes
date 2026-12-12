@@ -47,6 +47,27 @@ Read this before touching the robot or pushing. Learned on 12 Dec 2026 (details:
 - KATI Diagnostics (Python, `tools/kati_diagnostics/run.sh`): camera, all sensors, riding, single motors, servos, wired flasher.
   KATI Check (Rust, `tools/kati_check/`) stays for the quick ST-Link view, servo calibration tab and run buttons.
 
+## Power: what the firmware does to keep the current down (12 Dec 2026)
+
+The supply pulsed (all LEDs flashing) after the auto-start update. Software-controlled loads, biggest first: servos (all four
+jumped at once at boot, then held / strained forever), the auto-started run (servo swing + motors together), the ESP32-CAM radio
+(peaks 0.3-0.5 A; it already counts its own brownouts), the ToF 3.3 V regulator (8 ToF + line-bar IR LEDs, ~0.3 A, gets hot).
+Since this update:
+- servos start one at a time (300 ms apart); a servo that has done nothing for 10 s while no run is active gets no pulse
+  (draws ~0, a stalled one stops straining); a new target or a run start wakes it. A run keeps every servo powered.
+- the auto-start waits until every servo has settled (max +3 s) before the motors start
+- line-bar IR LEDs: `g_qtr_ir_cmd` 0 off / 1 auto (default: on only for line following and line calibration) / 2 always on
+  (KATI Check sets 2 while it is open and 1 on exit)
+- competition ESP32 build without radios: `make build-comp` in `esp32cam/`
+Checked in the simulator against the previous build: Trial 3 4/4 no regression; Trial 1 4/4 no regression (a 2 s idle-off made
+Trial 1 worse - its servos were off when the run started - so it is 10 s). Not yet measured on the robot.
+
+## Flashing from KATI Check
+
+Motors panel -> "Flash firmware": BENCH build (no auto-start) or COMPETITION build (auto-start; needs the confirmation tick).
+It closes its ST-Link connection, runs `make -C stm32h7 flash` / `flash-auto`, shows "Verified OK" or the error, and reconnects.
+KATI Diagnostics' flasher builds the same source.
+
 ## Before every commit / push
 
 1. Work from a clone, then `git pull --rebase origin main`: teammates push too (the `motor/` folder came in this way).

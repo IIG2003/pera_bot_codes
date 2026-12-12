@@ -68,6 +68,18 @@ inline Cal      cal[4] = {kDefaultCal[0], kDefaultCal[1], kDefaultCal[2], kDefau
 inline State    st{};
 inline uint32_t last_ms = 0U;
 inline uint16_t ov_us[4]{};   // bench calibration: raw pulse width override (us), 0 = off (see set_override_us)
+// Power management (12 Dec 2026: the robot's supply pulsed; four servos jumping at once at power-on and servos straining
+// at a hold pose were the biggest software-controlled loads):
+//  - staggered start: a channel only gets its pulse kArmGapMs after the previous one, so at most one servo surges at a time
+//  - idle off: when nothing needs the arm (set_hold(false)) a servo that has been at its target for kIdleOffMs gets no
+//    pulse at all (an unpowered servo draws ~0; a stalled one stops straining). Any new target wakes it (staggered too).
+inline constexpr uint32_t kArmGapMs  = 300U;
+inline constexpr uint32_t kIdleOffMs = 10000U;  // 10 s: a run that starts soon after boot (auto-start, bench) still finds every servo powered
+inline bool     armed[4]{};      // has had its first pulse since init
+inline bool     off[4]{};        // idle: pulse switched off
+inline uint32_t still_since[4]{};
+inline uint32_t gate_ms = 0U;    // earliest time the next channel may switch on
+inline bool     hold = true;     // true: keep every servo powered (a run is active)
 
 inline float clampf(float v, float lo, float hi) {
     return (v < lo) ? lo : ((v > hi) ? hi : v);
@@ -109,7 +121,7 @@ inline void timer_50hz_init(TIM_TypeDef *tim) {
 inline void write_hw(uint8_t ch, uint16_t us) {
     st.pulse_us[ch] = us;
     // also in the simulator: stm32_sim models TIM2 / TIM3 and moves the arm and camera joints from these pulses
-    const uint32_t v = st.enabled ? static_cast<uint32_t>(us) : 0U;
+    const uint32_t v = (st.enabled && armed[ch] && !off[ch]) ? static_cast<uint32_t>(us) : 0U;
     switch (ch) {
         case 0U: TIM3->CCR1 = v; break;  // PB4  Lift
         case 1U: TIM3->CCR2 = v; break;  // PB5  Grip
@@ -125,6 +137,8 @@ inline void init(uint32_t now_ms = 0U) {
     st = State{};
     st.enabled = true;
     last_ms = now_ms;
+    for (uint8_t i = 0U; i < 4U; ++i) { armed[i] = false; off[i] = false; still_since[i] = now_ms; }
+    gate_ms = now_ms + 100U;   // first servo 100 ms after init, then one every kArmGapMs (see service)
 #ifndef PB_SIM
     RCC->AHB4ENR  |= RCC_AHB4ENR_GPIOAEN | RCC_AHB4ENR_GPIOBEN;
     RCC->APB1LENR |= RCC_APB1LENR_TIM2EN | RCC_APB1LENR_TIM3EN;
@@ -145,6 +159,17 @@ inline void init(uint32_t now_ms = 0U) {
 
 // Bench calibration (tools/kati_check "Servos" tab): hold a channel at a raw pulse width, bypassing the angle model and
 // the slew limit (the tool ramps it). 0 releases the channel back to the normal controller. Hard-limited to 500..2500 us.
+// Keep every servo powered (true while a run needs the arm and camera) or let idle ones switch off (false).
+inline void set_hold(bool h) { detail::hold = h; }
+
+// Bit i set = servo i is getting pulses right now (telemetry: idle-off and the staggered start show as 0).
+inline uint8_t active_mask() {
+    uint8_t m = 0U;
+    for (uint8_t i = 0U; i < 4U; ++i)
+        if (detail::st.enabled && detail::armed[i] && !detail::off[i]) m = static_cast<uint8_t>(m | (1U << i));
+    return m;
+}
+
 inline void set_override_us(uint8_t ch, uint16_t us) {
     if (ch >= 4U) return;
     detail::ov_us[ch] = (us == 0U) ? 0U : static_cast<uint16_t>(detail::clampf(static_cast<float>(us), 500.0f, 2500.0f));
@@ -172,15 +197,44 @@ inline void service(uint32_t now_ms) {
     if (dt_ms == 0U) return;
     last_ms = now_ms;
     const float dt = (dt_ms > 100U) ? 0.1f : (static_cast<float>(dt_ms) * 0.001f);
+    // one channel may switch on per kArmGapMs: first-time arming at boot, then waking from idle-off
+    auto may_switch_on = [&](uint8_t i) -> bool {
+        if (static_cast<int32_t>(now_ms - gate_ms) < 0) return false;
+        gate_ms = now_ms + kArmGapMs;
+        armed[i] = true; off[i] = false; still_since[i] = now_ms;
+        return true;
+    };
     for (uint8_t i = 0U; i < 4U; ++i) {
-        if (ov_us[i] != 0U) { write_hw(i, ov_us[i]); continue; }   // calibration tool owns this channel
+        if (ov_us[i] != 0U) {                                  // calibration tool owns this channel: always powered
+            armed[i] = true; off[i] = false; still_since[i] = now_ms;
+            write_hw(i, ov_us[i]);
+            continue;
+        }
+        const bool want_move = st.target_deg[i] != st.current_deg[i];
+        if (!armed[i] || off[i]) {
+            // not powered: wait for its turn (boot), or stay off until the arm is needed / gets a new target
+            if (!armed[i] || hold || want_move) (void)may_switch_on(i);
+            if (!armed[i] || off[i]) { write_hw(i, deg_to_us(i, st.current_deg[i])); continue; }
+        }
         const float err = st.target_deg[i] - st.current_deg[i];
         const float step = cal[i].slew_dps * dt;
         if (err > step)       st.current_deg[i] += step;
         else if (err < -step) st.current_deg[i] -= step;
         else                  st.current_deg[i]  = st.target_deg[i];
+        if (want_move) still_since[i] = now_ms;
+        else if (!hold && (now_ms - still_since[i]) >= kIdleOffMs) off[i] = true;   // idle: stop powering it
         write_hw(i, deg_to_us(i, st.current_deg[i]));
     }
+}
+
+// Every servo has had its first pulse and none is still moving (or it is idle-off at its target).
+inline bool all_settled() {
+    for (uint8_t i = 0U; i < 4U; ++i) {
+        if (!detail::armed[i]) return false;
+        const float e = detail::st.target_deg[i] - detail::st.current_deg[i];
+        if (e > 0.5f || e < -0.5f) return false;
+    }
+    return true;
 }
 
 inline bool at_target(Channel ch, float tol_deg = 1.5f) {

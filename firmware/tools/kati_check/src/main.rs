@@ -42,6 +42,8 @@ struct Snap {
     reset: u8,
     rate_hz: f32,
     servo_us: [u16; 4],
+    servo_on: u8,
+    flash_msg: String,
 }
 
 enum Cmd {
@@ -49,6 +51,8 @@ enum Cmd {
     Speed(i16),
     ServoUs(u8, u16), // calibration: hold servo channel at a raw pulse (us), 0 = release
     ServoBeat,        // calibration watchdog feed
+    IrCmd(u8),        // line-bar IR: 0 off, 1 auto, 2 always on
+    Flash(bool),      // rebuild + flash the STM32 over the ST-Link: true = competition build (auto-start), false = bench build
 }
 
 pub(crate) fn project_root() -> PathBuf {
@@ -73,7 +77,7 @@ fn symbols(root: &PathBuf) -> Result<HashMap<String, u32>, String> {
             }
         }
     }
-    for need in ["g_tof", "g_ir", "g_pwm_right", "g_mot_cmd", "g_mot_speed_req", "g_reset_cause", "g_servo_us_req", "g_servo_cal_beat", "g_servo_us"] {
+    for need in ["g_tof", "g_ir", "g_pwm_right", "g_mot_cmd", "g_mot_speed_req", "g_reset_cause", "g_servo_us_req", "g_servo_cal_beat", "g_servo_us", "g_servo_on", "g_qtr_ir_cmd"] {
         if !m.contains_key(need) {
             return Err(format!("{need} not in {}", elf.display()));
         }
@@ -159,11 +163,37 @@ fn worker(root: PathBuf, shared: Arc<Mutex<Snap>>, rx: Receiver<Cmd>, ctx: egui:
         g.status = s;
         ctx.request_repaint();
     };
-    let sym = match symbols(&root) {
-        Ok(s) => s,
-        Err(e) => { set_status(e); return; }
-    };
+    let mut flash_msg = String::new();
+    let mut pending_flash: Option<bool> = None;
     loop {
+        if let Some(comp) = pending_flash.take() {
+            // the ST-Link is free now (openocd closed): rebuild in the chosen mode and flash with the Makefile
+            let target = if comp { "flash-auto" } else { "flash" };
+            set_status(format!("building + flashing ({target}) ..."));
+            let out = Command::new("make").arg("-C").arg(root.join("stm32h7")).arg(target).output();
+            flash_msg = match out {
+                Ok(o) => {
+                    let all = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+                    if o.status.success() && all.contains("Verified OK") {
+                        format!("FLASHED {} build: Verified OK", if comp { "COMPETITION (auto-start 2 s after power-on)" } else { "BENCH (no auto-start)" })
+                    } else {
+                        let tail: Vec<&str> = all.lines().rev().filter(|l| !l.trim().is_empty()).take(4).collect();
+                        format!("FLASH FAILED: {}", tail.into_iter().rev().collect::<Vec<_>>().join(" | "))
+                    }
+                }
+                Err(e) => format!("FLASH FAILED: make: {e}"),
+            };
+            {
+                let mut g = shared.lock().unwrap();
+                g.flash_msg = flash_msg.clone();
+                g.status = flash_msg.clone();
+                ctx.request_repaint();
+            }
+        }
+        let sym = match symbols(&root) {   // read again after every flash: the variables may have moved
+            Ok(s) => s,
+            Err(e) => { set_status(e); std::thread::sleep(Duration::from_secs(2)); continue; }
+        };
         set_status("starting openocd ...".into());
         let mut ocd = match Ocd::start(&root) {
             Ok(o) => o,
@@ -181,8 +211,13 @@ fn worker(root: PathBuf, shared: Arc<Mutex<Snap>>, rx: Receiver<Cmd>, ctx: egui:
                     Cmd::Speed(s) => ocd.cmd(&format!("mwh 0x{:08x} {}", sym["g_mot_speed_req"], s as u16)),
                     Cmd::ServoUs(ch, us) => ocd.cmd(&format!("mwh 0x{:08x} {}", sym["g_servo_us_req"] + 2 * ch as u32, us)),
                     Cmd::ServoBeat => { beat = beat.wrapping_add(1); ocd.cmd(&format!("mwb 0x{:08x} {}", sym["g_servo_cal_beat"], beat)) }
+                    Cmd::IrCmd(v) => ocd.cmd(&format!("mwb 0x{:08x} {}", sym["g_qtr_ir_cmd"], v)),
+                    Cmd::Flash(comp) => { pending_flash = Some(comp); Ok(String::new()) }
                 };
                 if let Err(e) = r { err = Some(e); }
+            }
+            if pending_flash.is_some() {
+                break; // close openocd so make can use the ST-Link
             }
             let rd = (|| -> Result<Snap, String> {
                 let tof = ocd.read_bytes(sym["g_tof"], 36)?;
@@ -190,6 +225,7 @@ fn worker(root: PathBuf, shared: Arc<Mutex<Snap>>, rx: Receiver<Cmd>, ctx: egui:
                 let mot = ocd.read_bytes(sym["g_pwm_right"], 12)?;
                 let rst = ocd.read_bytes(sym["g_reset_cause"], 1)?;
                 let sv = ocd.read_bytes(sym["g_servo_us"], 8)?;
+                let son = ocd.read_bytes(sym["g_servo_on"], 1)?;
                 let mut s = Snap { ok: true, status: "live".into(), ..Default::default() };
                 s.tof_online = tof[0];
                 s.tof_present = tof[1];
@@ -208,8 +244,11 @@ fn worker(root: PathBuf, shared: Arc<Mutex<Snap>>, rx: Receiver<Cmd>, ctx: egui:
                 s.enc_l = i32le(&mot, 8);
                 s.reset = rst[0];
                 for i in 0..4 { s.servo_us[i] = u16le(&sv, 2 * i); }
+                s.servo_on = son[0];
+                s.flash_msg = flash_msg.clone();
                 Ok(s)
             })();
+            if pending_flash.is_some() { break; }
             match (rd, err) {
                 (Ok(mut s), None) => {
                     let dt = last.elapsed().as_secs_f32();
@@ -239,6 +278,8 @@ struct App {
     driving: u8,
     last_send: Instant,
     tab: u8, // 0 = live check + motors, 1 = servo calibration
+    ir_force: bool,
+    comp_ok: bool,
     servo: servo_cal::ServoCal,
 }
 
@@ -357,6 +398,21 @@ impl eframe::App for App {
                     }
                 }
             });
+            ui.add_space(10.0);
+            ui.strong("Flash firmware (ST-Link)");
+            ui.label(RichText::new("Rebuilds stm32h7 and flashes it; the app reconnects after.").small());
+            if ui.button("Flash BENCH build (no auto-start)").clicked() {
+                let _ = self.tx.send(Cmd::Flash(false));
+            }
+            ui.checkbox(&mut self.comp_ok, "I know the competition build drives off 2 s after every battery power-on");
+            if ui.add_enabled(self.comp_ok, egui::Button::new("Flash COMPETITION build (auto-start)")).clicked() {
+                let _ = self.tx.send(Cmd::Flash(true));
+                self.comp_ok = false;
+            }
+            if !s.flash_msg.is_empty() {
+                let col = if s.flash_msg.starts_with("FLASHED") { Color32::from_rgb(90, 200, 120) } else { Color32::from_rgb(235, 80, 70) };
+                ui.label(RichText::new(&s.flash_msg).small().color(col));
+            }
             ui.add_space(12.0);
             egui::Grid::new("mot").num_columns(3).spacing([18.0, 6.0]).show(ui, |ui| {
                 ui.label(""); ui.strong("left (A)"); ui.strong("right (B)"); ui.end_row();
@@ -422,7 +478,13 @@ impl eframe::App for App {
 
             ui.separator();
             // ---------------- line sensor
-            ui.heading("Line sensor");
+            ui.horizontal(|ui| {
+                ui.heading("Line sensor");
+                if ui.checkbox(&mut self.ir_force, "IR LEDs on (bench view)").changed() {
+                    let _ = self.tx.send(Cmd::IrCmd(if self.ir_force { 2 } else { 1 }));
+                }
+                ui.label(RichText::new("off = firmware auto: IR only during line following / calibration").small());
+            });
             ui.label(RichText::new(format!(
                 "IR {} - position {} - raw 0..2500 = 0..3.3 V at the pin (higher = darker); 2500 everywhere = nothing under it or VCC too high",
                 if s.ir_on { "on" } else { "off" }, s.ir_pos)).small());
@@ -456,6 +518,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         let _ = self.tx.send(Cmd::Motor(b'x'));
+        let _ = self.tx.send(Cmd::IrCmd(1)); // back to auto: IR only while something reads the line
         self.servo.release_all(&self.tx);
         std::thread::sleep(Duration::from_millis(150));
     }
@@ -474,6 +537,7 @@ fn main() -> eframe::Result<()> {
         let sh = snap.clone();
         std::thread::spawn(move || worker(root, sh, rx, ctx));
         let _ = tx.send(Cmd::Speed(120));
-        Ok(Box::new(App { snap, tx, speed: 120, sent_speed: 120, driving: 0, last_send: Instant::now(), tab: 0, servo: servo_cal::ServoCal::new() }))
+        let _ = tx.send(Cmd::IrCmd(2)); // bench view: line-bar IR on while the app is open (firmware default is auto)
+        Ok(Box::new(App { snap, tx, speed: 120, sent_speed: 120, driving: 0, last_send: Instant::now(), tab: 0, servo: servo_cal::ServoCal::new(), ir_force: true, comp_ok: false }))
     }))
 }
