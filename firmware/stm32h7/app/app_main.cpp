@@ -55,6 +55,7 @@ volatile uint16_t g_qtr_norm[8]     = {};
 volatile int16_t  g_qtr_pos         = 0;
 volatile uint8_t  g_qtr_ir_on       = 1U;
 volatile uint8_t  g_qtr_ir_cmd      = 1U;
+volatile uint8_t  g_qtr_cal_req     = 0U;      // 1 = trigger 5 s sweep calibration over ST-Link
 
 volatile uint8_t  g_tof_mask        = 0U;
 volatile uint16_t g_tof_mm[8]       = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF};
@@ -70,9 +71,12 @@ volatile uint32_t g_sd_dropped      = 0U;
 volatile uint32_t g_sd_max_write_us = 0U;
 volatile uint8_t  g_reset_cause     = 0U; // 0 power-on, 1 NRST pin, 2 software, 3 IWDG, 4 brownout, 5 other
 
-// Drive train (Studio over ST-Link writes the *_req fields; telemetry for Studio / OpenOCD)
-volatile uint8_t  g_mot_cmd         = 0U;      // 'w' 's' 'a' 'd' 'x' 'k' (keepalive) 'r' (reset encoders)
+// Drive train (Studio / Diagnostics over ST-Link writes the *_req fields; telemetry for OpenOCD)
+volatile uint8_t  g_mot_cmd         = 0U;      // 'w' 's' 'a' 'd' 'q' 'e' 'L' 'l' 'J' 'j' 'x' 'k' 'r'
 volatile int16_t  g_mot_speed_req   = -1;      // 0..255 sets the base speed, -1 = none
+volatile int16_t  g_mot_raw_l       = 0;       // Independent left motor PWM (-255..255)
+volatile int16_t  g_mot_raw_r       = 0;       // Independent right motor PWM (-255..255)
+volatile uint8_t  g_mot_raw_req     = 0U;      // 1 = apply g_mot_raw_l/r (slew-limited, 1 s failsafe)
 volatile int32_t  g_enc_left        = 0;
 volatile int32_t  g_enc_right       = 0;
 volatile int16_t  g_pwm_left        = 0;
@@ -717,7 +721,9 @@ static void mc_service(uint32_t now) {
 static void motor_command(char c) {
     switch (c) {
         case 'T': case 'F': case 'R': case 'M': case 'O': case 'o': case 'C': case 'A': case 'P': mc_start(c); break;
-        case 'w': case 's': case 'a': case 'd': case 'x': mc_off(); motor::drive(c); break;
+        case 'w': case 's': case 'a': case 'd': case 'q': case 'e':
+        case 'L': case 'l': case 'J': case 'j': case 'x':
+            mc_off(); motor::drive(c); break;
         case 'k': motor::keepalive(); break;
         case 'r': motor::reset_encoders(); g_odo_reset_at = HAL_GetTick() + 5U; break; // + pose reset
         default: break;
@@ -1189,7 +1195,14 @@ extern "C" void app_loop(void) {
     if (cmds.tof_scan)  g_tof_rescan_cmd = 1U;
     if (cmds.motor)     motor_command(cmds.motor);
     if (cmds.motor_speed >= 0) motor::set_base(cmds.motor_speed);
-    if (g_mot_cmd != 0U) {           // From Studio over ST-Link
+    if (cmds.motor_raw) {
+        mc_off();
+        motor::set_manual_lr(cmds.raw_l, cmds.raw_r);
+    }
+    if (cmds.servo_ch >= 0 && cmds.servo_ch < 4) {
+        g_servo_req[cmds.servo_ch] = cmds.servo_deg;
+    }
+    if (g_mot_cmd != 0U) {           // From Studio / Diagnostics over ST-Link
         const char c = static_cast<char>(g_mot_cmd);
         g_mot_cmd = 0U;
         motor_command(c);
@@ -1197,6 +1210,11 @@ extern "C" void app_loop(void) {
     if (g_mot_speed_req >= 0) {
         motor::set_base(g_mot_speed_req);
         g_mot_speed_req = -1;
+    }
+    if (g_mot_raw_req != 0U) {
+        g_mot_raw_req = 0U;
+        mc_off();
+        motor::set_manual_lr(g_mot_raw_l, g_mot_raw_r);
     }
     {
         const auto mt = motor::telemetry();
@@ -1245,7 +1263,8 @@ extern "C" void app_loop(void) {
         const auto &ss = servo::state();
         for (uint8_t i = 0U; i < 4U; ++i) g_servo_deg[i] = static_cast<int16_t>(ss.current_deg[i]);
     }
-    if (cmds.cal) {
+    if (cmds.cal || g_qtr_cal_req != 0U) {
+        g_qtr_cal_req = 0U;
         sdlog::event("cal remote");
         qtr8rc::reset_calibration();
         g_cal_until_ms = HAL_GetTick() + kRemoteCalMs; // Sweep the robot over line + floor now

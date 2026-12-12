@@ -1,0 +1,13 @@
+[project]
+name = "kati-diagnostics"
+version = "0.1.0"
+description = "KATI all-component hardware debugger: live ESP32-CAM video + CV, 8x ToF, analog line bar, gyro/odometry, individual & riding motors, 4x servos, and cockpit self-check"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6>=6.7",
+    "pyserial>=3.5",
+    "numpy>=1.26",
+]
+
+[project.scripts]
+kati-diagnostics = "kati_diagnostics.main:main"

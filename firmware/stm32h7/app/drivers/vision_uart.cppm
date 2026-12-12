@@ -148,8 +148,13 @@ inline void send_str(const char *s) {
 }
 
 struct HostCmds {
-    char motor     = 0;      // $MOT,<c>: w/s/a/d drive, x stop, k keepalive, r reset encoders
+    char motor     = 0;      // $MOT,<c>: w/s/a/d/q/e/L/l/J/j drive, x stop, k keepalive, r reset encoders
     int  motor_speed = -1;   // $SPD,<0..255>
+    bool motor_raw = false;  // $RAW,<left_pwm>,<right_pwm> (-255..255, slew-limited)
+    int16_t raw_l  = 0;
+    int16_t raw_r  = 0;
+    int8_t  servo_ch  = -1;  // $SRV,<ch 0..3>,<deg>
+    int16_t servo_deg = 0;
     bool ir_toggle = false;
     bool ir_on     = false;
     bool ir_off    = false;
@@ -218,6 +223,15 @@ inline bool poll(Packet &out, HostCmds &cmds) {
             } else if (std::strncmp(detail::line_buf, "$SPD,", 5) == 0) {
                 const char *p = detail::line_buf + 5;
                 cmds.motor_speed = detail::parse_i16(p);
+            } else if (std::strncmp(detail::line_buf, "$RAW,", 5) == 0) {
+                const char *p = detail::line_buf + 5;
+                cmds.raw_l = detail::parse_i16(p);
+                cmds.raw_r = detail::parse_i16(p);
+                cmds.motor_raw = true;
+            } else if (std::strncmp(detail::line_buf, "$SRV,", 5) == 0) {
+                const char *p = detail::line_buf + 5;
+                cmds.servo_ch = static_cast<int8_t>(detail::parse_i16(p));
+                cmds.servo_deg = detail::parse_i16(p);
             }
         } else if (detail::line_len < sizeof(detail::line_buf) - 1U) {
             detail::line_buf[detail::line_len++] = ch;

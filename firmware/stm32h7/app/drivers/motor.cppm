@@ -109,6 +109,12 @@ inline void set_targets_for_mode(char m) {
         case 's': l = -b; r = -b; break;
         case 'a': l = (b - kTurnSlowDelta) > 0 ? b - kTurnSlowDelta : 0; r = clamp_pwm(b + kTurnFastDelta); break;
         case 'd': l = clamp_pwm(b + kTurnFastDelta); r = (b - kTurnSlowDelta) > 0 ? b - kTurnSlowDelta : 0; break;
+        case 'q': l = -b; r = b;  break;  // Spin left in place
+        case 'e': l = b;  r = -b; break;  // Spin right in place
+        case 'L': l = b;  r = 0;  break;  // Left motor forward only
+        case 'l': l = -b; r = 0;  break;  // Left motor reverse only
+        case 'J': l = 0;  r = b;  break;  // Right motor forward only
+        case 'j': l = 0;  r = -b; break;  // Right motor reverse only
         default:  m = 'x'; break;
     }
     mode = m;
@@ -203,9 +209,15 @@ inline void set_base(int v) {               // 0..255; live while moving
     detail::last_cmd_ms = detail::ms;
     if (detail::mode != 'x') detail::set_targets_for_mode(detail::mode);
 }
-inline void set_raw(int l, int r) {         // Direct wheel PWM (-255..255), for future control code
+inline void set_raw(int l, int r) {         // Direct wheel PWM (-255..255), for motion controller (no extra slew)
     detail::last_cmd_ms = detail::ms;
     detail::mode = (l == 0 && r == 0) ? 'x' : 'r';
+    detail::target_l = detail::clamp_pwm(l);
+    detail::target_r = detail::clamp_pwm(r);
+}
+inline void set_manual_lr(int l, int r) {   // Slew-limited independent L/R PWM (-255..255) for bench testing
+    detail::last_cmd_ms = detail::ms;
+    detail::mode = (l == 0 && r == 0) ? 'x' : 'm';
     detail::target_l = detail::clamp_pwm(l);
     detail::target_r = detail::clamp_pwm(r);
 }
