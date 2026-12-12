@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
 
 from .bt_link import BluetoothLink, list_paired_bt_devices
 from .demo_sim import DemoRobot
+from .flasher import FlashWorker, PROFILE_BY_ID, check_toolchains
 from .serial_link import SerialLinkWorker, list_serial_ports
 from .state import (
     CameraState,
@@ -188,6 +189,8 @@ class _SignalBridge(QObject):
     stm32_stlink_updated = Signal(object)
     stm32_serial_event = Signal(object)
     log_line = Signal(str)
+    flash_line = Signal(str)
+    flash_done = Signal(bool, str, str)
 
 
 class HoldButton(QPushButton):
@@ -227,6 +230,15 @@ class KatiDiagnosticsWindow(QMainWindow):
         self._bridge.stm32_stlink_updated.connect(self._on_stlink_state)
         self._bridge.stm32_serial_event.connect(self._on_serial_stm32_event)
         self._bridge.log_line.connect(self._append_log)
+        self._bridge.flash_line.connect(self._on_flash_line)
+        self._bridge.flash_done.connect(self._on_flash_done)
+
+        self._flasher = FlashWorker(
+            on_line=lambda s: self._bridge.flash_line.emit(s),
+            on_done=lambda ok, pid, msg: self._bridge.flash_done.emit(ok, pid, msg),
+        )
+        self._flash_reconnect_port: str = ""
+        self._flash_reconnect_stlink: bool = False
 
         self._serial = SerialLinkWorker(
             on_camera=lambda c: self._bridge.camera_updated.emit(c),
@@ -298,6 +310,7 @@ class KatiDiagnosticsWindow(QMainWindow):
         self._tabs.addTab(self._build_cockpit_tab(), "1. Live Cockpit (Camera · Sensors · Riding & Motors)")
         self._tabs.addTab(self._build_gyro_servo_tab(), "2. Gyro · Odometry · 4× Servos")
         self._tabs.addTab(self._build_selfcheck_tab(), "3. Full Component Check · Cockpit · Console")
+        self._tabs.addTab(self._build_flash_tab(), "4. Wired Firmware Flash & Autonomous Drive")
         root.addWidget(self._tabs, 1)
 
     def _build_top_bar(self) -> QFrame:
@@ -855,6 +868,238 @@ class KatiDiagnosticsWindow(QMainWindow):
         lay.addLayout(right, 45)
         return page
 
+    # ---- TAB 4: Wired Firmware Flash & Autonomous Drive Launcher
+    def _build_flash_tab(self) -> QWidget:
+        page = QWidget()
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(8, 8, 8, 8)
+        outer.setSpacing(8)
+
+        # Top toolchain & wired port strip
+        top_bar = QFrame()
+        top_bar.setStyleSheet("QFrame { background-color: #111827; border: 1px solid #1e293b; border-radius: 8px; }")
+        tlay = QHBoxLayout(top_bar)
+        tlay.setContentsMargins(10, 6, 10, 6)
+        tlay.setSpacing(8)
+
+        tlay.addWidget(QLabel("Wired USB Flash Port:"))
+        self._cmb_flash_port = QComboBox()
+        self._cmb_flash_port.setMinimumWidth(220)
+        tlay.addWidget(self._cmb_flash_port)
+
+        btn_fp_ref = QPushButton("↻ Ports")
+        btn_fp_ref.clicked.connect(self._refresh_flash_ports)
+        tlay.addWidget(btn_fp_ref)
+
+        self._chk_flash_reconn = QCheckBox("Auto-reconnect after wired upload")
+        self._chk_flash_reconn.setChecked(True)
+        tlay.addWidget(self._chk_flash_reconn)
+
+        tlay.addStretch(1)
+
+        tools = check_toolchains()
+        for tname in ("arduino-cli", "arm-none-eabi-gcc", "openocd", "dfu-util"):
+            ok = tools.get(tname) is not None
+            lbl = QLabel(f"{tname}: {'OK' if ok else 'MISSING'}")
+            lbl.setStyleSheet(_pill_style("ok" if ok else "warn"))
+            tlay.addWidget(lbl)
+        outer.addWidget(top_bar)
+
+        body = QHBoxLayout()
+        body.setSpacing(10)
+
+        # LEFT: Scrollable Firmware Cards (Whole Autonomous vs App Test vs Accessories)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        cards_host = QWidget()
+        clay = QVBoxLayout(cards_host)
+        clay.setContentsMargins(0, 0, 4, 0)
+        clay.setSpacing(8)
+
+        self._flash_buttons: list[QPushButton] = []
+
+        def add_fw_row(parent_lay: QVBoxLayout, title: str, desc: str, actions: list[tuple[str, str, bool, str]]) -> None:
+            card = QFrame()
+            card.setStyleSheet("QFrame { background-color: #0f172a; border: 1px solid #1e293b; border-radius: 6px; }")
+            rl = QVBoxLayout(card)
+            rl.setContentsMargins(10, 8, 10, 8)
+            rl.setSpacing(4)
+            t = QLabel(title)
+            t.setStyleSheet("font-weight: 700; color: #f8fafc; border: none;")
+            rl.addWidget(t)
+            d = QLabel(desc)
+            d.setWordWrap(True)
+            d.setStyleSheet("color: #94a3b8; font-size: 11px; border: none;")
+            rl.addWidget(d)
+            brow = QHBoxLayout()
+            for btn_lbl, pid, do_upload, obj_name in actions:
+                b = QPushButton(btn_lbl)
+                if obj_name:
+                    b.setObjectName(obj_name)
+                b.clicked.connect(lambda _=False, p=pid, u=do_upload: self._trigger_flash(p, u))
+                self._flash_buttons.append(b)
+                brow.addWidget(b)
+            brow.addStretch(1)
+            rl.addLayout(brow)
+            parent_lay.addWidget(card)
+
+        # Card Group 1: Whole Autonomous Drive Firmware (Competition Ready)
+        auto_box = QGroupBox("A. Whole Autonomous Drive Firmware (Competition Mode · Wireless OFF)")
+        auto_box.setStyleSheet(
+            "QGroupBox { background-color: #111827; border: 1px solid #166534; border-radius: 8px; "
+            "margin-top: 12px; padding: 10px 8px 8px 8px; font-weight: 700; color: #4ade80; }"
+        )
+        alay = QVBoxLayout(auto_box)
+        add_fw_row(
+            alay,
+            "STM32H743 · Whole Autonomous Drive (PB_COMPETITION_MODE=ON)",
+            "Full Trial 1 (Obstacle) → Corridor → Trial 2 (Maze) → Trial 3 (Line + Gripper + Lo Shu) → END. "
+            "OLED Start or DevEBox K2 button launches full autonomous run 'A'.",
+            [
+                ("Build Only", "stm32_auto_stlink", False, ""),
+                ("Upload via ST-Link", "stm32_auto_stlink", True, "PrimaryBtn"),
+                ("Upload via USB DFU", "stm32_auto_dfu", True, ""),
+            ],
+        )
+        add_fw_row(
+            alay,
+            "ESP32-CAM · Whole Autonomous Vision (Wireless OFF · Competition Lockdown)",
+            "ENABLE_BT=0 & ENABLE_ESPNOW=0. Wi-Fi & Bluetooth completely disabled at compile time per rulebook; "
+            "OV3660 CV + STM32 UART2 ($PB) run at full speed.",
+            [
+                ("Build Only", "esp32cam_auto", False, ""),
+                ("Upload via Wired USB", "esp32cam_auto", True, "PrimaryBtn"),
+            ],
+        )
+        clay.addWidget(auto_box)
+
+        # Card Group 2: App Test / Bench Debug Firmware
+        test_box = QGroupBox("B. App Test / Bench Debug Firmware (Camera Feed · Riding · Individual Motors · Sensors)")
+        tbox_lay = QVBoxLayout(test_box)
+        add_fw_row(
+            tbox_lay,
+            "STM32H743 · App Test & Full Diagnostics (PB_COMPETITION_MODE=OFF)",
+            "Safe bench firmware with W/A/S/D riding, Q/E spin, individual Left/Right motor control, 4× servos, "
+            "all 8× ToF + analog line bar + gyro telemetry, AND remote autonomous test triggers.",
+            [
+                ("Build Only", "stm32_test_stlink", False, ""),
+                ("Upload via ST-Link", "stm32_test_stlink", True, "PrimaryBtn"),
+                ("Upload via USB DFU", "stm32_test_dfu", True, ""),
+            ],
+        )
+        add_fw_row(
+            tbox_lay,
+            "ESP32-CAM · App Test (Bluetooth 'KATI-BOT' + Wired USB)",
+            "ENABLE_BT=1, ENABLE_ESPNOW=0. Connect straight from laptop Bluetooth (no dongle) OR over wired USB "
+            "for live camera video + all STM32 sensors & controls.",
+            [
+                ("Build Only", "esp32cam_bt", False, ""),
+                ("Upload via Wired USB", "esp32cam_bt", True, "PrimaryBtn"),
+            ],
+        )
+        add_fw_row(
+            tbox_lay,
+            "ESP32-CAM · App Test (ESP-NOW Dongle + Wired USB)",
+            "ENABLE_ESPNOW=1, ENABLE_BT=0. High-FPS wireless video + dual-chip OTA via ESP32U dongle, plus wired USB.",
+            [
+                ("Build Only", "esp32cam_espnow", False, ""),
+                ("Upload via Wired USB", "esp32cam_espnow", True, ""),
+            ],
+        )
+        clay.addWidget(test_box)
+
+        # Card Group 3: Bench Accessories
+        acc_box = QGroupBox("C. Bench Accessories (Dongle & Standalone Motor Bench)")
+        acclay = QVBoxLayout(acc_box)
+        add_fw_row(
+            acclay,
+            "ESP32-WROOM-32U Dongle / Standalone ESP32 Motor Bench",
+            "Flash the wireless USB bridge dongle (firmware/espnow-dongle) or standalone motor test rig (motor/motor.ino).",
+            [
+                ("Upload Dongle (USB)", "dongle", True, ""),
+                ("Upload Motor Bench (USB)", "motor_bench", True, ""),
+            ],
+        )
+        clay.addWidget(acc_box)
+        clay.addStretch(1)
+        scroll.setWidget(cards_host)
+
+        # RIGHT: Autonomous Mission Runner + Live Flash Output Console
+        right = QVBoxLayout()
+        right.setSpacing(8)
+
+        mis_box = QGroupBox("Live Autonomous Drive Launcher (over Wired USB / Bluetooth / ST-Link)")
+        mlay = QVBoxLayout(mis_box)
+        mwarn = QLabel(
+            "Place KATI on the floor with space clear before starting an autonomous task. "
+            "Press Space or STOP at any time to halt immediately."
+        )
+        mwarn.setWordWrap(True)
+        mwarn.setStyleSheet("color: #fbbf24; font-size: 11px;")
+        mlay.addWidget(mwarn)
+
+        mgrid = QGridLayout()
+        missions = [
+            ("T · Test Drive", "T"),
+            ("F · Line Follow", "F"),
+            ("R · Safe 180° Turn", "R"),
+            ("C · Calib Drive (SD)", "C"),
+            ("O · Trial 1 (Obstacles)", "O"),
+            ("M · Trial 2 (Maze)", "M"),
+            ("P · Trial 3 (Lo Shu)", "P"),
+            ("A · FULL AUTO RUN", "A"),
+        ]
+        for idx, (lbl, code) in enumerate(missions):
+            b = QPushButton(lbl)
+            if code == "A":
+                b.setObjectName("PrimaryBtn")
+            b.clicked.connect(lambda _=False, c=code, l=lbl: self._launch_autonomous_task(c, l))
+            mgrid.addWidget(b, idx // 2, idx % 2)
+        mlay.addLayout(mgrid)
+
+        b_mstop = QPushButton("STOP AUTONOMOUS RUN [Space]")
+        b_mstop.setObjectName("StopBtn")
+        b_mstop.clicked.connect(self._emergency_stop)
+        mlay.addWidget(b_mstop)
+        right.addWidget(mis_box)
+
+        log_box = QGroupBox("Build & Wired Upload Terminal")
+        llay = QVBoxLayout(log_box)
+        ltop = QHBoxLayout()
+        self._lbl_flash_status = QLabel("IDLE · Ready for wired build/upload")
+        self._lbl_flash_status.setStyleSheet(_pill_style("off"))
+        ltop.addWidget(self._lbl_flash_status, 1)
+        self._btn_flash_cancel = QPushButton("Cancel")
+        self._btn_flash_cancel.setEnabled(False)
+        self._btn_flash_cancel.clicked.connect(self._flasher.cancel)
+        ltop.addWidget(self._btn_flash_cancel)
+        btn_fclr = QPushButton("Clear")
+        btn_fclr.clicked.connect(lambda: self._flash_log.clear())
+        ltop.addWidget(btn_fclr)
+        llay.addLayout(ltop)
+
+        self._flash_log = QTextEdit()
+        self._flash_log.setReadOnly(True)
+        llay.addWidget(self._flash_log, 1)
+
+        safety = QLabel(
+            "Wired upload safety: ESP32-CAM USB flashing auto-closes the app's serial link first (never power ESP32-CAM "
+            "from battery 5V and USB simultaneously; tie IO0 to GND if not using ESP32-CAM-MB). ST-Link flashing auto-closes "
+            "OpenOCD first (keep ST-Link 3.3V wire disconnected when robot is on battery)."
+        )
+        safety.setWordWrap(True)
+        safety.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        llay.addWidget(safety)
+        right.addWidget(log_box, 1)
+
+        body.addWidget(scroll, 54)
+        body.addLayout(right, 46)
+        outer.addLayout(body, 1)
+
+        self._refresh_flash_ports()
+        return page
+
     # ------------------------------------------------------------------ Connections
     def _active_stream_link(self):
         if self._bt.is_running():
@@ -988,6 +1233,88 @@ class KatiDiagnosticsWindow(QMainWindow):
             self._cam = CameraState()
             self._stm = Stm32State()
             self._append_log("[DEMO] Demo mode stopped.")
+
+    def _refresh_flash_ports(self) -> None:
+        cur = self._cmb_flash_port.currentData()
+        self._cmb_flash_port.clear()
+        ports = [p for p in list_serial_ports() if "rfcomm" not in p[0]]
+        if not ports:
+            self._cmb_flash_port.addItem("(Plug in wired USB & click ↻ Ports)", "")
+            return
+        for dev, label in ports:
+            self._cmb_flash_port.addItem(label, dev)
+        if cur:
+            idx = self._cmb_flash_port.findData(cur)
+            if idx >= 0:
+                self._cmb_flash_port.setCurrentIndex(idx)
+
+    def _trigger_flash(self, profile_id: str, upload: bool) -> None:
+        if self._flasher.is_busy():
+            self._append_log("[FLASH] A build/upload job is already running.")
+            return
+        prof = PROFILE_BY_ID[profile_id]
+        port = self._cmb_flash_port.currentData() or ""
+        if upload and prof.needs_serial_port and not port:
+            self._on_flash_line("[FLASH ERROR] No wired USB port selected. Plug in the board and click '↻ Ports'.")
+            self._lbl_flash_status.setText("ERROR · Select a wired USB port")
+            self._lbl_flash_status.setStyleSheet(_pill_style("err"))
+            return
+
+        # Automatically release any active link that holds the wired USB port or ST-Link!
+        self._flash_reconnect_port = ""
+        self._flash_reconnect_stlink = False
+        if upload:
+            self._stop_drive()
+            if prof.needs_serial_port and self._btn_serial.isChecked() and self._cmb_mode.currentData() != "bt":
+                self._flash_reconnect_port = port
+                self._btn_serial.setChecked(False)
+                self._toggle_link(False)
+                self._on_flash_line(f"[FLASH] Temporarily disconnected serial monitor on {port} for wired upload.")
+            if prof.needs_stlink and self._btn_stlink.isChecked():
+                self._flash_reconnect_stlink = True
+                self._btn_stlink.setChecked(False)
+                self._toggle_stlink(False)
+                self._on_flash_line("[FLASH] Temporarily disconnected ST-Link OpenOCD session for wired upload.")
+
+        for b in self._flash_buttons:
+            b.setEnabled(False)
+        self._btn_flash_cancel.setEnabled(True)
+        verb = "UPLOADING" if upload else "BUILDING"
+        self._lbl_flash_status.setText(f"{verb} · {prof.title}")
+        self._lbl_flash_status.setStyleSheet(_pill_style("info"))
+        self._flasher.run(profile_id, upload=upload, port=port)
+
+    def _on_flash_line(self, line: str) -> None:
+        self._flash_log.append(line)
+
+    def _on_flash_done(self, ok: bool, profile_id: str, summary: str) -> None:
+        for b in self._flash_buttons:
+            b.setEnabled(True)
+        self._btn_flash_cancel.setEnabled(False)
+        self._lbl_flash_status.setText(("SUCCESS · " if ok else "FAILED · ") + summary)
+        self._lbl_flash_status.setStyleSheet(_pill_style("ok" if ok else "err"))
+        self._append_log(f"[FLASH] {summary}")
+
+        # Auto-reconnect wired link if requested and upload succeeded
+        if ok and self._chk_flash_reconn.isChecked():
+            if self._flash_reconnect_port and profile_id.startswith("esp32cam"):
+                self._cmb_mode.setCurrentIndex(0)  # Wired USB (115200)
+                self._refresh_targets(scan_bt=False)
+                idx = self._cmb_port.findData(self._flash_reconnect_port)
+                if idx >= 0:
+                    self._cmb_port.setCurrentIndex(idx)
+                    self._btn_serial.setChecked(True)
+                    self._toggle_link(True)
+            if self._flash_reconnect_stlink and profile_id.startswith("stm32_"):
+                self._btn_stlink.setChecked(True)
+                self._toggle_stlink(True)
+
+    def _launch_autonomous_task(self, code: str, label: str) -> None:
+        self._active_drive_mode = ""
+        self._active_raw_lr = None
+        self._pulse_active = None
+        self._send_motor_char(code)
+        self._append_log(f"[AUTO] Launched mission '{code}' ({label}). Press Space to STOP.")
 
     def _demo_oled(self, page: int) -> None:
         if self._demo is not None:
@@ -1491,6 +1818,7 @@ class KatiDiagnosticsWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self._stop_drive()
+        self._flasher.cancel()
         self._serial.stop()
         self._bt.stop()
         self._stlink.stop()

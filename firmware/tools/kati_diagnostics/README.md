@@ -14,6 +14,13 @@ One unified Linux / macOS / Windows desktop app (`PySide6`) to inspect and test 
   - **MPU-6050 / MPU-9250 Gyro & Odometry** compass + live 2D `(X, Y)` trajectory map.
   - **4× Servos (`PB4` Lift, `PB5` Grip, `PB3` Cam Tilt, `PA15` Cam Pan):** live sliders with exact `µs` pulse readout + competition & **`1500 µs` Horn Fit** presets.
 - **Full 12-Component Self-Check & Cockpit:** live `PASS` / `WARN` / `FAIL` checklist, microSD status, OLED page switcher, 7-key joystick pad, RGB LED, RF/BT diagnostics, and raw command console.
+- **Tab 4 — One-Click Wired Firmware Flash & Autonomous Drive Launcher:**
+  - Switch KATI anytime over a wired connection (**USB cable** or **ST-Link / USB DFU**) between:
+    - **Whole Autonomous Drive Firmware (Competition Mode):** STM32H743 (`PB_COMPETITION_MODE=ON`, OLED Start / K2 launches full chained run `A`) + ESP32-CAM (`ENABLE_BT=0`, `ENABLE_ESPNOW=0`, 100% wireless OFF).
+    - **App Test / Bench Debug Firmware:** STM32H743 (`PB_COMPETITION_MODE=OFF`) + ESP32-CAM (**Bluetooth `KATI-BOT` + Wired USB** or **ESP-NOW Dongle + Wired USB**).
+    - **Bench Accessories:** ESP32U Dongle and standalone ESP32 Motor Bench (`motor.ino`).
+  - Automatically releases its own serial/OpenOCD connection before flashing and can auto-reconnect afterward.
+  - Includes a live **Autonomous Drive Launcher** (`T`, `F`, `R`, `C`, `O` Trial 1, `M` Trial 2 Maze, `P` Trial 3 Lo Shu, `A` Full Chained Run, and instant `Space` STOP).
 
 ## Quick Launch
 

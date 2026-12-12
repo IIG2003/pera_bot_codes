@@ -13,6 +13,7 @@ set(CMAKE_CXX_SCAN_FOR_MODULES ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(TARGET_NAME ${PROJECT_NAME})
+option(PB_COMPETITION_MODE "Competition autonomous mode: OLED Start / K2 launches full chained run A" OFF)
 
 # App sources & C++23 module units
 file(GLOB_RECURSE APP_SOURCES
@@ -52,6 +53,10 @@ if(APP_MODULES)
         PUBLIC FILE_SET CXX_MODULES FILES ${APP_MODULES}
     )
 endif()
+
+target_compile_definitions(${TARGET_NAME} PRIVATE
+    PB_COMPETITION_MODE=$<BOOL:${PB_COMPETITION_MODE}>
+)
 
 target_include_directories(${TARGET_NAME} PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/app"

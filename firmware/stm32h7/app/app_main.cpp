@@ -995,7 +995,16 @@ void action_run(int pg, int i, uint32_t now) {
     switch (pg * 10 + i) {
         case 0:
             if (g_run_active) { g_run_active = 0U; motor_command('x'); toast(now, "run stopped"); }
-            else { g_run_active = 1U; g_run_start_ms = now; toast(now, "run started"); }
+            else {
+                g_run_active = 1U;
+                g_run_start_ms = now;
+#if defined(PB_COMPETITION_MODE) && PB_COMPETITION_MODE
+                mc_start('A');
+                toast(now, "AUTO run started");
+#else
+                toast(now, "run started");
+#endif
+            }
             break;
         case 1: case 11:
             qtr8rc::reset_calibration();
@@ -1055,6 +1064,20 @@ void handle_keys(const joystick::Events &ev, uint32_t now, bool k2) {
         return;
     }
     if (!ev.pressed && !k2) return;
+#if defined(PB_COMPETITION_MODE) && PB_COMPETITION_MODE
+    // In competition mode without an OLED attached, K2 (PC5) acts as direct Start/Stop for full autonomous run 'A'
+    if (k2 && !oled::status().ok) {
+        if (g_run_active) {
+            g_run_active = 0U;
+            motor_command('x');
+        } else {
+            g_run_active = 1U;
+            g_run_start_ms = now;
+            mc_start('A');
+        }
+        return;
+    }
+#endif
     last_input_ms = now;
     next_draw_ms = now;
     if (!oled::is_on()) { oled::set_on(true); return; }          // Wake only; the press is consumed
