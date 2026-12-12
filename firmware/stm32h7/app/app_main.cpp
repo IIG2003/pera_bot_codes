@@ -101,6 +101,9 @@ volatile uint32_t g_run_start_ms    = 0U;
 volatile uint8_t  g_rgb_led         = 0U;     // KY-016 colour shown: bit0 R, bit1 G, bit2 B
 volatile int16_t  g_servo_deg[4]    = {-20, 10, 34, 0};          // Live angles (deg): Lift, Grip, CamTilt, CamPan
 volatile int16_t  g_servo_req[4]    = {-999, -999, -999, -999};  // Studio/OpenOCD target angle request (-999 = none)
+volatile uint16_t g_servo_us_req[4] = {0, 0, 0, 0};              // Servo calibration tool: raw pulse (us) per channel, 0 = normal control
+volatile uint8_t  g_servo_cal_beat  = 0U;                       // the tool bumps this ~3x/s; no bump for 1.5 s -> every override drops
+volatile uint16_t g_servo_us[4]     = {0, 0, 0, 0};              // Live pulse width (us) actually sent to each servo
 
 void SysTick_Handler(void) {
     HAL_IncTick();
@@ -1241,9 +1244,15 @@ extern "C" void app_loop(void) {
                 g_servo_req[i] = -999;
             }
         }
+        static uint8_t  s_beat_seen = 0U;
+        static uint32_t s_beat_ms = 0U;
+        static bool     s_beat_any = false;
+        if (g_servo_cal_beat != s_beat_seen) { s_beat_seen = g_servo_cal_beat; s_beat_ms = snow; s_beat_any = true; }
+        const bool cal_alive = s_beat_any && (snow - s_beat_ms) < 1500U;
+        for (uint8_t i = 0U; i < 4U; ++i) servo::set_override_us(i, cal_alive ? g_servo_us_req[i] : 0U);
         servo::service(snow);
         const auto &ss = servo::state();
-        for (uint8_t i = 0U; i < 4U; ++i) g_servo_deg[i] = static_cast<int16_t>(ss.current_deg[i]);
+        for (uint8_t i = 0U; i < 4U; ++i) { g_servo_deg[i] = static_cast<int16_t>(ss.current_deg[i]); g_servo_us[i] = ss.pulse_us[i]; }
     }
     if (cmds.cal) {
         sdlog::event("cal remote");

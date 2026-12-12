@@ -6,6 +6,8 @@
 //! arm-none-eabi-nm, and reads them ~20x a second while the robot runs (no halt). Arrow keys drive the motors
 //! (hold to drive, release = stop), Space = stop. The firmware stops the motors by itself 1 s after the last command.
 
+mod servo_cal;
+
 use eframe::egui::{self, Color32, Key, Pos2, Rect, RichText, Stroke, Vec2};
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -39,14 +41,17 @@ struct Snap {
     enc_r: i32,
     reset: u8,
     rate_hz: f32,
+    servo_us: [u16; 4],
 }
 
 enum Cmd {
     Motor(u8),
     Speed(i16),
+    ServoUs(u8, u16), // calibration: hold servo channel at a raw pulse (us), 0 = release
+    ServoBeat,        // calibration watchdog feed
 }
 
-fn project_root() -> PathBuf {
+pub(crate) fn project_root() -> PathBuf {
     if let Ok(p) = std::env::var("PERABOTS") {
         return PathBuf::from(p);
     }
@@ -68,7 +73,7 @@ fn symbols(root: &PathBuf) -> Result<HashMap<String, u32>, String> {
             }
         }
     }
-    for need in ["g_tof", "g_ir", "g_pwm_right", "g_mot_cmd", "g_mot_speed_req", "g_reset_cause"] {
+    for need in ["g_tof", "g_ir", "g_pwm_right", "g_mot_cmd", "g_mot_speed_req", "g_reset_cause", "g_servo_us_req", "g_servo_cal_beat", "g_servo_us"] {
         if !m.contains_key(need) {
             return Err(format!("{need} not in {}", elf.display()));
         }
@@ -166,6 +171,7 @@ fn worker(root: PathBuf, shared: Arc<Mutex<Snap>>, rx: Receiver<Cmd>, ctx: egui:
         };
         let mut last = Instant::now();
         let mut rate = 0.0f32;
+        let mut beat: u8 = 0;
         loop {
             // commands first: lowest latency for the keys
             let mut err = None;
@@ -173,6 +179,8 @@ fn worker(root: PathBuf, shared: Arc<Mutex<Snap>>, rx: Receiver<Cmd>, ctx: egui:
                 let r = match c {
                     Cmd::Motor(m) => ocd.cmd(&format!("mwb 0x{:08x} {}", sym["g_mot_cmd"], m)),
                     Cmd::Speed(s) => ocd.cmd(&format!("mwh 0x{:08x} {}", sym["g_mot_speed_req"], s as u16)),
+                    Cmd::ServoUs(ch, us) => ocd.cmd(&format!("mwh 0x{:08x} {}", sym["g_servo_us_req"] + 2 * ch as u32, us)),
+                    Cmd::ServoBeat => { beat = beat.wrapping_add(1); ocd.cmd(&format!("mwb 0x{:08x} {}", sym["g_servo_cal_beat"], beat)) }
                 };
                 if let Err(e) = r { err = Some(e); }
             }
@@ -181,6 +189,7 @@ fn worker(root: PathBuf, shared: Arc<Mutex<Snap>>, rx: Receiver<Cmd>, ctx: egui:
                 let ir = ocd.read_bytes(sym["g_ir"], 36)?;
                 let mot = ocd.read_bytes(sym["g_pwm_right"], 12)?;
                 let rst = ocd.read_bytes(sym["g_reset_cause"], 1)?;
+                let sv = ocd.read_bytes(sym["g_servo_us"], 8)?;
                 let mut s = Snap { ok: true, status: "live".into(), ..Default::default() };
                 s.tof_online = tof[0];
                 s.tof_present = tof[1];
@@ -198,6 +207,7 @@ fn worker(root: PathBuf, shared: Arc<Mutex<Snap>>, rx: Receiver<Cmd>, ctx: egui:
                 s.enc_r = i32le(&mot, 4);
                 s.enc_l = i32le(&mot, 8);
                 s.reset = rst[0];
+                for i in 0..4 { s.servo_us[i] = u16le(&sv, 2 * i); }
                 Ok(s)
             })();
             match (rd, err) {
@@ -228,6 +238,8 @@ struct App {
     sent_speed: i32,
     driving: u8,
     last_send: Instant,
+    tab: u8, // 0 = live check + motors, 1 = servo calibration
+    servo: servo_cal::ServoCal,
 }
 
 impl App {
@@ -251,14 +263,14 @@ impl eframe::App for App {
         let s = self.snap.lock().unwrap().clone();
 
         // ---- keys: hold an arrow to drive, release = stop
-        let want = ctx.input(|i| {
+        let want = if self.tab != 0 { 0 } else { ctx.input(|i| {
             if i.key_down(Key::Space) { b'x' }
             else if i.key_down(Key::ArrowUp) { b'w' }
             else if i.key_down(Key::ArrowDown) { b's' }
             else if i.key_down(Key::ArrowLeft) { b'a' }
             else if i.key_down(Key::ArrowRight) { b'd' }
             else { 0 }
-        });
+        }) };
         let want = if want == b'x' { 0 } else { want };
         if want != self.driving {
             self.send_motor(if want == 0 { b'x' } else { want });
@@ -274,6 +286,11 @@ impl eframe::App for App {
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("KATI Check");
+                ui.selectable_value(&mut self.tab, 0, "Live check + motors");
+                if ui.selectable_value(&mut self.tab, 1, "Servos (calibration)").clicked() && self.driving != 0 {
+                    self.send_motor(b'x');
+                    self.driving = 0;
+                }
                 let (c, t) = if s.ok { (Color32::from_rgb(90, 200, 120), format!("* live  {:.0} Hz", s.rate_hz)) }
                              else { (Color32::from_rgb(235, 80, 70), format!("* {}", s.status)) };
                 ui.label(RichText::new(t).color(c));
@@ -283,6 +300,17 @@ impl eframe::App for App {
                 }
             });
         });
+
+        if self.tab == 1 {
+            self.servo.step(&s, &self.tx);
+            egui::CentralPanel::default().show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| self.servo.ui(ui, &s, &self.tx));
+            });
+            ctx.request_repaint_after(Duration::from_millis(33));
+            return;
+        }
+        // leaving a calibration tab: any held servo goes back to the normal controller
+        self.servo.release_all(&self.tx);
 
         egui::SidePanel::right("motors").min_width(300.0).show(ctx, |ui| {
             ui.heading("Motors");
@@ -417,6 +445,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         let _ = self.tx.send(Cmd::Motor(b'x'));
+        self.servo.release_all(&self.tx);
         std::thread::sleep(Duration::from_millis(150));
     }
 }
@@ -424,7 +453,7 @@ impl eframe::App for App {
 fn main() -> eframe::Result<()> {
     let root = project_root();
     let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1060.0, 640.0]).with_title("KATI Check"),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1100.0, 760.0]).with_title("KATI Check"),
         ..Default::default()
     };
     eframe::run_native("KATI Check", opts, Box::new(move |cc| {
@@ -434,6 +463,6 @@ fn main() -> eframe::Result<()> {
         let sh = snap.clone();
         std::thread::spawn(move || worker(root, sh, rx, ctx));
         let _ = tx.send(Cmd::Speed(120));
-        Ok(Box::new(App { snap, tx, speed: 120, sent_speed: 120, driving: 0, last_send: Instant::now() }))
+        Ok(Box::new(App { snap, tx, speed: 120, sent_speed: 120, driving: 0, last_send: Instant::now(), tab: 0, servo: servo_cal::ServoCal::new() }))
     }))
 }
