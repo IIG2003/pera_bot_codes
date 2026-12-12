@@ -200,12 +200,12 @@ const HDRS_DOT = [
    pins:[['H26','B','LED_B'],['I26','G','LED_G'],['J26','R','LED_R'],['K26','-','GND']]},
   {ref:'JXS', name:'ToF XSHUT 8…1', side:'R', note:'U4 = sensor 8 down to U11 = sensor 1.',
    pins:[['U4','X8','XSHUT8'],['U5','X7','XSHUT7'],['U6','X6','XSHUT6'],['U7','X5','XSHUT5'],['U8','X4','XSHUT4'],['U9','X3','XSHUT3'],['U10','X2','XSHUT2'],['U11','X1','XSHUT1']]},
-  {ref:'JQTR', name:'QTR-8RC signals', side:'R', note:'D8 at U12 down to D1 at U19, LED control at U20. Power from JQP.',
+  {ref:'JQTR', name:'Line bar signals (analog)', side:'R', note:'D8 at U12 down to D1 at U19, LED control at U20. Power from JQP.',
    pins:[['U12','D8','QTR_D8'],['U13','D7','QTR_D7'],['U14','D6','QTR_D6'],['U15','D5','QTR_D5'],['U16','D4','QTR_D4'],['U17','D3','QTR_D3'],['U18','D2','QTR_D2'],['U19','D1','QTR_D1'],['U20','IR','QTR_IR']]},
   {ref:'JPWR', name:'Power in (5 V buck)', side:'B', note:'Rows 27–30: +5V · (empty) · 3V3 · GND. Feed 5 V + GND here.', pins:[['D27','+5V','+5V'],['D29','3V3T','+3V3T'],['D30','GND','GND']]},
   {ref:'JCP', name:'ESP32-CAM power', side:'B', note:'+5V and GND to the camera.', pins:[['J27','+5V','+5V'],['J29','3V3T','+3V3T'],['J30','GND','GND']]},
   {ref:'JAUX', name:'Spare power', side:'B', note:'Extra 5 V / 3V3 / GND.', pins:[['N27','+5V','+5V'],['N29','3V3T','+3V3T'],['N30','GND','GND']]},
-  {ref:'JQP', name:'QTR-8RC power', side:'B', note:'QTR VCC needs 5 V.', pins:[['R27','+5V','+5V'],['R29','3V3T','+3V3T'],['R30','GND','GND']]},
+  {ref:'JQP', name:'Line bar power (3.3 V)', side:'B', note:'Analog bar: VCC goes to the 3V3T pin (3.3 V), NOT 5 V - the ADC pins are not 5 V tolerant. Leave the +5V pin unused.', pins:[['R27','+5V','+5V'],['R29','3V3T','+3V3T'],['R30','GND','GND']]},
 ];
 
 // Bottom-side copper work. bus = bare tinned wire along a straight run of holes; bridge = solder
@@ -311,11 +311,11 @@ const HDRS_STRIP = [
    pins:[['W3','COM','GND'],['W4','UP','JOY_UP'],['W5','DWN','JOY_DWN'],['W6','LFT','JOY_LFT'],['W7','RHT','JOY_RHT'],['W8','MID','JOY_MID'],['W9','SET','JOY_SET'],['W10','RST','JOY_RST']]},
   {ref:'JXS', name:'ToF XSHUT 8…1', side:'R', note:'V4 = sensor 8 down to V11 = sensor 1.',
    pins:[['V4','X8','XSHUT8'],['V5','X7','XSHUT7'],['V6','X6','XSHUT6'],['V7','X5','XSHUT5'],['V8','X4','XSHUT4'],['V9','X3','XSHUT3'],['V10','X2','XSHUT2'],['V11','X1','XSHUT1']]},
-  {ref:'JQTR', name:'QTR-8RC signals', side:'R', note:'D8 at V12 down to D1 at V19, LED control at V20. Power from JQP.',
+  {ref:'JQTR', name:'Line bar signals (analog)', side:'R', note:'D8 at V12 down to D1 at V19, LED control at V20. Power from JQP.',
    pins:[['V12','D8','QTR_D8'],['V13','D7','QTR_D7'],['V14','D6','QTR_D6'],['V15','D5','QTR_D5'],['V16','D4','QTR_D4'],['V17','D3','QTR_D3'],['V18','D2','QTR_D2'],['V19','D1','QTR_D1'],['V20','IR','QTR_IR']]},
   {ref:'JCP', name:'ESP32-CAM power', side:'B', note:'Rows 28–30: +5V · 3V3 · GND.', pins:[['F28','+5V','+5V'],['F29','3V3','+3V3'],['F30','GND','GND']]},
   {ref:'JAUX', name:'Spare power', side:'B', note:'+5V · 3V3 · GND.', pins:[['N28','+5V','+5V'],['N29','3V3','+3V3'],['N30','GND','GND']]},
-  {ref:'JQP', name:'QTR-8RC power', side:'B', note:'QTR VCC needs 5 V.', pins:[['S28','+5V','+5V'],['S29','3V3','+3V3'],['S30','GND','GND']]},
+  {ref:'JQP', name:'Line bar power (3.3 V)', side:'B', note:'Analog bar: VCC goes to the 3V3T pin (3.3 V), NOT 5 V - the ADC pins are not 5 V tolerant. Leave the +5V pin unused.', pins:[['S28','+5V','+5V'],['S29','3V3','+3V3'],['S30','GND','GND']]},
 ];
 for (const h of HDRS_STRIP) for (const p of h.pins) if (p[2] === '+3V3') p[2] = 'MCU3V3';
 const LINKS_STRIP = [

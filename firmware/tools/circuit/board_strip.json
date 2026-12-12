@@ -958,7 +958,7 @@
   },
   {
    "ref": "JQTR",
-   "name": "QTR-8RC signals",
+   "name": "Line bar signals (analog)",
    "note": "D8 at V12 down to D1 at V19, LED control at V20. Power from JQP.",
    "female": false,
    "module": null,
@@ -1060,8 +1060,8 @@
   },
   {
    "ref": "JQP",
-   "name": "QTR-8RC power",
-   "note": "QTR VCC needs 5 V.",
+   "name": "Line bar power (3.3 V)",
+   "note": "Analog bar: VCC goes to the 3V3T pin (3.3 V), NOT 5 V - the ADC pins are not 5 V tolerant. Leave the +5V pin unused.",
    "female": false,
    "module": null,
    "pins": [

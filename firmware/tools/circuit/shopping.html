@@ -103,7 +103,7 @@ const GROUPS = [
  {id:'sense', title:'Sensors', note:'', rows:[
   {item:'VL53L0X ToF breakout', qty:8, buy:9, code:'', uses:'8 distance sensors around the robot. GY-530 (4-pin edge) and CJVL53L0XV2 (6-pin edge) both fit: the model has a header pattern for each', tags:['bulk']},
   {item:'GY-521 MPU-6050', qty:1, buy:1, code:'', uses:'Gyro (Z only), I2C 0x68. The robot\'s IMU: lower gyro noise and a bigger FIFO than the MPU-6500/9250. Spare: a GY-9250 (MPU-9250/6500) also works with the same firmware - wire NCS to 3V3 (else it can start in SPI mode), AD0 and FSYNC to GND', tags:['have']},
-  {item:'Pololu QTR-8RC reflectance array', qty:1, buy:1, code:'', uses:'Line sensor under the front', tags:[]},
+  {item:'8-channel analog reflectance (line) sensor bar', qty:1, buy:1, code:'', uses:'Line sensor under the front', tags:[]},
  ]},
  {id:'motion', title:'Motion', note:'One servo type for the hand: the lift and the grip both use MG90S, so one spare covers both.', rows:[
   {item:'GA12-N20 50:1 gear motor with Hall encoder', qty:2, buy:2, code:'RB0267', uses:'Left + right drive (43.8 mm wheel, 89 mm track Design 4 / 105 mm Design 3)', tags:['have']},
@@ -117,7 +117,7 @@ const GROUPS = [
   {item:'18650 Li-ion cell (same brand and batch)', qty:2, buy:2, code:'', uses:'7.4 V pack', tags:[]},
   {item:'2 × 18650 battery holder', qty:1, buy:1, code:'', uses:'Pack (no rubber band: the holder clips hold the cells)', tags:[]},
   {item:'2S 20A balanced BMS (green)', qty:1, buy:1, code:'MD0909', price:350, uses:'Cell protection + balancing (the HW-882 works but has no balancing)', tags:[]},
-  {item:'XL4015 5 A CC/CV buck (red)', qty:1, buy:1, code:'MD0788', price:550, uses:'All 5 V: DevEBox, ESP32-CAM, QTR, 4 servos, both AMS1117', tags:[]},
+  {item:'XL4015 5 A CC/CV buck (red)', qty:1, buy:1, code:'MD0788', price:550, uses:'All 5 V: DevEBox, ESP32-CAM, 4 servos, both AMS1117 (the line bar runs from 3.3 V)', tags:[]},
   {item:'AMS1117-3.3 module', qty:2, buy:2, code:'MD0493', uses:'3V3 aux rail (TB6612 logic, encoders, MPU, OLED) + 3V3 ToF rail', tags:['have']},
   {item:'Slide / rocker switch, ≥ 3 A', qty:1, buy:1, code:'', uses:'Main power', tags:[]},
   {item:'2S 8.4 V Li-ion charger', qty:1, buy:1, code:'', uses:'Charging through the BMS (skip if you charge cells separately)', tags:[]},

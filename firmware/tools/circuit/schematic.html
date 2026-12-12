@@ -170,10 +170,10 @@ const SYMS = [
    right:[['SCL','I2C4_SCL','3'],['SDA','I2C4_SDA','4']],
    top:[['VCC','+3V3','1']], bottom:[['GND','GND','2']],
    bom:['Diagnostic display','0.96 in yellow/blue, I2C address 0x3C']},
-  {ref:'U6', val:'QTR-8RC line array', x:1840, y:120, w:170,
+  {ref:'U6', val:'Analog line bar (8 ch)', x:1840, y:120, w:170,
    left:[['D1','QTR_D1','1'],['D2','QTR_D2','2'],['D3','QTR_D3','3'],['D4','QTR_D4','4'],['D5','QTR_D5','5'],['D6','QTR_D6','6'],['D7','QTR_D7','7'],['D8','QTR_D8','8'],['CTRL','QTR_IR','9']],
-   top:[['VCC','+5V','10']], bottom:[['GND','GND','11']],
-   bom:['Reflectance sensor array','Pololu QTR-8RC (RC timing), 5 V']},
+   top:[['VCC','+3V3T','10']], bottom:[['GND','GND','11']],
+   bom:['Reflectance sensor array','Analog outputs read by ADC1 (PC0 PC2 PA0 PA2 PA4 PA6 PC4 PB0). VCC 3.3 V from 3V3T, NOT 5 V']},
   {ref:'U7', val:'VL53L0X ×8 (T1–T8)', x:1840, y:520, w:170,
    left:[['SCL','I2C1_SCL','1'],['SDA','I2C1_SDA','2'],null,['XSHUT1','XSHUT1','x1'],['XSHUT2','XSHUT2','x2'],['XSHUT3','XSHUT3','x3'],['XSHUT4','XSHUT4','x4'],['XSHUT5','XSHUT5','x5'],['XSHUT6','XSHUT6','x6'],['XSHUT7','XSHUT7','x7'],['XSHUT8','XSHUT8','x8']],
    top:[['VIN','+3V3T','3']], bottom:[['GND','GND','4']],
@@ -201,7 +201,7 @@ const SYMS = [
    bom:['Main switch','Rear panel, 6.5 mm hole. Switches everything after the BMS']},
   {ref:'U10', val:'XL4015 buck → 5.0 V', x:1010, y:1430, w:150,
    left:[['IN+','VMOT','1']], right:[['OUT+','+5V','2']], bottom:[['GND','GND','3']],
-   bom:['5 V supply','XL4015 5 A CC/CV, set to 5.0 V before connecting: DevEBox, servos, QTR, ESP32-CAM, both AMS1117']},
+   bom:['5 V supply','XL4015 5 A CC/CV, set to 5.0 V before connecting: DevEBox, servos, ESP32-CAM, both AMS1117']},
 ];
 const POWER = new Set(['+3V3','+3V3T','MCU3V3','+5V','VMOT','VBAT','GND']);
 const W = 2400, H = 1697, PIT = 26, PL = 22, ST = 26;

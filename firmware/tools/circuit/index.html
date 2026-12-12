@@ -165,7 +165,7 @@ const J3 = ['3V3','3V3','GND','GND','VDDA','VREF+','PB15','PB14','PB13','PB12','
 
 // ---- modules: [signal, MCU pin, note]; bus = shared on purpose ------------------------------
 const MODS = [
-  {id:'qtr', name:'QTR-8RC line array', color:'#e8a33d', note:'VCC 5 V. RC discharge timing, IR LED switchable.',
+  {id:'qtr', name:'Analog line bar (8 ch)', color:'#e8a33d', note:'VCC 3.3 V (3V3T). Analog outputs read by ADC1; IR LED switchable.',
    pins:[['D1','PC0'],['D2','PC2'],['D3','PA0'],['D4','PA2'],['D5','PA4'],['D6','PA6'],['D7','PC4'],['D8','PB0'],['IR LED','PE6']]},
   {id:'tof', name:'8× VL53L0X ToF', color:'#3fb7c9', note:'I2C1 100 kHz, addresses 0x30–0x37 set at boot via XSHUT.',
    pins:[['SCL','PB8','I2C1'],['SDA','PB9','I2C1'],['XSHUT T1','PB2'],['XSHUT T2','PE8'],['XSHUT T3','PE10'],['XSHUT T4','PE12'],['XSHUT T5','PE14'],['XSHUT T6','PB10'],['XSHUT T7','PB12'],['XSHUT T8','PB14']]},
