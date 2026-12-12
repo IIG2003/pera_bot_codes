@@ -175,7 +175,13 @@ inline void tick_1khz() {
     ms = now;
     const uint16_t cl = static_cast<uint16_t>(TIM8->CNT), cr = static_cast<uint16_t>(TIM1->CNT);
     ticks_l = ticks_l + static_cast<int16_t>(static_cast<uint16_t>(cl - last_cnt_l));
+#ifdef PB_SIM
     ticks_r = ticks_r + static_cast<int16_t>(static_cast<uint16_t>(cr - last_cnt_r));
+#else
+    // KATI's right encoder counts backwards (12 Dec 2026: driving forward gave left +1768, right -1854): flip it so
+    // forward is + on both wheels, as the odometry and the motion controller expect
+    ticks_r = ticks_r - static_cast<int16_t>(static_cast<uint16_t>(cr - last_cnt_r));
+#endif
     last_cnt_l = cl;
     last_cnt_r = cr;
     if (zero_req) { ticks_l = 0; ticks_r = 0; zero_req = false; }

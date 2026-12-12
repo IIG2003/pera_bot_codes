@@ -28,6 +28,15 @@ Read this before touching the robot or pushing. Learned on 12 Dec 2026 (details:
 - **Servos:** signals V12 (lift), U12 (grip), U13 (tilt), U19 (pan); the red wires go to the XL4015 5 V with a 470-1000 uF capacitor, NOT to the dot board.
   The servo headers have no +5 V pin yet (open decision: 3-pin headers).
 
+## Auto-start (since 12 Dec 2026)
+
+- A battery POWER-ON starts the full run ('A') 2 s later by itself. Hold K1 (PE3) in those 2 s to cancel (bench work).
+  Debugger / software / watchdog resets never auto-start. Keep the wheels off the table when switching on at the bench.
+- The right encoder is sign-flipped in `motor.cppm` (it counted backwards: forward drive gave left +1768, right -1854 and the
+  controller went to full power). A runaway guard stops a run if both wheels are driven hard the same way but the encoders
+  disagree for 1 s. Verify by turning each wheel forward by hand: both counts must go up.
+- KATI Check has run buttons (T, O, M, P, A); none of the runs has completed on the real robot yet.
+
 ## Before every commit / push
 
 1. Work from a clone, then `git pull --rebase origin main`: teammates push too (the `motor/` folder came in this way).

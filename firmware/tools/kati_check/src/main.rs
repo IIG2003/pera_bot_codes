@@ -346,6 +346,17 @@ impl eframe::App for App {
                 self.send_motor(b'x');
                 self.driving = 0;
             }
+            ui.add_space(10.0);
+            ui.strong("Autonomous runs");
+            ui.label(RichText::new("Starts at once from where the robot stands (no camera or colour needed). STOP ends it.").small());
+            ui.horizontal_wrapped(|ui| {
+                for (lbl, c) in [("T test move", b'T'), ("O Trial 1", b'O'), ("M maze", b'M'), ("P Trial 3", b'P'), ("A full run", b'A')] {
+                    if ui.button(lbl).clicked() {
+                        self.send_motor(c);
+                        self.driving = 0;
+                    }
+                }
+            });
             ui.add_space(12.0);
             egui::Grid::new("mot").num_columns(3).spacing([18.0, 6.0]).show(ui, |ui| {
                 ui.label(""); ui.strong("left (A)"); ui.strong("right (B)"); ui.end_row();

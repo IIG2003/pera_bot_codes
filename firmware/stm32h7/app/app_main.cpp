@@ -1237,6 +1237,28 @@ extern "C" void app_loop(void) {
     }
     mc_service(HAL_GetTick());   // motion controller (200 Hz) right after fresh encoder + gyro readings
     {
+        // Runaway guard: both wheels driven hard the same way while the encoders say they turn opposite ways, for 1 s,
+        // means an encoder is wired backwards: the controller would push full power forever. Stop the run.
+        static uint32_t s_rg_t = 0U, s_rg_bad = 0U;
+        static int32_t  s_rg_l = 0, s_rg_r = 0;
+        const uint32_t tn = HAL_GetTick();
+        if (tn - s_rg_t >= 200U) {
+            const auto m = motor::telemetry();
+            const int32_t dl = m.left_ticks - s_rg_l, dr = m.right_ticks - s_rg_r;
+            s_rg_l = m.left_ticks; s_rg_r = m.right_ticks; s_rg_t = tn;
+            const bool hard = std::abs(m.left_pwm) > 200 && std::abs(m.right_pwm) > 200 && ((m.left_pwm > 0) == (m.right_pwm > 0));
+            const bool opposite = std::abs(dl) > 20 && std::abs(dr) > 20 && ((dl > 0) != (dr > 0));
+            if (!(g_mc_on && hard && opposite)) s_rg_bad = tn;
+            else if (tn - s_rg_bad > 1000U) {
+                sdlog::event("runaway guard: run stopped (pwm %d %d, enc %ld %ld per 200 ms)", m.left_pwm, m.right_pwm,
+                             static_cast<long>(dl), static_cast<long>(dr));
+                g_full = false;
+                mc_off();
+                s_rg_bad = tn;
+            }
+        }
+    }
+    {
         const uint32_t snow = HAL_GetTick();
         for (uint8_t i = 0U; i < 4U; ++i) {
             if (g_servo_req[i] != -999) {
@@ -1295,6 +1317,26 @@ extern "C" void app_loop(void) {
             sdlog::event("tof late sensor 0x%02X", static_cast<unsigned>(g_tof.online_mask));
         }
     }
+
+#ifndef PB_SIM
+    // Competition start: after a battery POWER-ON the full run ('A') starts by itself kAutoStartMs later - no PC, button
+    // or camera needed. Holding K1 (PE3) at any time during the countdown cancels it (bench work). A debugger, software or
+    // watchdog reset never auto-starts.
+    {
+        static constexpr uint32_t kAutoStartMs = 2000U;
+        static bool s_auto_done = false, s_auto_cancel = false;
+        if (!s_auto_done) {
+            if (g_reset_cause != 0U) s_auto_done = true;
+            else if (cal_button_pressed()) { s_auto_cancel = true; }
+            else if (now >= kAutoStartMs) {
+                s_auto_done = true;
+                if (s_auto_cancel) sdlog::event("auto start cancelled (K1 held)");
+                else { sdlog::event("auto start: full run"); mc_start('A'); }
+            }
+            if (!s_auto_done && s_auto_cancel && now >= kAutoStartMs) { s_auto_done = true; sdlog::event("auto start cancelled (K1 held)"); }
+        }
+    }
+#endif
 
     // 2) Physical Calibration Button (K1 / PE3)
     const bool cal_held   = cal_button_pressed();
