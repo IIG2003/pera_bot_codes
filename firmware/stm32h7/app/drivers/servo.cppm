@@ -67,6 +67,7 @@ namespace detail {
 inline Cal      cal[4] = {kDefaultCal[0], kDefaultCal[1], kDefaultCal[2], kDefaultCal[3]};
 inline State    st{};
 inline uint32_t last_ms = 0U;
+inline uint16_t ov_us[4]{};   // bench calibration: raw pulse width override (us), 0 = off (see set_override_us)
 
 inline float clampf(float v, float lo, float hi) {
     return (v < lo) ? lo : ((v > hi) ? hi : v);
@@ -142,6 +143,13 @@ inline void init(uint32_t now_ms = 0U) {
     }
 }
 
+// Bench calibration (tools/kati_check "Servos" tab): hold a channel at a raw pulse width, bypassing the angle model and
+// the slew limit (the tool ramps it). 0 releases the channel back to the normal controller. Hard-limited to 500..2500 us.
+inline void set_override_us(uint8_t ch, uint16_t us) {
+    if (ch >= 4U) return;
+    detail::ov_us[ch] = (us == 0U) ? 0U : static_cast<uint16_t>(detail::clampf(static_cast<float>(us), 500.0f, 2500.0f));
+}
+
 inline void set_target(Channel ch, float deg) {
     const uint8_t i = static_cast<uint8_t>(ch);
     if (i >= 4U) return;
@@ -165,6 +173,7 @@ inline void service(uint32_t now_ms) {
     last_ms = now_ms;
     const float dt = (dt_ms > 100U) ? 0.1f : (static_cast<float>(dt_ms) * 0.001f);
     for (uint8_t i = 0U; i < 4U; ++i) {
+        if (ov_us[i] != 0U) { write_hw(i, ov_us[i]); continue; }   // calibration tool owns this channel
         const float err = st.target_deg[i] - st.current_deg[i];
         const float step = cal[i].slew_dps * dt;
         if (err > step)       st.current_deg[i] += step;

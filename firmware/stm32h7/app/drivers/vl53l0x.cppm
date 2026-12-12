@@ -53,6 +53,7 @@ struct State {
     std::array<uint32_t, 8> last_sample_ms{};
     std::array<uint16_t, 8> recoveries{};    // Successful per-sensor re-inits since boot
     uint32_t bus_recoveries   = 0U;
+    uint8_t  probe_rr         = 0U;  // Round-robin cursor of probe_one_missing()
     uint32_t next_recover_ms  = 0U;
     uint32_t next_bus_fix_ms  = 0U;
     uint8_t  recover_rr       = 0U;
@@ -354,6 +355,29 @@ inline void init_all(State &st) {
         }
     }
     st.next_recover_ms = HAL_GetTick() + 2000U;
+}
+
+// Idle-time probe: try ONE sensor that has never been found (about 15-30 ms). A sensor whose 3.3 V came up late
+// (battery switched on after the STM32 booted, slow rail) or whose wire was fixed joins without a reset. Call it only
+// while the robot is idle (it blocks for the XSHUT power-cycle). Returns true when a sensor came online.
+inline bool probe_one_missing(State &st) {
+    const uint8_t absent = static_cast<uint8_t>(~st.present_mask);
+    if (absent == 0U) return false;
+    for (uint8_t k = 0U; k < 8U; ++k) {
+        const uint8_t i = static_cast<uint8_t>((st.probe_rr + k) % 8U);
+        if ((absent & (1U << i)) == 0U) continue;
+        st.probe_rr = static_cast<uint8_t>((i + 1U) % 8U);
+        if (detail::bring_up(i)) {
+            st.online_mask  |= static_cast<uint8_t>(1U << i);
+            st.present_mask |= static_cast<uint8_t>(1U << i);
+            st.fails[i] = 0U;
+            st.last_sample_ms[i] = HAL_GetTick();
+            st.mm[i] = kNoTarget;
+            return true;
+        }
+        break;
+    }
+    return false;
 }
 
 // Non-blocking poll of all online sensors (call every ~30 ms) + bounded self-healing
