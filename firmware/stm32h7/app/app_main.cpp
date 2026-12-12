@@ -1285,13 +1285,15 @@ extern "C" void app_loop(void) {
 
     const uint32_t now = HAL_GetTick();
 
-    // ToF none found (e.g. sensor power came up late): full rescan every 3 s for the first minute
-    static uint32_t s_tof_rescan_ms = 3000U;
-    if (g_tof.present_mask == 0U && now < 60000U && static_cast<int32_t>(now - s_tof_rescan_ms) >= 0) {
-        s_tof_rescan_ms = now + 3000U;
-        vl53l0x::init_all(g_tof);
-        g_tof_mask = g_tof.online_mask;
-        if (g_tof.online_mask != 0U) sdlog::event("tof late scan");
+    // ToF sensors never found (their 3.3 V came up late, a wire was fixed): probe one every 2 s (4 s once some are up),
+    // only while the motion controller is idle because a probe blocks ~25 ms
+    static uint32_t s_tof_probe_ms = 3000U;
+    if (!g_mc_on && g_tof.present_mask != 0xFFU && static_cast<int32_t>(now - s_tof_probe_ms) >= 0) {
+        s_tof_probe_ms = now + (g_tof.present_mask == 0U ? 2000U : 4000U);
+        if (vl53l0x::probe_one_missing(g_tof)) {
+            g_tof_mask = g_tof.online_mask;
+            sdlog::event("tof late sensor 0x%02X", static_cast<unsigned>(g_tof.online_mask));
+        }
     }
 
     // 2) Physical Calibration Button (K1 / PE3)

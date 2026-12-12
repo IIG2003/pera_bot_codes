@@ -205,6 +205,7 @@ Every page opens in your browser and has the same orange page bar at the top, so
 | Schematic (click a wire to see where it goes) | `tools/circuit/schematic.html` |
 | Dot-board layout (hole by hole) | `tools/circuit/perfboard.html` |
 | Shopping list (tick what you bought) | `tools/circuit/shopping.html` |
+| Bring-up checklist: steps that are easy to miss (flash before tools, ST-Link, serial ports, pre-push checks) | `firmware/docs/BRINGUP_CHECKLIST.md` |
 | Hardware bring-up notes (12 Dec 2026): what works, the faults found, gyro / ESP32-CAM / servo wiring | `firmware/docs/bringup_2026-12-12.md` |
 | KATI Check: live ToF / line sensor / encoder view and arrow-key motor drive over the ST-Link | `firmware/tools/kati_check/` (`cargo run --release`) |
 
