@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import glob
 import json
+from pathlib import Path
 import queue
 import struct
 import threading
@@ -23,14 +24,51 @@ from .state import CameraState
 
 MAGIC = b"\xAA\x55\xFE\xED"
 
+_STLINK_PIDS = {
+    "3748": "ST-LINK/V2",
+    "374b": "ST-LINK/V2-1",
+    "374e": "ST-LINK/V3",
+    "374f": "ST-LINK/V3",
+    "3752": "ST-LINK/V2-1",
+    "3754": "ST-LINK/V3",
+}
+
+
+def detect_usb_debuggers() -> dict[str, list[str]]:
+    """Detect plugged-in STM32 ST-Link probes and STM32 USB DFU devices on Linux sysfs."""
+    res: dict[str, list[str]] = {"stlink": [], "dfu": []}
+    sys_usb = Path("/sys/bus/usb/devices")
+    if not sys_usb.exists():
+        return res
+    for dev in sys_usb.iterdir():
+        vid_f = dev / "idVendor"
+        pid_f = dev / "idProduct"
+        if not (vid_f.exists() and pid_f.exists()):
+            continue
+        try:
+            vid = vid_f.read_text().strip().lower()
+            pid = pid_f.read_text().strip().lower()
+        except OSError:
+            continue
+        if vid != "0483":
+            continue
+        if pid in _STLINK_PIDS:
+            res["stlink"].append(f"{_STLINK_PIDS[pid]} (0483:{pid})")
+        elif pid == "df11":
+            res["dfu"].append("STM32 USB DFU (0483:df11)")
+    return res
+
 
 def list_serial_ports() -> list[tuple[str, str]]:
-    """Return list of (device_path, human_label) for connected USB / RFCOMM serial ports."""
+    """Return list of (device_path, human_label) for real USB / RFCOMM serial ports (excludes dummy ttyS*)."""
     found: list[tuple[str, str]] = []
     seen: set[str] = set()
     for p in sorted(list_ports.comports(), key=lambda x: x.device):
         dev = p.device
         if not dev or dev in seen:
+            continue
+        # Skip Linux phantom motherboard /dev/ttyS0..ttyS31 entries with no hardware behind them
+        if dev.startswith("/dev/ttyS") and p.vid is None and (not p.hwid or p.hwid.lower() == "n/a"):
             continue
         desc = p.description or "Serial"
         if p.vid is not None and p.pid is not None:

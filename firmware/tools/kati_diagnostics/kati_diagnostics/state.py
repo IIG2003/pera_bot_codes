@@ -162,6 +162,8 @@ class Stm32State:
     servo_deg: list[int] = field(default_factory=lambda: [62, 10, 34, 0])
     servo_us: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
     servo_has_us: bool = False
+    servo_on_mask: int = 0  # bit i = servo i powered (idle servos auto-off after 10 s)
+    servo_has_on_mask: bool = False
 
     # STM32-side ESP32-CAM UART link
     vision_rx_count: int = 0

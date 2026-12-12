@@ -263,9 +263,13 @@ class StLinkWorker:
         if self.is_running():
             self._cmd_q.put(("tof_scan",))
 
-    def send_ir_enable(self, on: bool) -> None:
+    def send_ir_mode(self, mode: int) -> None:
+        """Line-bar IR LED mode: 0=off, 1=auto (only line follow/cal), 2=always on."""
         if self.is_running():
-            self._cmd_q.put(("ir_cmd", 1 if on else 0))
+            self._cmd_q.put(("ir_cmd", max(0, min(2, int(mode)))))
+
+    def send_ir_enable(self, on: bool) -> None:
+        self.send_ir_mode(2 if on else 0)
 
     def send_ir_cal(self) -> None:
         if self.is_running():
@@ -316,6 +320,7 @@ class StLinkWorker:
                     "vis_gdeg": 0, "vis_gcm": 0, "vis_odx": 0, "vis_lerr": 0,
                     "servo_deg": [62, 10, 34, 0],
                     "servo_us": [0, 0, 0, 0],
+                    "servo_on": 0,
                 }
 
                 while not self._stop.is_set():
@@ -354,6 +359,8 @@ class StLinkWorker:
                         if "g_servo_us" in syms:
                             sub = ocd.read_bytes(syms["g_servo_us"], 8)
                             slow["servo_us"] = list(struct.unpack("<4H", sub))
+                        if "g_servo_on" in syms:
+                            slow["servo_on"] = ocd.read_u8(syms["g_servo_on"])
                         if "g_vision_rx_count" in syms:
                             slow["vis_rx"] = ocd.read_u32(syms["g_vision_rx_count"])
                             slow["vis_obj"] = ocd.read_u8(syms["g_vision_obj"]) if "g_vision_obj" in syms else 0
@@ -435,6 +442,8 @@ class StLinkWorker:
                         servo_deg=list(slow["servo_deg"]),
                         servo_us=list(slow["servo_us"]),
                         servo_has_us="g_servo_us" in syms,
+                        servo_on_mask=slow["servo_on"],
+                        servo_has_on_mask="g_servo_on" in syms,
                         vision_rx_count=slow["vis_rx"],
                         vision_obj=slow["vis_obj"],
                         vision_path=slow["vis_path"],

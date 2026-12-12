@@ -47,7 +47,7 @@ from PySide6.QtWidgets import (
 from .bt_link import BluetoothLink, list_paired_bt_devices
 from .demo_sim import DemoRobot
 from .flasher import FlashWorker, PROFILE_BY_ID, check_toolchains
-from .serial_link import SerialLinkWorker, list_serial_ports
+from .serial_link import SerialLinkWorker, detect_usb_debuggers, list_serial_ports
 from .state import (
     CameraState,
     FLOOR_NAMES,
@@ -476,10 +476,16 @@ class KatiDiagnosticsWindow(QMainWindow):
         lctrl.addWidget(self._lbl_line_info, 1)
 
         btn_ir_on = QPushButton("IR ON")
-        btn_ir_on.clicked.connect(lambda: self._cmd_ir_enable(True))
+        btn_ir_on.setToolTip("Force line-bar IR LEDs always ON (bench check, mode 2)")
+        btn_ir_on.clicked.connect(lambda: self._cmd_ir_mode(2))
         lctrl.addWidget(btn_ir_on)
+        btn_ir_auto = QPushButton("IR AUTO")
+        btn_ir_auto.setToolTip("Power-saving default (mode 1): IR LEDs on only during line follow & calibration")
+        btn_ir_auto.clicked.connect(lambda: self._cmd_ir_mode(1))
+        lctrl.addWidget(btn_ir_auto)
         btn_ir_off = QPushButton("IR OFF")
-        btn_ir_off.clicked.connect(lambda: self._cmd_ir_enable(False))
+        btn_ir_off.setToolTip("Turn line-bar IR LEDs OFF (mode 0)")
+        btn_ir_off.clicked.connect(lambda: self._cmd_ir_mode(0))
         lctrl.addWidget(btn_ir_off)
         btn_cal = QPushButton("Calibrate (5s)")
         btn_cal.clicked.connect(self._cmd_ir_cal)
@@ -1189,8 +1195,16 @@ class KatiDiagnosticsWindow(QMainWindow):
                 self._bt.start_scan()
         else:
             ports = list_serial_ports()
+            dbg = detect_usb_debuggers()
+            if not self._btn_stlink.isChecked():
+                self._btn_stlink.setText("Connect ST-Link (USB OK)" if dbg["stlink"] else "Connect ST-Link")
             if not ports:
-                self._cmb_port.addItem("(No USB serial port found)", "")
+                if dbg["stlink"]:
+                    self._cmb_port.addItem(f"({dbg['stlink'][0]} — use 'Connect ST-Link' →)", "")
+                elif dbg["dfu"]:
+                    self._cmb_port.addItem(f"({dbg['dfu'][0]} — use Tab 4 USB DFU)", "")
+                else:
+                    self._cmb_port.addItem("(No USB serial port found)", "")
                 return
             for dev, label in ports:
                 self._cmb_port.addItem(label, dev)
@@ -1292,8 +1306,14 @@ class KatiDiagnosticsWindow(QMainWindow):
         cur = self._cmb_flash_port.currentData()
         self._cmb_flash_port.clear()
         ports = [p for p in list_serial_ports() if "rfcomm" not in p[0]]
+        dbg = detect_usb_debuggers()
         if not ports:
-            self._cmb_flash_port.addItem("(Plug in wired USB & click ↻ Ports)", "")
+            if dbg["stlink"]:
+                self._cmb_flash_port.addItem(f"({dbg['stlink'][0]} detected — use 'Upload via ST-Link')", "")
+            elif dbg["dfu"]:
+                self._cmb_flash_port.addItem(f"({dbg['dfu'][0]} detected — use 'Upload via USB DFU')", "")
+            else:
+                self._cmb_flash_port.addItem("(Plug in ESP32 USB serial & click ↻ Ports)", "")
             return
         for dev, label in ports:
             self._cmb_flash_port.addItem(label, dev)
@@ -1670,14 +1690,14 @@ class KatiDiagnosticsWindow(QMainWindow):
         elif (link := self._active_stream_link()) is not None:
             link.send_cmd("T")
 
-    def _cmd_ir_enable(self, on: bool) -> None:
+    def _cmd_ir_mode(self, mode: int) -> None:
         if self._demo is not None:
-            self._demo.ir_on = on
+            self._demo.ir_on = mode != 0
             return
         if self._stlink.is_running() and self._stm.stlink_connected:
-            self._stlink.send_ir_enable(on)
+            self._stlink.send_ir_mode(mode)
         elif (link := self._active_stream_link()) is not None:
-            link.send_cmd("O" if on else "X")
+            link.send_cmd("O" if mode != 0 else "X")
 
     def _cmd_ir_cal(self) -> None:
         self._append_log("[LINE] 5-second sweep calibration started — sweep bar over white floor & black tape.")
@@ -1821,8 +1841,9 @@ class KatiDiagnosticsWindow(QMainWindow):
             req = self._servo_sliders[ch].value()
             live = s.servo_deg[ch] if s.servo_live else None
             live_us = s.servo_us[ch] if (s.servo_has_us and s.servo_us[ch] > 0) else None
+            pwr = (" [PWR]" if ((s.servo_on_mask >> ch) & 1) else " [IDLE]") if s.servo_has_on_mask else ""
             live_str = f"{live:+d}°/{live_us}µs" if (live is not None and live_us is not None) else (f"{live:+d}°" if live is not None else "--")
-            self._servo_val_lbls[ch].setText(f"live: {live_str} | req: {req:+d}° ({servo_deg_to_us(ch, req)} µs)")
+            self._servo_val_lbls[ch].setText(f"live: {live_str}{pwr} | req: {req:+d}° ({servo_deg_to_us(ch, req)} µs)")
 
         # Cockpit
         self._joy_widget.set_keys(s.joy_keys)

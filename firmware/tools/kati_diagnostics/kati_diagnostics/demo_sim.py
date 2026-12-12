@@ -263,6 +263,8 @@ class DemoRobot:
             servo_deg=[int(round(x)) for x in self.servo_deg],
             servo_us=[self.servo_ov_us[i] if self.servo_ov_us[i] > 0 else servo_deg_to_us(i, self.servo_deg[i]) for i in range(4)],
             servo_has_us=True,
+            servo_on_mask=0x0F,
+            servo_has_on_mask=True,
             vision_rx_count=self.vis_rx,
             vision_obj=4,
             vision_path=0,
