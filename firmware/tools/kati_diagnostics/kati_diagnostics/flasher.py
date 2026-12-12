@@ -173,7 +173,7 @@ def build_commands(profile_id: str, upload: bool, port: str = "") -> list[tuple[
         ]
         if upload:
             if not port:
-                raise ValueError("Select a wired USB serial port (/dev/ttyUSB*) before uploading to ESP32-CAM.")
+                raise ValueError("Select the ESP32-CAM's wired USB serial port (macOS /dev/cu.usbserial-*, Linux /dev/ttyUSB*) before uploading. Close any program holding that port first.")
             cmd.extend(["--upload", "-p", port])
         cmd.append(".")
         return [(esp_cam_dir, cmd)]

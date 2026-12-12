@@ -37,6 +37,16 @@ Read this before touching the robot or pushing. Learned on 12 Dec 2026 (details:
   disagree for 1 s. Verify by turning each wheel forward by hand: both counts must go up.
 - KATI Check has run buttons (T, O, M, P, A); none of the runs has completed on the real robot yet.
 
+## Competition build vs bench build (since kati-wired-flasher)
+
+- `PB_COMPETITION_MODE=ON` (CMake default, `make build-auto` / `make flash-auto` in `stm32h7/`, "Whole Autonomous" in the KATI Diagnostics
+  flasher): 2 s power-on auto-start of the full run, OLED/K2 start. `PB_COMPETITION_MODE=OFF` (`make build` / `make flash`, "App Test"):
+  no auto-start - use it on the bench. `ninja -C stm32h7/build` keeps whichever mode was configured last: check with
+  `grep PB_COMPETITION_MODE stm32h7/build/CMakeCache.txt` before flashing.
+- ESP32-CAM: `make build` (ESP-NOW on), `make build-bt` (Bluetooth SPP "KATI-BOT"), `make build-comp` (all radios off, competition).
+- KATI Diagnostics (Python, `tools/kati_diagnostics/run.sh`): camera, all sensors, riding, single motors, servos, wired flasher.
+  KATI Check (Rust, `tools/kati_check/`) stays for the quick ST-Link view, servo calibration tab and run buttons.
+
 ## Before every commit / push
 
 1. Work from a clone, then `git pull --rebase origin main`: teammates push too (the `motor/` folder came in this way).
