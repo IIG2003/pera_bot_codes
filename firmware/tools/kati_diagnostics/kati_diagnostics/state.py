@@ -160,6 +160,8 @@ class Stm32State:
     # 4x Servos
     servo_live: bool = False
     servo_deg: list[int] = field(default_factory=lambda: [62, 10, 34, 0])
+    servo_us: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
+    servo_has_us: bool = False
 
     # STM32-side ESP32-CAM UART link
     vision_rx_count: int = 0

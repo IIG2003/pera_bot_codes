@@ -8,7 +8,7 @@ import time
 from PySide6.QtCore import QBuffer, QIODevice, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 
-from .state import CameraState, MM_PER_TICK, SERVO_SPECS, Stm32State
+from .state import CameraState, MM_PER_TICK, SERVO_SPECS, Stm32State, servo_deg_to_us
 
 
 class DemoRobot:
@@ -32,6 +32,7 @@ class DemoRobot:
         self.heading_enc_deg = 90.0
         self.servo_deg = [62.0, 10.0, 34.0, 0.0]
         self.servo_tgt = [62.0, 10.0, 34.0, 0.0]
+        self.servo_ov_us = [0, 0, 0, 0]
         self.ir_on = True
         self.flash = 0
         self.res_mode = 0
@@ -81,6 +82,10 @@ class DemoRobot:
         if 0 <= ch < 4:
             _, lo, hi, _, _, _ = SERVO_SPECS[ch]
             self.servo_tgt[ch] = max(lo, min(hi, deg))
+
+    def set_servo_override_us(self, ch: int, us: int) -> None:
+        if 0 <= ch < 4:
+            self.servo_ov_us[ch] = 0 if us <= 0 else max(500, min(2500, us))
 
     def step(self) -> tuple[CameraState, Stm32State]:
         now = time.monotonic()
@@ -256,6 +261,8 @@ class DemoRobot:
             gyro_ok=True,
             servo_live=True,
             servo_deg=[int(round(x)) for x in self.servo_deg],
+            servo_us=[self.servo_ov_us[i] if self.servo_ov_us[i] > 0 else servo_deg_to_us(i, self.servo_deg[i]) for i in range(4)],
+            servo_has_us=True,
             vision_rx_count=self.vis_rx,
             vision_obj=4,
             vision_path=0,

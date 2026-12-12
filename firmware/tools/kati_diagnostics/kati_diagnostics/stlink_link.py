@@ -250,6 +250,15 @@ class StLinkWorker:
         if self.is_running() and 0 <= ch < 4:
             self._cmd_q.put(("servo", ch, int(deg)))
 
+    def send_servo_us_override(self, ch: int, us: int, beat: int) -> None:
+        """Hold servo ch at raw pulse us (500..2500, or 0 to release) and bump g_servo_cal_beat."""
+        if self.is_running() and 0 <= ch < 4:
+            self._cmd_q.put(("servo_us", ch, max(0, min(2500, int(us))), beat & 0xFF))
+
+    def send_servo_cal_beat(self, beat: int) -> None:
+        if self.is_running():
+            self._cmd_q.put(("servo_beat", beat & 0xFF))
+
     def send_tof_rescan(self) -> None:
         if self.is_running():
             self._cmd_q.put(("tof_scan",))
@@ -306,6 +315,7 @@ class StLinkWorker:
                     "vis_rx": 0, "vis_obj": 0, "vis_path": 0, "vis_floor": 0,
                     "vis_gdeg": 0, "vis_gcm": 0, "vis_odx": 0, "vis_lerr": 0,
                     "servo_deg": [62, 10, 34, 0],
+                    "servo_us": [0, 0, 0, 0],
                 }
 
                 while not self._stop.is_set():
@@ -341,6 +351,9 @@ class StLinkWorker:
                         if "g_servo_deg" in syms:
                             sb = ocd.read_bytes(syms["g_servo_deg"], 8)
                             slow["servo_deg"] = list(struct.unpack("<4h", sb))
+                        if "g_servo_us" in syms:
+                            sub = ocd.read_bytes(syms["g_servo_us"], 8)
+                            slow["servo_us"] = list(struct.unpack("<4H", sub))
                         if "g_vision_rx_count" in syms:
                             slow["vis_rx"] = ocd.read_u32(syms["g_vision_rx_count"])
                             slow["vis_obj"] = ocd.read_u8(syms["g_vision_obj"]) if "g_vision_obj" in syms else 0
@@ -420,6 +433,8 @@ class StLinkWorker:
                         gyro_ok=gyro_ok,
                         servo_live="g_servo_deg" in syms,
                         servo_deg=list(slow["servo_deg"]),
+                        servo_us=list(slow["servo_us"]),
+                        servo_has_us="g_servo_us" in syms,
                         vision_rx_count=slow["vis_rx"],
                         vision_obj=slow["vis_obj"],
                         vision_path=slow["vis_path"],
@@ -474,6 +489,13 @@ class StLinkWorker:
         elif kind == "servo" and "g_servo_req" in syms:
             ch, deg = cmd[1], cmd[2]
             ocd.write_i16(syms["g_servo_req"] + 2 * ch, deg)
+        elif kind == "servo_us" and "g_servo_us_req" in syms:
+            ch, us, beat = cmd[1], cmd[2], cmd[3]
+            ocd.write_i16(syms["g_servo_us_req"] + 2 * ch, us)
+            if "g_servo_cal_beat" in syms:
+                ocd.write_u8(syms["g_servo_cal_beat"], beat)
+        elif kind == "servo_beat" and "g_servo_cal_beat" in syms:
+            ocd.write_u8(syms["g_servo_cal_beat"], cmd[1])
         elif kind == "tof_scan" and "g_tof_rescan_cmd" in syms:
             ocd.write_u8(syms["g_tof_rescan_cmd"], 1)
         elif kind == "ir_cmd" and "g_qtr_ir_cmd" in syms:

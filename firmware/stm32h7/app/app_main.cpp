@@ -1228,6 +1228,10 @@ extern "C" void app_loop(void) {
     if (cmds.servo_ch >= 0 && cmds.servo_ch < 4) {
         g_servo_req[cmds.servo_ch] = cmds.servo_deg;
     }
+    if (cmds.servo_us_ch >= 0 && cmds.servo_us_ch < 4) {
+        g_servo_us_req[cmds.servo_us_ch] = cmds.servo_us;
+        g_servo_cal_beat = static_cast<uint8_t>(g_servo_cal_beat + 1U);
+    }
     if (g_mot_cmd != 0U) {           // From Studio / Diagnostics over ST-Link
         const char c = static_cast<char>(g_mot_cmd);
         g_mot_cmd = 0U;
@@ -1360,10 +1364,10 @@ extern "C" void app_loop(void) {
         }
     }
 
-#ifndef PB_SIM
+#if !defined(PB_SIM) && (!defined(PB_COMPETITION_MODE) || PB_COMPETITION_MODE)
     // Competition start: after a battery POWER-ON the full run ('A') starts by itself kAutoStartMs later - no PC, button
     // or camera needed. Holding K1 (PE3) at any time during the countdown cancels it (bench work). A debugger, software or
-    // watchdog reset never auto-starts.
+    // watchdog reset never auto-starts. Disabled in App Test builds (-DPB_COMPETITION_MODE=OFF).
     {
         static constexpr uint32_t kAutoStartMs = 2000U;
         static bool s_auto_done = false, s_auto_cancel = false;

@@ -155,6 +155,8 @@ struct HostCmds {
     int16_t raw_r  = 0;
     int8_t  servo_ch  = -1;  // $SRV,<ch 0..3>,<deg>
     int16_t servo_deg = 0;
+    int8_t  servo_us_ch = -1; // $SRVU,<ch 0..3>,<us 0 or 500..2500> raw pulse calibration override
+    uint16_t servo_us   = 0;
     bool ir_toggle = false;
     bool ir_on     = false;
     bool ir_off    = false;
@@ -232,6 +234,11 @@ inline bool poll(Packet &out, HostCmds &cmds) {
                 const char *p = detail::line_buf + 5;
                 cmds.servo_ch = static_cast<int8_t>(detail::parse_i16(p));
                 cmds.servo_deg = detail::parse_i16(p);
+            } else if (std::strncmp(detail::line_buf, "$SRVU,", 6) == 0) {
+                const char *p = detail::line_buf + 6;
+                cmds.servo_us_ch = static_cast<int8_t>(detail::parse_i16(p));
+                const int16_t us = detail::parse_i16(p);
+                cmds.servo_us = (us > 0) ? static_cast<uint16_t>(us) : 0U;
             }
         } else if (detail::line_len < sizeof(detail::line_buf) - 1U) {
             detail::line_buf[detail::line_len++] = ch;

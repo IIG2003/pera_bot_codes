@@ -13,7 +13,7 @@ set(CMAKE_CXX_SCAN_FOR_MODULES ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(TARGET_NAME ${PROJECT_NAME})
-option(PB_COMPETITION_MODE "Competition autonomous mode: OLED Start / K2 launches full chained run A" OFF)
+option(PB_COMPETITION_MODE "Competition autonomous mode: 2s power-on auto-start + OLED/K2 launches full run A" ON)
 
 # App sources & C++23 module units
 file(GLOB_RECURSE APP_SOURCES

@@ -271,6 +271,9 @@ class KatiDiagnosticsWindow(QMainWindow):
         self._pulse_active: dict | None = None
         self._motor_test_results: dict[str, str] = {"left": "Not tested", "right": "Not tested", "both": "Not tested"}
         self._servo_touched = False
+        self._servo_cal_active = False
+        self._servo_cal_beat = 0
+        self._servo_cal_caps: list[list[int | None]] = [[None, None] for _ in range(4)]
 
         self._build_ui()
         self._refresh_targets()
@@ -283,6 +286,12 @@ class KatiDiagnosticsWindow(QMainWindow):
         self._keepalive_timer.setInterval(180)
         self._keepalive_timer.timeout.connect(self._send_drive_keepalive)
         self._keepalive_timer.start()
+
+        # Servo raw-pulse calibration heartbeat (300 ms; STM32 drops overrides after 1500 ms without a beat)
+        self._servo_beat_timer = QTimer(self)
+        self._servo_beat_timer.setInterval(300)
+        self._servo_beat_timer.timeout.connect(self._send_servo_cal_heartbeat)
+        self._servo_beat_timer.start()
 
         # UI refresh timer (20 Hz)
         self._ui_timer = QTimer(self)
@@ -767,6 +776,51 @@ class KatiDiagnosticsWindow(QMainWindow):
             b.clicked.connect(lambda _=False, v=vals: self._apply_servo_preset(v))
             pgrid.addWidget(b, idx // 3, idx % 3)
         slay.addWidget(pbox)
+
+        # Raw Pulse Calibration Override (uses main's g_servo_us_req + g_servo_cal_beat / !SRVU)
+        cbox = QGroupBox("Raw Pulse Calibration Override (500..2500 µs · Auto-drops after 1.5 s)")
+        clay = QVBoxLayout(cbox)
+        crow1 = QHBoxLayout()
+        self._cmb_cal_ch = QComboBox()
+        for ch, (name, *_) in enumerate(SERVO_SPECS):
+            self._cmb_cal_ch.addItem(f"Ch {ch}: {name}", ch)
+        self._cmb_cal_ch.currentIndexChanged.connect(self._on_servo_cal_ch_changed)
+        crow1.addWidget(self._cmb_cal_ch, 1)
+
+        self._chk_cal_ov = QCheckBox("Override Active")
+        self._chk_cal_ov.toggled.connect(self._on_servo_cal_toggled)
+        crow1.addWidget(self._chk_cal_ov)
+
+        btn_rel = QPushButton("Release All")
+        btn_rel.clicked.connect(self._release_all_servo_overrides)
+        crow1.addWidget(btn_rel)
+        clay.addLayout(crow1)
+
+        crow2 = QHBoxLayout()
+        self._lbl_cal_us = QLabel("1500 µs")
+        self._lbl_cal_us.setStyleSheet("font-family: monospace; font-weight: 700; color: #f59e0b;")
+        crow2.addWidget(self._lbl_cal_us)
+        self._sld_cal_us = QSlider(Qt.Orientation.Horizontal)
+        self._sld_cal_us.setRange(500, 2500)
+        self._sld_cal_us.setValue(1500)
+        self._sld_cal_us.valueChanged.connect(self._on_servo_cal_slider)
+        crow2.addWidget(self._sld_cal_us, 1)
+        btn_c1500 = QPushButton("1500")
+        btn_c1500.clicked.connect(lambda: self._sld_cal_us.setValue(1500))
+        crow2.addWidget(btn_c1500)
+        btn_cmin = QPushButton("Mark Min")
+        btn_cmin.clicked.connect(lambda: self._capture_servo_endpoint(0))
+        crow2.addWidget(btn_cmin)
+        btn_cmax = QPushButton("Mark Max")
+        btn_cmax.clicked.connect(lambda: self._capture_servo_endpoint(1))
+        crow2.addWidget(btn_cmax)
+        clay.addLayout(crow2)
+
+        self._txt_cal_out = QLineEdit()
+        self._txt_cal_out.setReadOnly(True)
+        self._txt_cal_out.setPlaceholderText("Mark Min & Max endpoints to generate servo.cppm Cal line...")
+        clay.addWidget(self._txt_cal_out)
+        slay.addWidget(cbox)
         slay.addStretch(1)
 
         lay.addWidget(gyro_box, 52)
@@ -954,8 +1008,8 @@ class KatiDiagnosticsWindow(QMainWindow):
         add_fw_row(
             alay,
             "STM32H743 · Whole Autonomous Drive (PB_COMPETITION_MODE=ON)",
-            "Full Trial 1 (Obstacle) → Corridor → Trial 2 (Maze) → Trial 3 (Line + Gripper + Lo Shu) → END. "
-            "OLED Start or DevEBox K2 button launches full autonomous run 'A'.",
+            "Auto-starts full run 'A' (Trial 1 → Maze → Trial 3 → END) 2 s after battery power-on (hold K1 to cancel), "
+            "plus OLED/K2 start, right-encoder sign fix, runaway guard & late-boot ToF probing.",
             [
                 ("Build Only", "stm32_auto_stlink", False, ""),
                 ("Upload via ST-Link", "stm32_auto_stlink", True, "PrimaryBtn"),
@@ -980,8 +1034,8 @@ class KatiDiagnosticsWindow(QMainWindow):
         add_fw_row(
             tbox_lay,
             "STM32H743 · App Test & Full Diagnostics (PB_COMPETITION_MODE=OFF)",
-            "Safe bench firmware with W/A/S/D riding, Q/E spin, individual Left/Right motor control, 4× servos, "
-            "all 8× ToF + analog line bar + gyro telemetry, AND remote autonomous test triggers.",
+            "Bench-safe (2 s power-on auto-start OFF). Includes right-encoder sign fix, runaway guard, late-boot ToF probe, "
+            "riding (WASD/Q/E), individual L/R motors, raw servo pulse cal & remote mission triggers.",
             [
                 ("Build Only", "stm32_test_stlink", False, ""),
                 ("Upload via ST-Link", "stm32_test_stlink", True, "PrimaryBtn"),
@@ -1505,9 +1559,95 @@ class KatiDiagnosticsWindow(QMainWindow):
             link.send_passthrough(f"SRV,{ch},{deg}")
 
     def _apply_servo_preset(self, vals: tuple[int | None, ...]) -> None:
+        if self._servo_cal_active:
+            self._release_all_servo_overrides()
         for ch, v in enumerate(vals):
             if v is not None:
                 self._set_servo_target(ch, v, update_slider=True)
+
+    def _on_servo_cal_ch_changed(self, _idx: int) -> None:
+        if self._servo_cal_active:
+            self._release_all_servo_overrides()
+        ch = self._cmb_cal_ch.currentData()
+        if ch is not None:
+            cur_us = self._stm.servo_us[ch] if (self._stm.servo_has_us and self._stm.servo_us[ch] >= 500) else 1500
+            self._sld_cal_us.blockSignals(True)
+            self._sld_cal_us.setValue(max(500, min(2500, cur_us)))
+            self._sld_cal_us.blockSignals(False)
+            self._lbl_cal_us.setText(f"{self._sld_cal_us.value()} µs")
+            self._update_servo_cal_line()
+
+    def _on_servo_cal_toggled(self, on: bool) -> None:
+        self._servo_cal_active = on
+        ch = self._cmb_cal_ch.currentData()
+        if ch is None:
+            return
+        if on:
+            self._servo_touched = True
+            self._send_servo_us(ch, self._sld_cal_us.value())
+            self._append_log(f"[SERVO CAL] Override ON for Ch {ch} @ {self._sld_cal_us.value()} µs.")
+        else:
+            self._send_servo_us(ch, 0)
+            self._append_log(f"[SERVO CAL] Override released for Ch {ch}.")
+
+    def _on_servo_cal_slider(self, us: int) -> None:
+        self._lbl_cal_us.setText(f"{us} µs")
+        if self._servo_cal_active:
+            ch = self._cmb_cal_ch.currentData()
+            if ch is not None:
+                self._send_servo_us(ch, us)
+
+    def _send_servo_us(self, ch: int, us: int) -> None:
+        self._servo_cal_beat = (self._servo_cal_beat + 1) & 0xFF
+        if self._demo is not None:
+            self._demo.set_servo_override_us(ch, us)
+        elif self._stlink.is_running() and self._stm.stlink_connected:
+            self._stlink.send_servo_us_override(ch, us, self._servo_cal_beat)
+        elif (link := self._active_stream_link()) is not None:
+            link.send_passthrough(f"SRVU,{ch},{us}")
+
+    def _send_servo_cal_heartbeat(self) -> None:
+        if not self._servo_cal_active:
+            return
+        ch = self._cmb_cal_ch.currentData()
+        if ch is None:
+            return
+        self._servo_cal_beat = (self._servo_cal_beat + 1) & 0xFF
+        if self._stlink.is_running() and self._stm.stlink_connected:
+            self._stlink.send_servo_cal_beat(self._servo_cal_beat)
+        elif (link := self._active_stream_link()) is not None:
+            link.send_passthrough(f"SRVU,{ch},{self._sld_cal_us.value()}")
+
+    def _release_all_servo_overrides(self) -> None:
+        self._servo_cal_active = False
+        self._chk_cal_ov.blockSignals(True)
+        self._chk_cal_ov.setChecked(False)
+        self._chk_cal_ov.blockSignals(False)
+        for ch in range(4):
+            self._send_servo_us(ch, 0)
+        self._append_log("[SERVO CAL] All raw pulse overrides released.")
+
+    def _capture_servo_endpoint(self, slot: int) -> None:
+        ch = self._cmb_cal_ch.currentData()
+        if ch is None:
+            return
+        us = self._sld_cal_us.value()
+        self._servo_cal_caps[ch][slot] = us
+        self._update_servo_cal_line()
+        self._append_log(f"[SERVO CAL] Ch {ch} {'MIN' if slot == 0 else 'MAX'} captured = {us} µs.")
+
+    def _update_servo_cal_line(self) -> None:
+        ch = self._cmb_cal_ch.currentData()
+        if ch is None:
+            return
+        name, dmin, dmax, umin, umax, _ = SERVO_SPECS[ch]
+        c0, c1 = self._servo_cal_caps[ch]
+        lo = c0 if c0 is not None else umin
+        hi = c1 if c1 is not None else umax
+        inv = "true" if lo > hi else "false"
+        u_lo, u_hi = (hi, lo) if lo > hi else (lo, hi)
+        slew = (180, 240, 260, 360)[ch]
+        self._txt_cal_out.setText(f"{{{dmin:.1f}f, {dmax:.1f}f, {u_lo}U, {u_hi}U, {slew}.0f, {inv}}}, // {name}")
 
     def _send_cam_cmd(self, ch: str) -> None:
         if self._demo is not None:
@@ -1643,7 +1783,8 @@ class KatiDiagnosticsWindow(QMainWindow):
             on = bool((s.tof_online >> i) & 1)
             mm = s.tof_mm[i]
             mm_str = "OFF" if not on else ("--" if mm >= 2000 else str(mm))
-            st_str = f"{s.tof_status[i]} ok" if s.tof_status[i] == 11 else str(s.tof_status[i])
+            st_code = s.tof_status[i]
+            st_str = "11 ok" if st_code == 11 else ("4 open" if st_code == 4 else str(st_code))
             it_mm = self._tof_table.item(i, 2)
             it_mm.setText(mm_str)
             it_mm.setForeground(tof_color(mm, on))
@@ -1679,7 +1820,8 @@ class KatiDiagnosticsWindow(QMainWindow):
         for ch in range(4):
             req = self._servo_sliders[ch].value()
             live = s.servo_deg[ch] if s.servo_live else None
-            live_str = f"{live:+d}°" if live is not None else "--"
+            live_us = s.servo_us[ch] if (s.servo_has_us and s.servo_us[ch] > 0) else None
+            live_str = f"{live:+d}°/{live_us}µs" if (live is not None and live_us is not None) else (f"{live:+d}°" if live is not None else "--")
             self._servo_val_lbls[ch].setText(f"live: {live_str} | req: {req:+d}° ({servo_deg_to_us(ch, req)} µs)")
 
         # Cockpit
@@ -1818,6 +1960,8 @@ class KatiDiagnosticsWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self._stop_drive()
+        if self._servo_cal_active:
+            self._release_all_servo_overrides()
         self._flasher.cancel()
         self._serial.stop()
         self._bt.stop()
